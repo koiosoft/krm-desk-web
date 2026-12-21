@@ -1,0 +1,11 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "description": "Enforce orchestrator CLI-only mutation discipline and sub-agent context policies.",
+        "command": "agent-instructor session evaluate --policies .sdd/context-policies/subagent/policies.yaml --format json"
+      }
+    ]
+  }
+}

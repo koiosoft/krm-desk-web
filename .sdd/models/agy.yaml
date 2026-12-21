@@ -1,0 +1,98 @@
+subagents:
+  sdd-doc-updater:
+    name: base.sdd-doc-updater
+    model_options:
+      - name: "default"
+        model: "flash"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash_lite"
+        harness: "agy"
+        priority: 2
+        thinking: "off"
+
+  sdd-worker:
+    name: base.sdd-worker
+    model_options:
+      - name: "default"
+        model: "flash"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash_lite"
+        harness: "agy"
+        priority: 2
+        thinking: "off"
+
+  sdd-ui-worker:
+    name: base.sdd-ui-worker
+    model_options:
+      - name: "default"
+        model: "flash"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash_lite"
+        harness: "agy"
+        priority: 2
+        thinking: "off"
+
+  sdd-reviewer:
+    name: base.sdd-reviewer
+    model_options:
+      - name: "default"
+        model: "pro"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash"
+        harness: "agy"
+        priority: 2
+        thinking: "off"
+
+  sdd-judge:
+    name: base.sdd-judge
+    model_options:
+      - name: "default"
+        model: "pro"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash"
+        harness: "agy"
+        priority: 2
+        thinking: "off"
+
+  test-writer:
+    name: base.test-writer
+    model_options:
+      - name: "default"
+        model: "flash"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash_lite"
+        harness: "agy"
+        priority: 2
+        thinking: "off"
+
+  test-runner:
+    name: base.test-runner
+    model_options:
+      - name: "default"
+        model: "flash"
+        harness: "agy"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "flash_lite"
+        harness: "agy"
+        priority: 2
+        thinking: "off"

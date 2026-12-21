@@ -1,0 +1,41 @@
+# Sub-agent surface for AGY (Antigravity)
+# Keys are referenced by SDD protocols.
+# The LLM must look up the KEY here before invoking a sub-agent.
+
+use_cases:
+
+  # Launch a worker/judge/runner/reviewer in the background.
+  # SEQUENTIAL RULE: Launch at most ONE implementation worker per turn and wait for its
+  # reactive wakeup before launching the next task (never fan-out workers in parallel).
+  # If TypeName is not yet registered in the session, call define_subagent first
+  # using the profile from .sdd/harness/agy/agents/<TypeName>.md.
+  # Model & harness resolution from .sdd/models/agy.yaml (or .sdd/compiled/models/agy.yaml):
+  #   - Read `harness` (default: active session harness if omitted) and `model` from the chosen option.
+  #   - If `harness == "agy"` (or omitted in AGY): call `invoke_subagent` with `Model="<model>"` (inherit | flash_lite | flash | pro).
+  #   - If `harness == "pi"`: invoke `pi --model <model> -p "<prompt>"` via `run_command` and monitor with `manage_task`.
+  # Params: TypeName, Role, Prompt, Model (inherit | flash_lite | flash | pro), Workspace (inherit)
+  launch: "invoke_subagent({ TypeName, Role, Prompt, Model, Workspace })"
+
+  # Resume a worker that became blocked or needs follow-up instructions
+  # Params: Recipient (conversationId), Message
+  resume: "send_message({ Recipient, Message })"
+
+  # Redirect a running worker mid-execution
+  # Params: Recipient (conversationId), Message
+  steer: "send_message({ Recipient, Message })"
+
+  # Read result of an async sub-agent
+  # In AGY, results arrive automatically via reactive wakeup when the sub-agent finishes.
+  # No polling is needed.
+  read_result: "reactive_wakeup (delivered automatically via message)"
+
+  # Wait for an async sub-agent to finish
+  # In AGY, end the turn (call no more tools) or continue other work; the system
+  # wakes the orchestrator automatically when the sub-agent sends its message.
+  wait_result: "reactive_wakeup (stop calling tools to wait for sub-agent message)"
+
+  # Check status of active sub-agents
+  check_status: "manage_subagents({ Action: \"list\" })"
+
+# Timeout configuration (informational; AGY uses reactive wakeup)
+wait_timeout_ms: 240000

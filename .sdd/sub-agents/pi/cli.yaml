@@ -1,0 +1,6 @@
+execution_mode: async
+use_cases:
+  launch: 'pi -p "{task}" --model {model} --thinking {thinking} --mode json'
+  resume: 'pi -p "{task}" --session {id} --mode json'
+  steer: unsupported
+  check_status: unsupported

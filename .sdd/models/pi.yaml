@@ -1,0 +1,135 @@
+subagents:
+  sdd-doc-updater:
+    name: base.sdd-doc-updater
+    model_options:
+      - name: "default"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "openrouter/deepseek/deepseek-v4-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "off"
+      - name: "fallback"
+        model: "alibaba-token-intl/deepseek-v4-flash-0731"
+        harness: "pi"
+        priority: 3
+        thinking: "off"
+
+
+  sdd-worker:
+    name: base.sdd-worker
+    model_options:
+      - name: "default"
+        model: "alibaba-token-intl/qwen3.8-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "off"
+      - name: "fallback"
+        model: "openrouter/deepseek/deepseek-v4-flash"
+        harness: "pi"
+        priority: 3
+        thinking: "off"
+
+  sdd-ui-worker:
+    name: base.sdd-ui-worker
+    model_options:
+      - name: "default"
+        model: "alibaba-token-intl/qwen3.8-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "off"
+      - name: "fallback"
+        model: "openrouter/qwen/qwen3.7-flash"
+        harness: "pi"
+        priority: 3
+        thinking: "off"
+
+
+  test-runner:
+    name: base.test-runner
+    model_options:
+      - name: "default"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "openrouter/deepseek/deepseek-v4-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "off"
+      - name: "fallback"
+        model: "alibaba-token-intl/deepseek-v4-flash-0731"
+        harness: "pi"
+        priority: 3
+        thinking: "off"
+
+  test-writer:
+    name: base.test-writer
+    model_options:
+      - name: "default"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "openrouter/deepseek/deepseek-v4-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "off"
+      - name: "fallback"
+        model: "alibaba-token-intl/deepseek-v4-flash-0731"
+        harness: "pi"
+        priority: 3
+        thinking: "off"
+
+  sdd-reviewer:
+    name: base.sdd-reviewer
+    model_options:
+      - name: "default"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "off"
+      - name: "cheap"
+        model: "openrouter/deepseek/deepseek-v4-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "off"
+      - name: "fallback"
+        model: "alibaba-token-intl/deepseek-v4-flash-0731"
+        harness: "pi"
+        priority: 3
+        thinking: "off"
+
+  sdd-judge:
+    name: base.sdd-judge
+    model_options:
+      - name: "default"
+        model: "deepseek/deepseek-flash"
+        harness: "pi"
+        priority: 1
+        thinking: "high"
+      - name: "cheap"
+        model: "openrouter/deepseek/deepseek-v4-flash"
+        harness: "pi"
+        priority: 2
+        thinking: "high"
+      - name: "fallback"
+        model: "alibaba-token-intl/deepseek-v4-flash-0731"
+        harness: "pi"
+        priority: 3
+        thinking: "high"

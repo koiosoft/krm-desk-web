@@ -1,0 +1,6 @@
+execution_mode: async
+use_cases:
+  launch: 'agy -p "{task}" --agent {agent} --model {model} --effort {thinking} --mode auto --dangerously-skip-permissions --output-format json'
+  resume: 'agy --resume {id} -p "{task}" --mode auto --dangerously-skip-permissions --output-format json'
+  steer: unsupported
+  check_status: unsupported
