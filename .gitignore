@@ -19,3 +19,4 @@
 /storage/framework/air
 /storage/framework/air-queue
 Thumbs.db
+.config/cai/tokens.yml
