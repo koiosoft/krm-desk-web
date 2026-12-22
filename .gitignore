@@ -20,3 +20,4 @@
 /storage/framework/air-queue
 Thumbs.db
 .config/cai/tokens.yml
+.sdd/logs/
