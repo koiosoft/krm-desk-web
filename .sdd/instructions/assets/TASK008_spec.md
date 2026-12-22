@@ -1,4 +1,8 @@
 ## Specification: TASK008
-Task runner | Root Makefile | Standard shortcuts: infra-up, infra-down, migrate, test, docker-build.
-Testing & checks | go test ./..., go vet ./..., npm run types:check, npm run check, npm run build | Native commands defined in AGENTS.md and package.json.
-Task 6 — Create Makefile: Add infra-up, infra-down, migrate (runs Laravel for Go migrations with DATABASE_URL="$DB_MIGRATE_URL"), test, and docker-build targets.
+Task runner | Root Makefile with .PHONY declaration.
+Expose exact targets:
+- infra-up: start Docker backing services.
+- infra-down: stop Docker backing services.
+- migrate: load .env (set -a; [ -f .env ] && . ./.env; set +a;), fail fast if DB_MIGRATE_URL is empty, and run Laravel for Go migrations with DATABASE_URL="$$DB_MIGRATE_URL".
+- test: go test ./...
+- docker-build: docker build -f docker/Dockerfile -t krm-desk:bootstrap .

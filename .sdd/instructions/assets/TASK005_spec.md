@@ -1,5 +1,8 @@
 ## Specification: TASK005
-UI component base | shadcn/ui + white-label CSS variables (--primary, --accent, etc.) | Required by BOOTSTRAP.md for KRM-Desk theming.
-Frontend stack | React 19.3, TypeScript 5.9, Tailwind CSS 4.3, Inertia v3 (@inertiajs/react), Vite Plus (vp) | Already installed in package.json and vite.config.ts.
-Assumption: resources/css/app.css uses Tailwind CSS v4 (@tailwindcss/vite); shadcn/ui will be initialized compatible with Tailwind v4 and the existing @/* alias in tsconfig.json.
-Task 5 — Initialize shadcn/ui base: Add components.json, resources/js/lib/utils.ts, and update resources/css/app.css with Tailwind v4 theme variables ready for white-labeling (--primary, --accent, etc.). Install only the minimal shadcn/ui dependencies needed (e.g., clsx, tailwind-merge, lucide-react if required).
+Prerequisite: Execute TASK007 before TASK005 so clsx, tailwind-merge, and lucide-react are already installed.
+UI component base | shadcn/ui + white-label CSS variables | Required for KRM-Desk theming.
+Frontend stack | React 19.3, TypeScript 5.9, Tailwind CSS 4.3, Inertia v3 (@inertiajs/react), Vite Plus (vp).
+Create:
+- components.json at project root configured for Tailwind CSS v4 (tailwind.config: "", tailwind.css: "resources/css/app.css", cssVariables: true, exact @/* aliases matching tsconfig.json).
+- resources/js/lib/utils.ts exporting the cn() helper combining clsx and tailwind-merge.
+- resources/js/components/ui/ directory (tracked via .gitkeep or initial file).
