@@ -2,7 +2,7 @@
 name: role.orchestrator
 description: Pure state-machine coordinator for SDD protocols. Sequential single-flight by default; parallel dispatch allowed ONLY on explicit user authorization. Enforces YAML protocol execution, async wait/result synchronization, and sdd-judge escalation.
 extends: role.analyst
-model: antigravity/gemini-3.8-flash
+model: deepseek/deepseek-flash
 thinking: off
 tools: read, bash, grep, find, ls, subagent, subagent_supervisor
 ---
