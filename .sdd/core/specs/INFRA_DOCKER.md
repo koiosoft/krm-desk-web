@@ -22,5 +22,5 @@ The root task runner **MUST** expose concise entrypoints covering:
 - Starting local backing services.
 - Stopping local backing services.
 - Running schema migrations using the migration owner credentials.
-- Executing the test suite.
+- Executing the test suite using the dedicated `DB_TEST_URL` credential (keeping the runtime role unprivileged).
 - Building the production container image.
