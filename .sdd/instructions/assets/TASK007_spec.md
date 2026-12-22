@@ -1,0 +1,3 @@
+## Specification: TASK007
+Task 5 — Initialize shadcn/ui base: Add components.json, resources/js/lib/utils.ts, and update resources/css/app.css with Tailwind v4 theme variables ready for white-labeling (--primary, --accent, etc.). Install only the minimal shadcn/ui dependencies needed (e.g., clsx, tailwind-merge, lucide-react if required).
+Dependency managers | go mod (backend) and npm (frontend) | Matches existing go.mod/go.sum and package.json/package-lock.json.

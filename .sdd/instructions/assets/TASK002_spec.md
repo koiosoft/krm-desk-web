@@ -1,0 +1,5 @@
+## Specification: TASK002
+Database (local) | PostgreSQL 16-alpine in Docker with pgcrypto + uuid-ossp and krm_app role | Enforces real RLS from day one (rolsuper = false, rolbypassrls = false).
+Cache / Sessions / Queue | Redis 7-alpine in Docker | Already wired via github.com/redis/go-redis/v9 and REDIS_URL in .env.example.
+Resolved (Local DB passwords): Placeholder dev passwords are confirmed for .env.example and compose.yaml: postgres_dev_password (postgres), krm_migrator_dev_password (krm_migrator), and krm_dev_password (krm_app).
+Task 2 — Create compose.yaml: Define only postgres (postgres:16-alpine, port 5432, persistent volume, pg_isready healthcheck, mount ./docker/postgres/init.sql into /docker-entrypoint-initdb.d/, POSTGRES_PASSWORD=postgres_dev_password) and redis (redis:7-alpine, port 6379, persistent volume, redis-cli ping healthcheck).
