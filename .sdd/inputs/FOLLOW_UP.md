@@ -1,12 +1,45 @@
 ---
-description: Follow-up requirements — deferred items, pending refinements, or open threads carried over from a previous cycle.
+description: Requerimientos de seguimiento consolidados (Bootstrap + Sprint 1A) — correcciones técnicas, limpieza de dependencias y mejoras de DX antes del Sprint 1B.
 category: SDD
 ---
 
-## BOOTSTRAP Cycle Follow-ups (`BOOTSTRAP-2026-12-22-125333`)
+# FOLLOW_UP Consolidado (Post-Bootstrap y Post-Sprint 1A)
 
-- **Doc drift on `Makefile` `test` target (`DB_TEST_URL`):** Update `.sdd/core/specs/ENVIRONMENT.md` (and historical references if desired) to document `DB_TEST_URL` (used exclusively by `make test` for `laraveltest.RefreshDatabase` while keeping `krm_app` strictly `NOCREATEDB` and `NOBYPASSRLS`) and note that Sprint 1 RLS tests must drop privileges (e.g., `SET LOCAL ROLE krm_app`) so RLS is enforced.
-- **Verify Vite `@/` alias resolution:** `vite.config.ts` does not declare an explicit `resolve.alias` for `@`. Confirm `@/*` imports resolve cleanly during `npm run build` once the first shadcn/ui components are added under `resources/js/components/ui/`.
-- **Optional `make infra-up` wait flag:** Consider changing `docker compose up -d` in `Makefile` to `docker compose up -d --wait` so `make infra-up` blocks until PostgreSQL and Redis report `healthy`.
-- **Sequence `USAGE` smoke test:** During Sprint 1 migrations/tests, explicitly exercise `USAGE` on a sequence as `krm_app` (already granted in `docker/postgres/init.sql`, not yet exercised by base table DML smoke test).
-- **Task audit trail:** Append the live `docker/postgres/init.sql` idempotency re-run output (exit code 0) to `.sdd/logs/development-cycles/BOOTSTRAP-2026-12-22-125333/tasks/TASK001.md` if needed for archive completeness.
+## 1. Objetivo
+Cerrar los pendientes técnicos y de calidad detectados tras los ciclos `BOOTSTRAP` y `Sprint 1A` sin introducir nuevas funcionalidades de negocio, dejando el repositorio limpio y listo para el Sprint 1B.
+
+## 2. Correcciones y Mejoras a Ejecutar
+
+### 2.1. Frontend — White-Label en Portales Radix (`AppLayout.tsx` / `TenantSwitcher.tsx`)
+- **Problema:** Los componentes basados en Radix (`DropdownMenu`, `Dialog`, `Select`, `Popover`) se renderizan mediante portales fuera del `div` raíz de `AppLayout`, por lo que actualmente heredan `--primary` de `:root` en lugar de los tokens dinámicos del tenant activo.
+- **Acción:** Sincronizar de forma reactiva `--primary`, `--accent` y `--primary-foreground` (calculado por luminancia) en `document.documentElement.style` (`:root`) cuando cambie `active_tenant` (con limpieza al desmontar el layout), garantizando que tanto el layout como todos los portales de `shadcn/ui` reflejen el branding del tenant.
+
+### 2.2. Frontend — Consolidación de Tipos TypeScript
+- **Problema:** `resources/js/types/index.ts` duplica tipos ya definidos en `resources/js/types/tenant.ts`.
+- **Acción:** Consolidar una única fuente de verdad (manteniendo las definiciones en `resources/js/types/tenant.ts` y re-exportándolas desde `resources/js/types/index.ts`, o viceversa) y actualizar los imports afectados manteniendo TypeScript estricto sin `any`.
+
+### 2.3. Backend / Dependencias — Higiene de `go.mod`
+- **Problema:** `github.com/alicebob/miniredis/v2` figura como `// indirect` en `go.mod` pese a usarse directamente en `services/session_index_test.go`.
+- **Acción:** Ejecutar `go mod tidy` para promover la dependencia y dejar `go.mod` / `go.sum` limpios.
+
+### 2.4. Makefile — `make seed` y espera de healthcheck en `make infra-up`
+- **Acción 1 (`make infra-up`):** Cambiar `docker compose up -d` por `docker compose up -d --wait` para que el comando bloquee hasta que PostgreSQL y Redis reporten estado `healthy`.
+- **Acción 2 (`make seed`):** Agregar el target `seed` (declarado en `.PHONY`) que cargue `.env` (`set -a; . ./.env; set +a;`), falle rápido si `DB_MIGRATE_URL` está vacío y ejecute `DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed koiosoft`.
+
+### 2.5. Testing RLS — Verificación explícita de `USAGE` en secuencias como `krm_app`
+- **Problema:** El smoke test base de Bootstrap validó DML como `krm_app`, pero quedó pendiente confirmar de forma explícita el uso de secuencias (`nextval` / IDs autoincrementales) bajo `krm_app`.
+- **Acción:** Verificar en `tests/feature/rls_isolation_test.go` que existe al menos un `INSERT` sin `id` explícito ejecutado bajo `SET LOCAL ROLE krm_app` (ejerciendo `USAGE` sobre la secuencia). Si aún no existe, agregar el caso de prueba dentro de esa suite.
+
+## 3. Criterios de Aceptación (DoD)
+1. **Puerta automática en verde:**
+   - `go vet ./...`
+   - `make test`
+   - `npm run types:check`
+   - `npm run check`
+   - `npm run build` y `npm run build:ssr`
+2. **Validación de `Makefile`:** `make infra-up` espera healthchecks y `make seed` ejecuta el seeder de KOIOSOFT de forma idempotente sin errores.
+3. **Handoff Local obligatorio en el resumen de cierre:** Indicar explícitamente si hubo cambios en `.env.example`, migraciones o comandos locales que el desarrollador deba ejecutar en su máquina.
+
+## 4. Fuera de Alcance
+- No modificar archivos históricos cerrados bajo `.sdd/logs/development-cycles/BOOTSTRAP-2026-12-22-125333/`.
+- No agregar tablas, migraciones ni endpoints del Sprint 1B.
