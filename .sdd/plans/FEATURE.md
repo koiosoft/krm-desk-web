@@ -29,8 +29,9 @@ under RLS. The outcome is a clean, green repository ready for Sprint 1B.
    `AppPageProps`; remove the dead `tenant.is_active !== false` check from `TenantSwitcher.tsx`
    (do **not** re-add `is_active` to `TenantSummary`); reconcile `auth` to
    `auth?: { user?: AuthUser | null }`.
-3. **2.3 `go.mod` hygiene** — promote `github.com/alicebob/miniredis/v2` from `// indirect`
-   to a direct requirement via `go mod tidy`; keep `go.sum` clean.
+3. **2.3 `go.mod` hygiene (verification)** — `github.com/alicebob/miniredis/v2 v2.33.0` is **already** in the direct
+   `require` block (confirmed in the current tree; `services/session_index_test.go` imports it directly), so
+   `go mod tidy` is expected to yield **no diff**. Confirm the placement holds and keep `go.sum` clean.
 4. **2.4 `Makefile` DX** — `infra-up` uses `docker compose up -d --wait`; add a `seed` target
    (declared in `.PHONY`) that loads `.env`, fails fast on empty `DB_MIGRATE_URL`, and runs
    `DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed $$SEEDER` with `SEEDER ?= koiosoft`.
@@ -109,8 +110,8 @@ consumption of types/props:
   - Keep `TenantSummary` import from `@/types` (barrel still exports it).
 - **`resources/js/lib/brand.ts`** — unchanged public API; `buildBrandCssVariables` returns
   exactly `--primary`, `--primary-foreground`, `--accent`, which is what the effect writes.
-- **`go.mod` / `go.sum`** — `github.com/alicebob/miniredis/v2 v2.33.0` moves into the direct
-  `require (...)` block, removed from the `// indirect` block.
+- **`go.mod` / `go.sum`** — no change expected: `github.com/alicebob/miniredis/v2 v2.33.0` is already in the
+  direct `require (...)` block and absent from `// indirect`. `go mod tidy` must be a no-op.
 - **`Makefile`**
   - `infra-up: docker compose up -d --wait`
   - `SEEDER ?= koiosoft`
@@ -281,7 +282,7 @@ if _, err := db.Exec(txCtx, `
 
 ```bash
 # Dependency hygiene (item 2.3)
-go mod tidy   # promotes github.com/alicebob/miniredis/v2 out of // indirect
+go mod tidy   # expected no-op: miniredis/v2 is already a direct requirement
 ```
 
 ## 6. Impact on existing specs
@@ -307,8 +308,8 @@ go mod tidy   # promotes github.com/alicebob/miniredis/v2 out of // indirect
       `document.documentElement.style` in a `useEffect` keyed on `active_tenant`, with cleanup
       calling `removeProperty` on all three; the inline `style={brandStyle}` on the layout root
       is retained.
-- [ ] `go.mod` lists `github.com/alicebob/miniredis/v2` in the direct `require` block (not
-      `// indirect`); `go mod tidy` produces no diff.
+- [ ] `go.mod` lists `github.com/alicebob/miniredis/v2` in the direct `require` block and not in
+      `// indirect` (already true); `go mod tidy` produces no diff and `go vet ./...` stays green.
 - [ ] `Makefile` `.PHONY` includes `seed`; `infra-up` runs
       `docker compose up -d --wait`; `make seed` loads `.env`, fails fast (exit 1 + stderr) on
       empty `DB_MIGRATE_URL`, and runs `DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed $$SEEDER`
@@ -341,8 +342,8 @@ Proposed slicing (a suggestion, not a fixed checklist):
 3. **Makefile (2.4)** — add `.PHONY` entry `seed`, `SEEDER ?= koiosoft`, and the `seed` recipe;
    switch `infra-up` to `--wait`. Verify with `make -n infra-up`, `make -n seed`, and a
    temp-dir fail-fast run with empty `DB_MIGRATE_URL` (mirroring the `migrate` target).
-4. **`go.mod` (2.3)** — `go mod tidy`, then confirm `miniredis` is direct and `go vet ./...`
-   is clean.
+4. **`go.mod` (2.3)** — `go mod tidy` should be a no-op; confirm `miniredis` is already direct and
+   `go vet ./...` is clean. Do not manufacture a diff.
 5. **RLS sequence test (2.5)** — add the id-less `INSERT` assertion under `SET LOCAL ROLE
    krm_app` in the existing suite (inside `TestRLSEnforcesCrossTenantWriteIsolation` or a new
    `TestRLSAllowsSequenceUsageForRuntimeRole`). Keep the ephemeral-test-DB grants intact.

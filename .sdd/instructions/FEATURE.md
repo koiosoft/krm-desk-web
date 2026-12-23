@@ -18,14 +18,14 @@ Close technical debt from BOOTSTRAP and Sprint 1A cycles by syncing white-label 
 ## Task List
 
 - TASK001 [ ] Make resources/js/types/tenant.ts the single source of truth for AuthUser, TenantSummary (without is_active), Membership, and PageProps (with auth?: { user?: AuthUser | null } | null), preserving the existing snake_case prop keys. [ASSET: ./assets/TASK001_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
+## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
 - TASK002 [ ] Convert resources/js/types/index.ts into a pure re-export barrel that only re-exports AuthUser, TenantSummary, Membership, and PageProps from ./tenant, with no duplicated interface declarations of its own. [ASSET: ./assets/TASK002_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
+## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
 - TASK003 [ ] Remove the dead tenant.is_active !== false filter from resources/js/components/TenantSwitcher.tsx and rely on the backend's already-active tenant list (ACK054). [ASSET: ./assets/TASK003_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
+## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
 - TASK004 [ ] Sync --primary, --primary-foreground, and --accent from active_tenant onto document.documentElement.style inside resources/js/layouts/AppLayout.tsx via a useEffect keyed on activeTenant, with cleanup that removeProperty's all three tokens. Keep the inline style={brandStyle} on the layout root <div> to prevent SSR/hydration color flash. [ASSET: ./assets/TASK004_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK005 [ ] Promote github.com/alicebob/miniredis/v2 v2.33.0 from the // indirect require block to the direct require block of go.mod by running go mod tidy, leaving go.sum consistent and go vet ./... green. [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
+- TASK005 [ ] Verify go.mod dependency hygiene for github.com/alicebob/miniredis/v2 v2.33.0: confirm it is already in the direct require block (not // indirect) since services/session_index_test.go imports it directly, run go mod tidy and confirm it yields no diff, and confirm go vet ./... stays green. No promotion diff is expected — this is a verification task. [ASSET: ./assets/TASK005_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
 - TASK006 [ ] Harden the Makefile task runner: change infra-up to docker compose up -d --wait, declare a new seed target in .PHONY, and add the seed recipe that loads .env, fails fast (exit 1 + stderr) on empty DB_MIGRATE_URL, and runs DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed $$SEEDER with SEEDER ?= koiosoft. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
@@ -40,7 +40,7 @@ Close technical debt from BOOTSTRAP and Sprint 1A cycles by syncing white-label 
 
 ## Integration Test List
 
-- INT001 [ ] Add a sequence USAGE assertion in tests/feature/rls_isolation_test.go: inside the existing WithTenantTx transaction context (after SET LOCAL ROLE krm_app), perform an INSERT into a sequence-backed table (e.g. contacts) that omits the explicit id column so it relies on the identity/sequence default, and assert the insert succeeds without error — this proves USAGE on the postgres sequence backing tenants/tenant_users/contacts/visitors/contact_notes for the krm_app runtime role (per docker/postgres/init.sql GRANT USAGE ON ALL SEQUENCES + ALTER DEFAULT PRIVILEGES for FOR ROLE krm_migrator, per DATABASE_RLS.md §5 verification invariants).
+- INT001 [ ] Add an explicit sequence USAGE assertion in tests/feature/rls_isolation_test.go: inside a WithTenantTx transaction context (after SET LOCAL ROLE krm_app), perform an INSERT into a sequence-backed table (e.g. contacts) that omits the explicit id column so it relies on the identity/sequence default, and assert the insert succeeds and returns a non-zero generated id — this proves USAGE on the postgres sequence backing tenants/tenant_users/contacts/visitors/contact_notes for the krm_app runtime role (per docker/postgres/init.sql GRANT USAGE ON ALL SEQUENCES + ALTER DEFAULT PRIVILEGES for FOR ROLE krm_migrator, per DATABASE_RLS.md §5 verification invariants). Do not duplicate the existing id-less "Same Tenant Contact" insert in TestRLSEnforcesCrossTenantWriteIsolation: either add an explicit non-zero-id assertion to that insert or add a dedicated TestRLSAllowsSequenceUsageForRuntimeRole test.
 
 ## End Integration Test List
 
@@ -74,11 +74,11 @@ Close technical debt from BOOTSTRAP and Sprint 1A cycles by syncing white-label 
     - ACK016 [ ] The effect's cleanup removeProperty's the same three keys
     - ACK017 [ ] The inline style={brandStyle} on the layout root <div> is retained
     - ACK018 [ ] PageProps is imported from @/types (not from the removed AppPageProps)
-    - ACK019 [ ] ROOT_TOKEN_KEYS is declared at module scope and contains exactly ['--primary', '--primary-foreground', '--accent']
+    - ACK019 [ ] ROOT_TOKEN_KEYS is declared at module scope as ['--primary', '--primary-foreground', '--accent'] as const (literal-union typing for strict key indexing)
 - TASK005:
-    - ACK020 [ ] go.mod lists github.com/alicebob/miniredis/v2 v2.33.0 in the direct require block
-    - ACK021 [ ] github.com/alicebob/miniredis/v2 is no longer in the // indirect block of go.mod
-    - ACK022 [ ] go mod tidy produces no further diff after the change
+    - ACK020 [ ] go.mod lists github.com/alicebob/miniredis/v2 v2.33.0 in the direct require block (already true before the task)
+    - ACK021 [ ] github.com/alicebob/miniredis/v2 is absent from the // indirect block of go.mod
+    - ACK022 [ ] go mod tidy produces no diff at all (expected outcome; the direct/indirect placement is already correct)
     - ACK023 [ ] go vet ./... passes after the tidy
 - TASK006:
     - ACK024 [ ] infra-up runs docker compose up -d --wait
