@@ -17,7 +17,10 @@ migrate:
 	DATABASE_URL="$$DB_MIGRATE_URL" go run . migrate
 
 seed:
+	APP_ENV_SET=$${APP_ENV+1}; \
+	ORIG_APP_ENV="$$APP_ENV"; \
 	set -a; [ -f .env ] && . ./.env; set +a; \
+	if [ -n "$$APP_ENV_SET" ]; then export APP_ENV="$$ORIG_APP_ENV"; fi; \
 	if [ -z "$$DB_MIGRATE_URL" ]; then \
 		echo "Error: DB_MIGRATE_URL is empty or unset" >&2; \
 		exit 1; \

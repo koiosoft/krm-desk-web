@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -147,11 +148,17 @@ func TestSeedKoiosoftRejectsUnprivilegedRuntimeRole(t *testing.T) {
 	t.Setenv("KRM_ADMIN_PASSWORD", "valid-password-123")
 	t.Setenv("KRM_ADMIN_NAME", "KOIOSOFT Admin")
 
-	if _, err := db.Exec(ctx, "SET LOCAL ROLE krm_app"); err != nil {
-		t.Fatalf("set local role krm_app: %v", err)
-	}
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+			t.Fatalf("set local role krm_app: %v", err)
+		}
 
-	if err := seeders.SeedKoiosoft(ctx); err == nil {
-		t.Fatalf("expected SeedKoiosoft to fail under unprivileged krm_app role")
+		if err := seeders.SeedKoiosoft(txCtx); err == nil {
+			t.Fatalf("expected SeedKoiosoft to fail under unprivileged krm_app role")
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("transaction failed: %v", err)
 	}
 }
