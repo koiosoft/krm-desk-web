@@ -21,3 +21,9 @@ Define the normative database role separation and Row-Level Security (RLS) readi
 ## 5. Verification Invariants
 - The runtime role lacks superuser, bypass-RLS, and table-ownership privileges.
 - Runtime data-manipulation operations succeed on tables and sequences created by the migration owner role.
+- **Inspecting RLS-guarded tables:** The `tenants` table enforces `FORCE ROW LEVEL SECURITY`
+  and carries only a `SELECT` policy, so the migration owner role (`DB_MIGRATE_URL`,
+  `krm_migrator`) returns **zero rows** when queried directly even though the data is present.
+  For ad-hoc inspection use the superuser test connection (`DB_TEST_URL`), not the migration
+  connection. Seeders work around this by temporarily running
+  `ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY` inside their transaction and restoring it.

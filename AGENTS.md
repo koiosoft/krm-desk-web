@@ -26,6 +26,16 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 - Lint/format frontend: `npm run check` / `npm run check:fix`
 - Build frontend assets: `npm run build` (or `npm run build:ssr` for SSR)
 
+## Seeders
+
+- `make seed` — seeds the KOIOSOFT tenant and its admin user (the default). Idempotent.
+- `make seed SEEDER=demo` — **DEV ONLY.** Adds a second tenant (`DEMO Tenant`, slug `demo`)
+  plus a `tenant_users` membership linking it to the user identified by `KRM_ADMIN_EMAIL`,
+  so the TenantSwitcher lists two workspaces. Idempotent. The seeder refuses to run when
+  `APP_ENV` is not `local`, `testing`, or `staging` (the framework defaults `APP_ENV` to
+  production when unset, so an unset value also refuses). Run the default `make seed` first
+  so the admin user exists — the demo seeder attaches to it and does not create it.
+
 ## Conventions
 
 - Check the installed framework docs first. Never guess Laravel for Go APIs from Laravel PHP or other Go frameworks—use the `writing-laravel-go-apps` skill to locate and read the exact Markdown docs for the installed `go.laravel.com` version.
