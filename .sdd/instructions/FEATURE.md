@@ -17,64 +17,64 @@ Sprint 1A multi-tenant foundation for KRM-Desk on Laravel for Go v0.4.0: Postgre
 
 ## Task List
 
-- TASK001 [ ] Create the `tenants` migration and the `models.Tenant` struct for the root workspace table. [ASSET: ./assets/TASK001_spec.md]
+- TASK001 [x] Create the `tenants` migration and the `models.Tenant` struct for the root workspace table. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK002 [ ] Create the `tenant_users` migration and the `models.TenantUser` struct for tenant membership rows. [ASSET: ./assets/TASK002_spec.md]
+- TASK002 [x] Create the `tenant_users` migration and the `models.TenantUser` struct for tenant membership rows. [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK003 [ ] Create the `contacts` migration and the `models.Contact` struct for tenant-scoped contact records. [ASSET: ./assets/TASK003_spec.md]
+- TASK003 [x] Create the `contacts` migration and the `models.Contact` struct for tenant-scoped contact records. [ASSET: ./assets/TASK003_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK004 [ ] Create the `visitors` migration and the `models.Visitor` struct for tenant-scoped visitor rows. [ASSET: ./assets/TASK004_spec.md]
+- TASK004 [x] Create the `visitors` migration and the `models.Visitor` struct for tenant-scoped visitor rows. [ASSET: ./assets/TASK004_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK005 [ ] Create the `contact_notes` migration and the `models.ContactNote` struct for tenant-scoped notes on contacts. [ASSET: ./assets/TASK005_spec.md]
+- TASK005 [x] Create the `contact_notes` migration and the `models.ContactNote` struct for tenant-scoped notes on contacts. [ASSET: ./assets/TASK005_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK006 [ ] Add a forward-only migration that enables and forces Row Level Security on all multi-tenant tables and creates the exact policies. [ASSET: ./assets/TASK006_spec.md]
+- TASK006 [x] Add a forward-only migration that enables and forces Row Level Security on all multi-tenant tables and creates the exact policies. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK007 [ ] Implement the idempotent KOIOSOFT tenant seeder and update `.env.example` with non-sensitive placeholders. [ASSET: ./assets/TASK007_spec.md]
+- TASK007 [x] Implement the idempotent KOIOSOFT tenant seeder and update `.env.example` with non-sensitive placeholders. [ASSET: ./assets/TASK007_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK008 [ ] Implement the `services.TenantContext` package that wraps DB transactions with the per-request RLS settings. [ASSET: ./assets/TASK008_spec.md]
+- TASK008 [x] Implement the `services.TenantContext` package that wraps DB transactions with the per-request RLS settings. [ASSET: ./assets/TASK008_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK009 [ ] Implement the `services.SessionIndex` package that tracks and revokes Redis session IDs per user. [ASSET: ./assets/TASK009_spec.md]
+- TASK009 [x] Implement the `services.SessionIndex` package that tracks and revokes Redis session IDs per user. [ASSET: ./assets/TASK009_spec.md]
 ## SKILLS_REQUIRED: [auth-and-authorization, writing-laravel-go-apps]
-- TASK010 [ ] Implement the `services.ContactResolver` package that idempotently resolves or creates contacts inside an RLS transaction. [ASSET: ./assets/TASK010_spec.md]
+- TASK010 [x] Implement the `services.ContactResolver` package that idempotently resolves or creates contacts inside an RLS transaction. [ASSET: ./assets/TASK010_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, validation-and-input, writing-laravel-go-apps]
-- TASK011 [ ] Implement the `services.AgentCache` package with tenant-scoped agent presence cache and debounce keys. [ASSET: ./assets/TASK011_spec.md]
+- TASK011 [x] Implement the `services.AgentCache` package with tenant-scoped agent presence cache and debounce keys. [ASSET: ./assets/TASK011_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK012 [ ] Implement the `validators.LogoURL` helper that restricts white-label logos to safe sources. [ASSET: ./assets/TASK012_spec.md]
+- TASK012 [x] Implement the `validators.LogoURL` helper that restricts white-label logos to safe sources. [ASSET: ./assets/TASK012_spec.md]
 ## SKILLS_REQUIRED: [validation-and-input, writing-laravel-go-apps]
-- TASK013 [ ] Implement the `middleware.TenantContextTx` middleware that opens the per-request RLS transaction and propagates its context. [ASSET: ./assets/TASK013_spec.md]
+- TASK013 [x] Implement the `middleware.TenantContextTx` middleware that opens the per-request RLS transaction and propagates its context. [ASSET: ./assets/TASK013_spec.md]
 ## SKILLS_REQUIRED: [auth-and-authorization, writing-laravel-go-apps]
-- TASK014 [ ] Implement the `POST /login` and `POST /logout` resource handlers under `handlers/auth/`. [ASSET: ./assets/TASK014_spec.md]
+- TASK014 [x] Implement the `POST /login` and `POST /logout` resource handlers under `handlers/auth/`. [ASSET: ./assets/TASK014_spec.md]
 ## SKILLS_REQUIRED: [auth-and-authorization, validation-and-input, writing-laravel-go-apps]
-- TASK015 [ ] Implement the `GET /dashboard` handler that renders Inertia `Dashboard` with shared props. [ASSET: ./assets/TASK015_spec.md]
+- TASK015 [x] Implement the `GET /dashboard` handler that renders Inertia `Dashboard` with shared props. [ASSET: ./assets/TASK015_spec.md]
 ## SKILLS_REQUIRED: [auth-and-authorization, inertia-frontend, writing-laravel-go-apps]
-- TASK016 [ ] Implement the `POST /tenant/switch` handler with membership revalidation and structured audit logging. [ASSET: ./assets/TASK016_spec.md]
+- TASK016 [x] Implement the `POST /tenant/switch` handler with membership revalidation and structured audit logging. [ASSET: ./assets/TASK016_spec.md]
 ## SKILLS_REQUIRED: [auth-and-authorization, validation-and-input, writing-laravel-go-apps]
-- TASK017 [ ] Wire routes and middleware in `routes/web.go` and `bootstrap/app.go`. [ASSET: ./assets/TASK017_spec.md]
+- TASK017 [x] Wire routes and middleware in `routes/web.go` and `bootstrap/app.go`. [ASSET: ./assets/TASK017_spec.md]
 ## SKILLS_REQUIRED: [auth-and-authorization, writing-laravel-go-apps]
-- TASK018 [ ] Implement `resources/js/layouts/AppLayout.tsx` with dynamic white-label CSS tokens, Tenant Switcher, and Logout. [ASSET: ./assets/TASK018_spec.md]
+- TASK018 [x] Implement `resources/js/layouts/AppLayout.tsx` with dynamic white-label CSS tokens, Tenant Switcher, and Logout. [ASSET: ./assets/TASK018_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
-- TASK019 [ ] Implement the Inertia `Login` page and shared TypeScript types for tenant/membership data. [ASSET: ./assets/TASK019_spec.md]
+- TASK019 [x] Implement the Inertia `Login` page and shared TypeScript types for tenant/membership data. [ASSET: ./assets/TASK019_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
-- TASK020 [ ] Implement the Inertia `Dashboard` page rendering tenant branding and the Tenant Switcher trigger. [ASSET: ./assets/TASK020_spec.md]
+- TASK020 [x] Implement the Inertia `Dashboard` page rendering tenant branding and the Tenant Switcher trigger. [ASSET: ./assets/TASK020_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] Add unit tests for `validators.LogoURL` in `validators/logo_url_test.go` covering allowed and rejected inputs (empty, /storage/, https://, data:, javascript:, http://, file://, relative paths not under /storage/).
-- UNIT002 [ ] Add unit tests for `services.ContactResolver` email/phone normalization in `services/contact_resolver_test.go` (mixed-case email is trimmed + lowercased; phone is trimmed; nil pointers skip normalization; lookup vs insert paths).
-- UNIT003 [ ] Add unit tests for `services.AgentCache` key formatting and TTL values in `services/agent_cache_test.go` (key shape `tenant:{id}:agent:{user_id}` and debounce suffix, TTL 10m/30s).
-- UNIT004 [ ] Add unit tests for `services.SessionIndex.Track` / `RevokeOne` / `RevokeAll` using a miniredis fake in `services/session_index_test.go` (Track adds to `user_sessions:<userID>`; RevokeAll removes both the index set and the underlying session keys).
+- UNIT001 [x] Add unit tests for `validators.LogoURL` in `validators/logo_url_test.go` covering allowed and rejected inputs (empty, /storage/, https://, data:, javascript:, http://, file://, relative paths not under /storage/).
+- UNIT002 [x] Add unit tests for `services.ContactResolver` email/phone normalization in `services/contact_resolver_test.go` (mixed-case email is trimmed + lowercased; phone is trimmed; nil pointers skip normalization; lookup vs insert paths).
+- UNIT003 [x] Add unit tests for `services.AgentCache` key formatting and TTL values in `services/agent_cache_test.go` (key shape `tenant:{id}:agent:{user_id}` and debounce suffix, TTL 10m/30s).
+- UNIT004 [x] Add unit tests for `services.SessionIndex.Track` / `RevokeOne` / `RevokeAll` using a miniredis fake in `services/session_index_test.go` (Track adds to `user_sessions:<userID>`; RevokeAll removes both the index set and the underlying session keys).
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] Add RLS isolation feature tests under `tests/feature/rls_isolation_test.go` that grant `USAGE` on schema/sequences and DML on all RLS tables to `krm_app` in the test DB, then `SET LOCAL ROLE krm_app`, and prove Tenant #1 vs Tenant #2 cannot see each other's `tenant_users`, `contacts`, `visitors`, `contact_notes` rows, and that membership-only `SELECT` on `tenants` is enforced (a user with no membership sees zero tenants).
-- INT002 [ ] Add a connection-pool concurrency leak test under `tests/feature/pool_concurrency_test.go` that runs N parallel goroutines for Tenant #1 and Tenant #2 under `SET LOCAL ROLE krm_app` against the same app `db` / `pgx` connection pool and asserts zero `app.current_tenant_id` leakage between goroutines (each goroutine only ever sees its own tenant's rows).
-- INT003 [ ] Add auth feature tests under `tests/feature/auth_test.go` covering: valid login redirects to `/dashboard` and stores `active_tenant_id` in session; invalid credentials return field-level error via `web.Fail`/`web.Invalid`; login is rejected for a user with 0 active tenant memberships (explicitly revoking any session created by `auth.AttemptThrottled`, no `active_tenant_id = 0` session remains); password policy (12–72 bytes, bcrypt) is enforced on user creation/password change (not pre-blocking login format); CSRF is enforced on `POST /login`, `POST /logout`, and `POST /tenant/switch`; logout removes the session from `user_sessions:<userID>` and a subsequent HTTP request with that cookie redirects to `/login`.
-- INT004 [ ] Add tenant switch + bulk session revocation feature tests under `tests/feature/tenant_switch_test.go` covering: `POST /tenant/switch` with valid `tenant_uuid` updates `active_tenant_id` and emits a structured audit log entry with `user_id`, `from_tenant_id`, `to_tenant_id`, `ip`, `timestamp`; switching to an inactive or non-member tenant returns 403 without modifying `active_tenant_id`; bulk revocation via `services.SessionIndex.RevokeAll` deletes all underlying session keys so subsequent requests with any of those cookies redirect to `/login`.
+- INT001 [x] Add RLS isolation feature tests under `tests/feature/rls_isolation_test.go` that grant `USAGE` on schema/sequences and DML on all RLS tables to `krm_app` in the test DB, then `SET LOCAL ROLE krm_app`, and prove Tenant #1 vs Tenant #2 cannot see each other's `tenant_users`, `contacts`, `visitors`, `contact_notes` rows, and that membership-only `SELECT` on `tenants` is enforced (a user with no membership sees zero tenants).
+- INT002 [x] Add a connection-pool concurrency leak test under `tests/feature/pool_concurrency_test.go` that runs N parallel goroutines for Tenant #1 and Tenant #2 under `SET LOCAL ROLE krm_app` against the same app `db` / `pgx` connection pool and asserts zero `app.current_tenant_id` leakage between goroutines (each goroutine only ever sees its own tenant's rows).
+- INT003 [x] Add auth feature tests under `tests/feature/auth_test.go` covering: valid login redirects to `/dashboard` and stores `active_tenant_id` in session; invalid credentials return field-level error via `web.Fail`/`web.Invalid`; login is rejected for a user with 0 active tenant memberships (explicitly revoking any session created by `auth.AttemptThrottled`, no `active_tenant_id = 0` session remains); password policy (12–72 bytes, bcrypt) is enforced on user creation/password change (not pre-blocking login format); CSRF is enforced on `POST /login`, `POST /logout`, and `POST /tenant/switch`; logout removes the session from `user_sessions:<userID>` and a subsequent HTTP request with that cookie redirects to `/login`.
+- INT004 [x] Add tenant switch + bulk session revocation feature tests under `tests/feature/tenant_switch_test.go` covering: `POST /tenant/switch` with valid `tenant_uuid` updates `active_tenant_id` and emits a structured audit log entry with `user_id`, `from_tenant_id`, `to_tenant_id`, `ip`, `timestamp`; switching to an inactive or non-member tenant returns 403 without modifying `active_tenant_id`; bulk revocation via `services.SessionIndex.RevokeAll` deletes all underlying session keys so subsequent requests with any of those cookies redirect to `/login`.
 
 ## End Integration Test List
 

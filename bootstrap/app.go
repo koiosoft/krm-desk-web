@@ -53,9 +53,23 @@ func Options() laravel.Options {
 	}
 }
 
+type sharedUser struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
 func share(r *web.Request) (inertia.Props, error) {
+	var authUser any
+	if user := models.CurrentUser(r); user != nil {
+		authUser = sharedUser{
+			Name:  user.Name,
+			Email: user.Email,
+		}
+	}
+
 	return inertia.Props{
-		"name":   config.From(r).App.Name,
-		"status": r.Session().Get("status"),
+		"name":      config.From(r).App.Name,
+		"auth.user": authUser,
+		"status":    r.Session().Get("status"),
 	}, nil
 }
