@@ -1,11 +1,10 @@
 {
   "include_extensions": [
-    ".py",
-    ".js",
+    ".go",
     ".ts",
     ".tsx",
-    ".json",
-    ".md"
+    ".js",
+    ".css"
   ],
   "exclude_extensions": [
     ".log",
@@ -16,29 +15,27 @@
     ".md",
     ".txt",
     ".json",
-    ".yaml"
+    ".yaml",
+    ".sum"
   ],
   "exclude_dirs": [
     "node_modules",
     ".git",
-    "venv",
-    ".agentless-lite-venv",
-    "dist",
-    "build",
-    "__pycache__",
+    ".agents",
+    ".sdd",
+    ".pi",
+    ".config",
     ".idea",
     ".vscode",
-    ".venv",
-    ".pytest_cache",
     ".agent-instructor",
     ".aider.tags.cache.v4",
-    "migrations",
-    "scripts",
+    "dist",
+    "build",
+    "public",
+    "storage",
+    "docker",
     "logs",
-    "browser_data",
-    "tests",
-    "docs",
-    "utils"
+    "tests"
   ],
   "max_file_size_bytes": 1048576,
   "max_chars_for_embedding": 1500,
@@ -75,7 +72,7 @@
       "mode_auto": true,
       "run_unit": true,
       "run_integration": true,
-      "run_ui": true,
+      "run_ui": false,
       "run_dod": true
     }
   }
