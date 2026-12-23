@@ -70,6 +70,13 @@
       "run_integration": false,
       "run_ui": false,
       "run_dod": false
+    },
+    "FEATURE": {
+      "mode_auto": true,
+      "run_unit": true,
+      "run_integration": true,
+      "run_ui": false,
+      "run_dod": true
     }
   }
 }

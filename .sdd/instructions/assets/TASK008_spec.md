@@ -1,8 +1,2 @@
 ## Specification: TASK008
-Task runner | Root Makefile with .PHONY declaration.
-Expose exact targets:
-- infra-up: start Docker backing services.
-- infra-down: stop Docker backing services.
-- migrate: load .env (set -a; [ -f .env ] && . ./.env; set +a;), fail fast if DB_MIGRATE_URL is empty, and run Laravel for Go migrations with DATABASE_URL="$$DB_MIGRATE_URL".
-- test: go test ./...
-- docker-build: docker build -f docker/Dockerfile -t krm-desk:bootstrap .
+Create `services/tenant_context.go` exporting `TenantContext` with methods `WithUserTx(ctx context.Context, userID int64, fn func(txCtx context.Context) error) error` and `WithTenantTx(ctx context.Context, tenantID, userID int64, fn func(txCtx context.Context) error) error`. `WithTenantTx` opens a transaction, executes `SELECT set_config('app.current_tenant_id', $1, true)` with `strconv.FormatInt(tenantID, 10)` and `SELECT set_config('app.current_user_id', $1, true)` with `strconv.FormatInt(userID, 10)`, then invokes `fn(txCtx)` passing the transaction context to all downstream handlers and `model.Query` calls. `WithUserTx` sets only `app.current_user_id` (used by `/login` to query memberships before any tenant is selected). The `is_local = true` flag plus the `NULLIF(..., '')` guard in policies guarantee zero leakage and no `22P02` errors across pooled connections. [CONTEXT_REQUIRED: confirm the exact `db.Transaction(ctx, func(ctx) error)` and `db.Exec(ctx, sql, args...)` signatures against the installed go.laravel.com v0.4.0 `docs/database.md` before implementation.]

@@ -1,0 +1,2 @@
+## Specification: TASK011
+Create `services/agent_cache.go` exporting `AgentCache` with helpers for the agent presence Redis cache. Use key format `tenant:{id}:agent:{user_id}` with TTL `10 * time.Minute` for the presence payload, and debounce key `tenant:{id}:agent:{user_id}:last_active_debounce` with TTL `30 * time.Second` so `last_active_at` writes are throttled per tenant + user. All keys are tenant-scoped to prevent cross-tenant bleed.

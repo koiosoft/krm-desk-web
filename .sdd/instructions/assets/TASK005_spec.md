@@ -1,8 +1,3 @@
 ## Specification: TASK005
-Prerequisite: Execute TASK007 before TASK005 so clsx, tailwind-merge, and lucide-react are already installed.
-UI component base | shadcn/ui + white-label CSS variables | Required for KRM-Desk theming.
-Frontend stack | React 19.3, TypeScript 5.9, Tailwind CSS 4.3, Inertia v3 (@inertiajs/react), Vite Plus (vp).
-Create:
-- components.json at project root configured for Tailwind CSS v4 (tailwind.config: "", tailwind.css: "resources/css/app.css", cssVariables: true, exact @/* aliases matching tsconfig.json).
-- resources/js/lib/utils.ts exporting the cn() helper combining clsx and tailwind-merge.
-- resources/js/components/ui/ directory (tracked via .gitkeep or initial file).
+Add migration `database/migrations/2024_01_01_000050_create_contact_notes_table.go` named `create_contact_notes_table` and register it after `create_visitors_table`. Define table `contact_notes` with: `id BIGINT PRIMARY KEY`, `tenant_id BIGINT NOT NULL` (FK → `tenants.id` ON DELETE CASCADE), `contact_id BIGINT NOT NULL` (FK → `contacts.id` ON DELETE CASCADE), `author_user_id BIGINT NOT NULL` (FK → `users.id`), `body TEXT NOT NULL`, `created_at`, `updated_at`.
+Create `models/contact_note.go` defining `models.ContactNote` embedding `model.Model` with fields `ID int64`, `TenantID int64`, `ContactID int64`, `AuthorUserID int64`, `Body string`, plus timestamps; snake_case JSON tags and `db` tags pointing to the `contact_notes` table.

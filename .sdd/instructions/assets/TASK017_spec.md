@@ -1,0 +1,3 @@
+## Specification: TASK017
+In `routes/web.go`, register: `GET /login` and `POST /login` (route name `login`) under guest-only middleware; `POST /logout` (route name `logout`) under auth (without `TenantContextTx`); `GET /dashboard` (route name `dashboard`) under auth + `TenantContextTx`; `POST /tenant/switch` (route name `tenant.switch`) under auth (without `TenantContextTx`, so users with a deactivated active tenant can still switch or log out). All `POST` mutations must use the native `web` middleware so CSRF is enforced.
+In `bootstrap/app.go`, register `auth.Session[models.User]{}` (consistent with existing starter), attach the `TenantContextTx` middleware to authenticated dashboard routes, and ensure CSRF and session middleware remain enabled.
