@@ -1,0 +1,6 @@
+## Specification: TASK034
+Add resources/js/pages/Conversations/Index.tsx for both GET /conversations and GET /conversations/{uuid}, accepting selected_conversation = null or a loaded thread with messages.
+Implement a desktop split-pane list and thread in resources/js/pages/Conversations/Index.tsx, keeping the list and tenant Reverb subscription mounted while switching threads; at widths below lg show either the list or a full-screen thread with a back link to /conversations.
+Add category, status, and optional assigned_agent_uuid filters, manual test conversation creation, status controls, message delivery indicators, internal-note display, and human/ai agent kind badges in resources/js/pages/Conversations/Index.tsx.
+Integrate the composer, tenant and thread realtime subscriptions, and socket presence lifecycle in resources/js/pages/Conversations/Index.tsx, preserving historical threads from soft-deleted inboxes while excluding inactive or soft-deleted inboxes from manual creation choices.
+Expose simulate-inbound controls only for local/testing in resources/js/pages/Conversations/Index.tsx and use semantic CSS custom properties and shadcn/ui primitives throughout.

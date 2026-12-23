@@ -1,0 +1,5 @@
+## Specification: TASK011
+Add ws/broadcast.go to publish tenant inbox and conversation updates using tenant_uuid and conversation_uuid, producing wire channels private-tenant.{tenant_uuid}.inboxes and private-tenant.{tenant_uuid}.conversation.{conversation_uuid}.
+Serialize broadcast references in ws/broadcast.go as tenant_uuid, inbox_uuid, conversation_uuid, agent_uuid, and agent_kind where relevant; never serialize internal id, agent_id, user_id, encrypted_config, or webhook_secret.
+Support internal-note updates only on the internal agent-facing channel in ws/broadcast.go, never through ChannelDriver.Send, and support ephemeral typing events containing agent_uuid and agent_kind.
+Support availability events in ws/broadcast.go with agent_uuid absent or null for a member without an agents row; require callers to publish transactional updates after COMMIT.

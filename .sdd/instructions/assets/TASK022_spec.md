@@ -1,0 +1,5 @@
+## Specification: TASK022
+Add POST /conversations/{uuid}/status handling in handlers/conversations/actions.go for open, resolved, and abandoned states, returning 422 for invalid status transitions and broadcasting ConversationUpdated only after COMMIT.
+Add POST /conversations/{uuid}/simulate-inbound handling in handlers/conversations/actions.go only for local and testing environments; dispatch ProcessIncomingMessageJob with explicit tenant_id and tenant_uuid, sender_type = 'contact', and sender_agent_id = NULL after COMMIT.
+Add POST /conversations/{uuid}/typing as a JSON 200 or 204 endpoint in handlers/conversations/actions.go, requiring an active human agents row before emitting an ephemeral typing event with agent_uuid and agent_kind.
+Resolve action targets within the current tenant in handlers/conversations/actions.go and return 404 for missing or foreign conversations.

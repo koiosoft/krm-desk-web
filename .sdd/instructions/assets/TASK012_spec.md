@@ -1,0 +1,5 @@
+## Specification: TASK012
+Add ProcessIncomingMessageJob in jobs/process_incoming_message.go with explicit tenant_id and tenant_uuid plus inbox, contact, external identifiers, and message body in its queue payload.
+Run database work in jobs/process_incoming_message.go inside WithTenantOnlyTx(ctx, tenantID, ...), resolving a contact with services.ContactResolver when needed and resolving related records within the same tenant.
+Insert inbound messages idempotently in jobs/process_incoming_message.go using the partial uniqueness of (tenant_id, conversation_id, external_message_id); set sender_type = 'contact' and sender_agent_id = NULL for simulated inbound messages.
+Update last_message_at and reopen abandoned conversations to open in jobs/process_incoming_message.go, then dispatch MessageReceived and broadcast through Reverb only after COMMIT; duplicate deliveries must not repeat message creation or its effects.

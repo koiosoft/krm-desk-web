@@ -1,0 +1,3 @@
+## Specification: TASK016
+Update the jobs.All registry in jobs/jobs.go to register ProcessIncomingMessageJob, SendOutgoingMessageJob, and CheckAgentOfflineJob using the project's existing Redis queue conventions.
+Update the listeners.All registry in listeners/listeners.go to register the empty listeners for ConversationCreated, ConversationAssigned, MessageReceived, MessageSent, and ConversationUpdated.

@@ -1,0 +1,5 @@
+## Specification: TASK023
+Add POST /presence/heartbeat handling in handlers/presence/presence.go to refresh socket_id in the required Redis ZSET with score now + 90s, set tenant_users.availability = 'online', and debounce last_active_at updates.
+Add POST /presence/disconnect handling in handlers/presence/presence.go to remove socket_id, purge expired sockets, and dispatch CheckAgentOfflineJob delayed by 30s only when no active sockets remain.
+Return JSON-compatible 200 or 204 responses from handlers/presence/presence.go and derive tenant_id and user_id from the authenticated context, not untrusted request identity fields.
+Carry tenant_id, tenant_uuid, user_id, and optional agent_uuid in the delayed job payload from handlers/presence/presence.go; support members without agents rows and enqueue only after the relevant transaction commits.

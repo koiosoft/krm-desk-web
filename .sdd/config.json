@@ -51,7 +51,7 @@
   "reasoning_effort": "low",
   "model_mapping": {
     "openrouter": {
-      "default": "minimax/minimax-m3"
+      "default": "openai/gpt-6.1-sol"
     },
     "ollama": {
       "default": "llama3",

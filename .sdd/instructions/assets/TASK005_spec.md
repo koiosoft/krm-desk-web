@@ -1,5 +1,4 @@
 ## Specification: TASK005
-Run go mod tidy from the repository root, then verify the result. NOTE: the promotion has already been satisfied — go.mod currently lists github.com/alicebob/miniredis/v2 v2.33.0 in the direct require block (because services/session_index_test.go imports it directly), and it is absent from the // indirect block. Confirm that state holds, and that no other dependency declarations change unexpectedly.
-Confirm go mod tidy produces no diff at all (the direct/indirect placement is already correct). Verify go.sum stays consistent (no orphan entries, no missing entries) and that go vet ./... reports no issues. A vet failure here is a hard gate per FOLLOW_UP §3.
-Do not manually edit go.mod or go.sum by hand — let go mod tidy be the authority so the indirect graph stays consistent. Only if the direct require entry is genuinely missing after tidy, investigate whether miniredis/v2 is actually used by production code (vs. only by tests) and add the direct import where appropriate, then re-run go mod tidy.
-Do not bump or downgrade other dependencies as a side-effect of this tidy. Any diff must be a minimal one scoped to miniredis/v2 only; a no-diff outcome is the expected and acceptable result.
+Update database/seeders/koiosoft_tenant_seeder.go to upsert the tenant admin's human agents row, adding the missing agent rather than assuming every tenant_users member must become an agent.
+Update database/seeders/demo_tenant_seeder.go to upsert the tenant admin's human agents row without creating duplicates on repeated runs.
+Use transactional NO FORCE ROW LEVEL SECURITY followed by restoration of FORCE ROW LEVEL SECURITY in both seeder files, matching the migration backfill's idempotent conflict handling.
