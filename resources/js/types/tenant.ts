@@ -21,7 +21,7 @@ export interface Membership {
 export interface PageProps {
     name?: string;
     auth?: {
-        user: AuthUser | null;
+        user?: AuthUser | null;
     } | null;
     active_tenant?: TenantSummary | null;
     tenants?: TenantSummary[];

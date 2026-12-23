@@ -22,7 +22,7 @@ interface TenantSwitcherProps {
 
 export function TenantSwitcher({ activeTenant, tenants }: TenantSwitcherProps) {
     const [switchingUuid, setSwitchingUuid] = useState<string | null>(null);
-    const activeTenants = tenants.filter((tenant) => tenant.is_active !== false);
+    const activeTenants = tenants;
     const isSwitching = switchingUuid !== null;
 
     function handleSwitch(tenant: TenantSummary) {

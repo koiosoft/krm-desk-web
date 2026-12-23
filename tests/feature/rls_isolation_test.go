@@ -2,6 +2,7 @@ package feature_test
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
 
@@ -553,5 +554,73 @@ func TestRLSBlocksReadsWithoutTenantOrUserContext(t *testing.T) {
 	}
 	if len(notes) != 0 {
 		t.Fatalf("expected 0 contact_notes without context, got %+v", notes)
+	}
+}
+func TestRLSAllowsSequenceUsageForRuntimeRole(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedRLSIsolationFixture(t, ctx)
+
+	var tc services.TenantContext
+
+	// Inside a WithTenantTx transaction (which runs as krm_app after the fixture's
+	// SET LOCAL ROLE), insert into each sequence-backed tenant-scoped table while
+	// omitting the explicit id column so PostgreSQL allocates it from the table's
+	// backing identity/sequence default. A successful insert returning a non-zero
+	// generated id proves USAGE on the postgres sequence for the krm_app runtime
+	// role (docker/postgres/init.sql GRANT USAGE ON ALL SEQUENCES + ALTER DEFAULT
+	// PRIVILEGES FOR ROLE krm_migrator; DATABASE_RLS.md §5 verification invariants).
+	err := tc.WithTenantTx(ctx, fix.tenant1ID, fix.user1ID, func(txCtx context.Context) error {
+		type seqInsert struct {
+			name string
+			sql  string
+			args []any
+		}
+
+		seqInserts := []seqInsert{
+			{
+				name: "tenant_users",
+				sql: `INSERT INTO tenant_users (tenant_id, user_id, role, availability, created_at, updated_at)
+					VALUES (?, ?, 'agent', 'offline', NOW(), NOW())
+					RETURNING id`,
+				args: []any{fix.tenant1ID, fix.outsiderUserID},
+			},
+			{
+				name: "contacts",
+				sql: `INSERT INTO contacts (tenant_id, uuid, name, created_at, updated_at)
+					VALUES (?, gen_random_uuid(), 'Sequence Usage Contact', NOW(), NOW())
+					RETURNING id`,
+				args: []any{fix.tenant1ID},
+			},
+			{
+				name: "visitors",
+				sql: `INSERT INTO visitors (tenant_id, uuid, contact_id, last_seen_at, created_at, updated_at)
+					VALUES (?, gen_random_uuid(), ?, NOW(), NOW(), NOW())
+					RETURNING id`,
+				args: []any{fix.tenant1ID, fix.contact1ID},
+			},
+			{
+				name: "contact_notes",
+				sql: `INSERT INTO contact_notes (tenant_id, contact_id, author_user_id, body, created_at, updated_at)
+					VALUES (?, ?, ?, 'Sequence usage note', NOW(), NOW())
+					RETURNING id`,
+				args: []any{fix.tenant1ID, fix.contact1ID, fix.user1ID},
+			},
+		}
+
+		for _, si := range seqInserts {
+			generatedID, err := db.SelectOne[int64](txCtx, si.sql, si.args...)
+			if err != nil {
+				return fmt.Errorf("sequence-backed %s INSERT under krm_app: %w", si.name, err)
+			}
+			if generatedID == 0 {
+				return fmt.Errorf("expected non-zero generated id for %s, got %d", si.name, generatedID)
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("sequence usage check failed: %v", err)
 	}
 }

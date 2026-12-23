@@ -1,25 +1,39 @@
 import { Form, Head, Link, usePage } from '@inertiajs/react';
 import { LogOut } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 
 import { TenantSwitcher } from '@/components/TenantSwitcher';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { buildBrandCssVariables, getTenantInitials } from '@/lib/brand';
-import type { AppPageProps } from '@/types';
+import type { PageProps } from '@/types';
 
+const ROOT_TOKEN_KEYS = ['--primary', '--primary-foreground', '--accent'] as const;
 interface AppLayoutProps {
     title?: string;
     children: ReactNode;
 }
 
 export function AppLayout({ title, children }: AppLayoutProps) {
-    const { active_tenant: activeTenant, tenants = [], auth, name: appName } = usePage<AppPageProps>().props;
+    const { active_tenant: activeTenant, tenants = [], auth, name: appName } = usePage<PageProps>().props;
     const brandStyle = buildBrandCssVariables(activeTenant);
     const tenantName = activeTenant?.name ?? appName ?? 'KRM Desk';
     const tenantLogoUrl = activeTenant?.logo_url ?? null;
     const user = auth?.user ?? null;
 
+    useEffect(() => {
+        const tokens = buildBrandCssVariables(activeTenant);
+
+        for (const key of ROOT_TOKEN_KEYS) {
+            document.documentElement.style.setProperty(key, tokens[key]);
+        }
+
+        return () => {
+            for (const key of ROOT_TOKEN_KEYS) {
+                document.documentElement.style.removeProperty(key);
+            }
+        };
+    }, [activeTenant]);
     return (
         <div style={brandStyle} className="min-h-screen bg-background text-foreground">
             {title ? <Head title={title} /> : null}

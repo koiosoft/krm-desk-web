@@ -22,31 +22,31 @@ signoff: false
 secret_scan: true
 secret_scan_exclude: []
 anthropic:
-  model: claude-haiku-4-5
-  temperature: 0
-  max_output_tokens: 32768
+    model: claude-haiku-4-5
+    temperature: 0
+    max_output_tokens: 32768
 deepseek:
-  model: deepseek-chat
-  temperature: 0
+    model: deepseek-chat
+    temperature: 0
 gemini:
-  model: gemini-3.1-flash-lite
-  temperature: 0
+    model: gemini-3.1-flash-lite
+    temperature: 0
 groq:
-  model: openai/gpt-oss-20b
-  temperature: 0
+    model: openai/gpt-oss-20b
+    temperature: 0
 mistral:
-  model: codestral-2508
-  temperature: 0
+    model: codestral-2508
+    temperature: 0
 ollama:
-  model: llama3.1
-  temperature: 0
-  timeout: 300
-  startup_timeout: 8
+    model: llama3.1
+    temperature: 0
+    timeout: 300
+    startup_timeout: 8
 openai:
-  model: google/gemma-4-31b-it
+    model: google/gemma-4-31b-it
 xai:
-  model: grok-4.3
-  temperature: 0
+    model: grok-4.3
+    temperature: 0
 openrouter:
-  base_url: https://openrouter.ai/api/v1
-  model: qwen/qwen3.7-flash
+    base_url: https://openrouter.ai/api/v1
+    model: qwen/qwen3.7-flash

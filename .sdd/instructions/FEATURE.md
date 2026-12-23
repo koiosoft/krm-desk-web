@@ -17,17 +17,17 @@ Close technical debt from BOOTSTRAP and Sprint 1A cycles by syncing white-label 
 
 ## Task List
 
-- TASK001 [ ] Make resources/js/types/tenant.ts the single source of truth for AuthUser, TenantSummary (without is_active), Membership, and PageProps (with auth?: { user?: AuthUser | null } | null), preserving the existing snake_case prop keys. [ASSET: ./assets/TASK001_spec.md]
+- TASK001 [x] Make resources/js/types/tenant.ts the single source of truth for AuthUser, TenantSummary (without is_active), Membership, and PageProps (with auth?: { user?: AuthUser | null } | null), preserving the existing snake_case prop keys. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
-- TASK002 [ ] Convert resources/js/types/index.ts into a pure re-export barrel that only re-exports AuthUser, TenantSummary, Membership, and PageProps from ./tenant, with no duplicated interface declarations of its own. [ASSET: ./assets/TASK002_spec.md]
+- TASK002 [x] Convert resources/js/types/index.ts into a pure re-export barrel that only re-exports AuthUser, TenantSummary, Membership, and PageProps from ./tenant, with no duplicated interface declarations of its own. [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
-- TASK003 [ ] Remove the dead tenant.is_active !== false filter from resources/js/components/TenantSwitcher.tsx and rely on the backend's already-active tenant list (ACK054). [ASSET: ./assets/TASK003_spec.md]
+- TASK003 [x] Remove the dead tenant.is_active !== false filter from resources/js/components/TenantSwitcher.tsx and rely on the backend's already-active tenant list (ACK054). [ASSET: ./assets/TASK003_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
-- TASK004 [ ] Sync --primary, --primary-foreground, and --accent from active_tenant onto document.documentElement.style inside resources/js/layouts/AppLayout.tsx via a useEffect keyed on activeTenant, with cleanup that removeProperty's all three tokens. Keep the inline style={brandStyle} on the layout root <div> to prevent SSR/hydration color flash. [ASSET: ./assets/TASK004_spec.md]
+- TASK004 [x] Sync --primary, --primary-foreground, and --accent from active_tenant onto document.documentElement.style inside resources/js/layouts/AppLayout.tsx via a useEffect keyed on activeTenant, with cleanup that removeProperty's all three tokens. Keep the inline style={brandStyle} on the layout root <div> to prevent SSR/hydration color flash. [ASSET: ./assets/TASK004_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, writing-laravel-go-apps]
-- TASK005 [ ] Verify go.mod dependency hygiene for github.com/alicebob/miniredis/v2 v2.33.0: confirm it is already in the direct require block (not // indirect) since services/session_index_test.go imports it directly, run go mod tidy and confirm it yields no diff, and confirm go vet ./... stays green. No promotion diff is expected — this is a verification task. [ASSET: ./assets/TASK005_spec.md]
+- TASK005 [x] Verify go.mod dependency hygiene for github.com/alicebob/miniredis/v2 v2.33.0: confirm it is already in the direct require block (not // indirect) since services/session_index_test.go imports it directly, run go mod tidy and confirm it yields no diff, and confirm go vet ./... stays green. No promotion diff is expected — this is a verification task. [ASSET: ./assets/TASK005_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK006 [ ] Harden the Makefile task runner: change infra-up to docker compose up -d --wait, declare a new seed target in .PHONY, and add the seed recipe that loads .env, fails fast (exit 1 + stderr) on empty DB_MIGRATE_URL, and runs DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed $$SEEDER with SEEDER ?= koiosoft. [ASSET: ./assets/TASK006_spec.md]
+- TASK006 [x] Harden the Makefile task runner: change infra-up to docker compose up -d --wait, declare a new seed target in .PHONY, and add the seed recipe that loads .env, fails fast (exit 1 + stderr) on empty DB_MIGRATE_URL, and runs DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed $$SEEDER with SEEDER ?= koiosoft. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
 
 ## End Task List
@@ -40,7 +40,7 @@ Close technical debt from BOOTSTRAP and Sprint 1A cycles by syncing white-label 
 
 ## Integration Test List
 
-- INT001 [ ] Add an explicit sequence USAGE assertion in tests/feature/rls_isolation_test.go: inside a WithTenantTx transaction context (after SET LOCAL ROLE krm_app), perform an INSERT into a sequence-backed table (e.g. contacts) that omits the explicit id column so it relies on the identity/sequence default, and assert the insert succeeds and returns a non-zero generated id — this proves USAGE on the postgres sequence backing tenants/tenant_users/contacts/visitors/contact_notes for the krm_app runtime role (per docker/postgres/init.sql GRANT USAGE ON ALL SEQUENCES + ALTER DEFAULT PRIVILEGES for FOR ROLE krm_migrator, per DATABASE_RLS.md §5 verification invariants). Do not duplicate the existing id-less "Same Tenant Contact" insert in TestRLSEnforcesCrossTenantWriteIsolation: either add an explicit non-zero-id assertion to that insert or add a dedicated TestRLSAllowsSequenceUsageForRuntimeRole test.
+- INT001 [x] Add an explicit sequence USAGE assertion in tests/feature/rls_isolation_test.go: inside a WithTenantTx transaction context (after SET LOCAL ROLE krm_app), perform an INSERT into a sequence-backed table (e.g. contacts) that omits the explicit id column so it relies on the identity/sequence default, and assert the insert succeeds and returns a non-zero generated id — this proves USAGE on the postgres sequence backing tenants/tenant_users/contacts/visitors/contact_notes for the krm_app runtime role (per docker/postgres/init.sql GRANT USAGE ON ALL SEQUENCES + ALTER DEFAULT PRIVILEGES for FOR ROLE krm_migrator, per DATABASE_RLS.md §5 verification invariants). Do not duplicate the existing id-less "Same Tenant Contact" insert in TestRLSEnforcesCrossTenantWriteIsolation: either add an explicit non-zero-id assertion to that insert or add a dedicated TestRLSAllowsSequenceUsageForRuntimeRole test.
 
 ## End Integration Test List
 

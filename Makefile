@@ -1,7 +1,9 @@
-.PHONY: infra-up infra-down migrate test docker-build
+SEEDER ?= koiosoft
+
+.PHONY: infra-up infra-down migrate seed test docker-build
 
 infra-up:
-	docker compose up -d
+	docker compose up -d --wait
 
 infra-down:
 	docker compose down
@@ -13,6 +15,14 @@ migrate:
 		exit 1; \
 	fi; \
 	DATABASE_URL="$$DB_MIGRATE_URL" go run . migrate
+
+seed:
+	set -a; [ -f .env ] && . ./.env; set +a; \
+	if [ -z "$$DB_MIGRATE_URL" ]; then \
+		echo "Error: DB_MIGRATE_URL is empty or unset" >&2; \
+		exit 1; \
+	fi; \
+	DATABASE_URL="$$DB_MIGRATE_URL" go run . db:seed $(SEEDER)
 
 test:
 	set -a; [ -f .env ] && . ./.env; set +a; \
