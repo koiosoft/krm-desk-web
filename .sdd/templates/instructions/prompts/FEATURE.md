@@ -120,7 +120,20 @@ which context is still needed.
   vague statements like "handle the feature".
 - Reference the relevant source files you were given as context.
 - Keep acceptance criteria **verifiable** (specific, observable outcomes).
-- If no UI is involved, leave `ui_tests` as `[]`.
+- **Test derivation from `execution_flags` (REQUIRED):** Inspect the
+  `execution_flags` object in the input JSON (`run_unit`, `run_integration`,
+  `run_ui`). Even if the plan does not list tests explicitly, evaluate every
+  task when the corresponding flag is `true`:
+  - If `run_unit` is `true`, derive verifiable domain/unit tests in
+    `unit_tests` for tasks containing testable logic; leave `unit_tests` as
+    `[]` only when no task has unit-testable behavior.
+  - If `run_integration` is `true`, derive integration tests in
+    `integration_tests` for tasks interacting across layers, services, DBs, or
+    APIs; leave `integration_tests` as `[]` only when no such interaction exists.
+  - If `run_ui` is `true`, evaluate whether any task touches UI surfaces
+    (components, layouts, styles/tokens, forms, frontend routes, SSR/hydration)
+    and derive verifiable UI tests in `ui_tests`; leave `ui_tests` as `[]` only
+    when no UI surface is affected.
 
 ### 6. Language — MUST output in English
 

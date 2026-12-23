@@ -139,6 +139,20 @@ tells the operator which context is still needed.
   exists, executable runs, config key accepted, etc.).
 - Do **not** invent requirements (frameworks, packages, or config) that were not
   provided; flag missing context with `[CONTEXT_REQUIRED: ...]` instead.
+- **Test derivation from `execution_flags` (REQUIRED):** Inspect the
+  `execution_flags` object in the input JSON (`run_unit`, `run_integration`,
+  `run_ui`). Even if the plan does not list tests explicitly, evaluate every
+  task when the corresponding flag is `true`:
+  - If `run_unit` is `true`, derive verifiable domain/unit tests in
+    `unit_tests` for tasks introducing testable logic; leave `unit_tests` as
+    `[]` only when no task has unit-testable behavior.
+  - If `run_integration` is `true`, derive integration tests in
+    `integration_tests` for tasks wiring layers, services, DBs, or APIs; leave
+    `integration_tests` as `[]` only when no such interaction exists.
+  - If `run_ui` is `true`, evaluate whether any task creates or touches UI
+    surfaces (components, layouts, styles/tokens, forms, frontend routes,
+    SSR/hydration) and derive verifiable UI tests in `ui_tests`; leave
+    `ui_tests` as `[]` only when no UI surface is affected.
 
 
 ### 6. Language — MUST output in English

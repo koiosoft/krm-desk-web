@@ -143,6 +143,20 @@ the operator which context is still needed.
   with `[CONTEXT_REQUIRED: ...]` instead.
 - Describe the fix as the smallest change that removes the symptom without
   widening scope (no refactors or enhancements unrelated to the reported bug).
+- **Test derivation from `execution_flags` (REQUIRED):** Inspect the
+  `execution_flags` object in the input JSON (`run_unit`, `run_integration`,
+  `run_ui`). Even if the plan does not list tests explicitly, evaluate every
+  task when the corresponding flag is `true`:
+  - If `run_unit` is `true`, derive verifiable regression/unit tests in
+    `unit_tests` for tasks fixing testable logic; leave `unit_tests` as `[]`
+    only when no task has unit-testable behavior.
+  - If `run_integration` is `true`, derive regression integration tests in
+    `integration_tests` for bugs spanning layers, services, DBs, or APIs; leave
+    `integration_tests` as `[]` only when no such interaction exists.
+  - If `run_ui` is `true`, evaluate whether any fix touches UI surfaces
+    (components, layouts, styles/tokens, forms, frontend routes, SSR/hydration)
+    and derive verifiable UI regression tests in `ui_tests`; leave `ui_tests`
+    as `[]` only when no UI surface is affected.
 
 
 ### 6. Language — MUST output in English
