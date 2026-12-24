@@ -1,0 +1,4 @@
+## Specification: TASK005
+Add MediaStorage in services/media_storage.go with Save(ctx context.Context, path string, r io.Reader) error, Open(ctx context.Context, path string) (io.ReadCloser, error), and Delete(ctx context.Context, path string) error.
+Add NewMediaStorage(disk string, rootDir string) in services/media_storage.go: empty or local selects LocalMediaStorage, s3 returns an explicit not-implemented error, and any other disk returns an unsupported-disk error; do not add an S3 SDK.
+Implement LocalMediaStorage in services/local_media_storage.go so Save, Open, and Delete cannot resolve paths outside rootDir; use private storage outside public/ and support tests with t.TempDir().

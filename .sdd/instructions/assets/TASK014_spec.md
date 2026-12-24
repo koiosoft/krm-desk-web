@@ -1,0 +1,4 @@
+## Specification: TASK014
+Add DownloadWhatsAppMediaJob in jobs/download_whatsapp_media.go with explicit tenant_id and tenant_uuid and tenant-isolated attachment/configuration access through WithTenantOnlyTx.
+Download WhatsApp media in two steps in jobs/download_whatsapp_media.go through the injectable driver client, enforcing the Meta/WhatsApp allowlist, CheckRedirect validation, explicit timeouts, io.LimitReader, MAX_ATTACHMENT_BYTES, and magic-byte MIME validation including application/ogg.
+Save valid media through MediaStorage in jobs/download_whatsapp_media.go and transition the pending attachment to ready with its storage metadata; transition failed downloads to failed with sanitized last_error and publish safe updates through AfterCommit.

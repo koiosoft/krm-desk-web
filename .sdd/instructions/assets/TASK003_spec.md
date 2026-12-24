@@ -1,3 +1,5 @@
 ## Specification: TASK003
-Add the existing InboxUpdatedEvent declaration from resources/js/lib/realtime.ts to resources/js/types/inbox.ts, preserving its exact field names, field types, optionality, and export name rather than inventing a new event payload.
-Add the existing AvailabilityUpdatedEvent declaration from resources/js/lib/realtime.ts to resources/js/types/agent.ts, preserving its exact field names, field types, optionality, and export name.
+Create webhook_tenants without RLS in database/migrations/create_webhook_routing_indexes.go, storing only tenant_id BIGINT PRIMARY KEY, tenant_uuid UUID NOT NULL UNIQUE, and is_active BOOLEAN NOT NULL, with a cascading tenant foreign key.
+Create webhook_endpoints without RLS in database/migrations/create_webhook_routing_indexes.go, storing only inbox_id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, inbox_uuid UUID NOT NULL UNIQUE, channel TEXT NOT NULL, is_active BOOLEAN NOT NULL, and deleted_at TIMESTAMPTZ NULL, with cascading inbox and tenant foreign keys.
+Add synchronization triggers on tenants and inboxes in database/migrations/create_webhook_routing_indexes.go that populate or update their respective indexes using only NEW; never query tenants or any RLS table inside either trigger and never copy secrets into these indexes.
+Backfill both indexes idempotently in database/migrations/create_webhook_routing_indexes.go using transactional NO FORCE ROW LEVEL SECURITY / FORCE ROW LEVEL SECURITY changes on the source tables; restore forced RLS without granting BYPASSRLS.

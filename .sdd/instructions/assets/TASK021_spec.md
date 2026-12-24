@@ -1,0 +1,3 @@
+## Specification: TASK021
+Add safe WhatsApp configuration fields in resources/js/types/inbox.ts for phone_number_id, waba_id, api_version, has_access_token, has_verify_token, and has_app_secret without adding secret-bearing response types.
+Add interaction_type, nullable messaging_window_expires_at, and attachment metadata/status types in resources/js/types/conversation.ts for the minimal message rendering flow; preserve snake_case API keys and camelCase local TypeScript variables.

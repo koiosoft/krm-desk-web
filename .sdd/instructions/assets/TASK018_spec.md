@@ -1,0 +1,6 @@
+## Specification: TASK018
+Extend POST /conversations/{uuid}/messages in handlers/conversation/store_message.go from JSON-only text handling to application/json or multipart/form-data with at most one optional attachment file; allow an empty body only when an attachment exists.
+Require auth, TenantContextTx, and an active human agent in handlers/conversation/store_message.go; return 403 when a non-agent attempts to send an attachment and resolve the conversation within tenant isolation.
+Create the message, validated private file, and ready attachment atomically in handlers/conversation/store_message.go; delete the written disk file if database work fails.
+Enqueue SendOutgoingMessageJob only through AfterCommit in handlers/conversation/store_message.go, or broadcast internal_note after commit; keep internal_note creation permitted even when the WhatsApp window has expired.
+Return safe snake_case message and attachment data from handlers/conversation/store_message.go without id, agent_id, user_id, encrypted_config, credentials, or unsafe last_error.

@@ -1,0 +1,4 @@
+## Specification: TASK009
+Extend inbox/config.go to store WhatsApp configuration using go.laravel.com/crypt with existing APP_KEY and APP_PREVIOUS_KEYS support; include phone_number_id, access_token, verify_token, optional waba_id, api_version, and app_secret.
+Implement WhatsApp configuration merging in inbox/config.go so PUT requests with omitted or empty secrets preserve previously encrypted secrets rather than erasing them.
+Restrict WhatsApp configuration responses in models/inbox.go to phone_number_id, waba_id, api_version, has_access_token, has_verify_token, and has_app_secret; never expose encrypted_config, access_token, app_secret, webhook_secret, or internal identifiers.

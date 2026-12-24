@@ -1,0 +1,3 @@
+## Specification: TASK020
+Extend conversation/events.go to publish the safe attachment metadata, interaction_type, and messaging_window_expires_at needed by the minimal conversation frontend, retaining snake_case JSON keys.
+Exclude id, agent_id, user_id, encrypted_config, access_token, app_secret, webhook_secret, private storage paths, and unsanitized last_error from broadcasts in conversation/events.go; retain tenant-scoped channels and AfterCommit dispatch.

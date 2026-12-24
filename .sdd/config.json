@@ -72,7 +72,7 @@
       "mode_auto": true,
       "run_unit": true,
       "run_integration": true,
-      "run_ui": false,
+      "run_ui": true,
       "run_dod": true
     }
   }
