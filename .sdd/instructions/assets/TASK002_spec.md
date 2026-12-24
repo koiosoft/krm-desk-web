@@ -1,5 +1,5 @@
 ## Specification: TASK002
 Consume server-provided inboxes, agents, and contacts in resources/js/pages/Conversations/Index.tsx using the existing optional contracts: Array<ConversationInbox | Inbox>, Agent[], and Contact[]; preserve the Agent kind union 'human' | 'ai'.
-Replace the import.meta.env.DEV fallback for can_simulate_inbound in resources/js/pages/Conversations/Index.tsx with a false default when the optional server prop is absent.
-Remove app_env from the props interface in resources/js/pages/Conversations/Index.tsx if it is no longer read; retain it only when an actual runtime consumer remains.
+Remove the import.meta.env.DEV fallback and the isLocalOrTestingEnv helper from resources/js/pages/Conversations/Index.tsx: can_simulate_inbound must default to false when the optional server prop is absent, and the client must evaluate only can_simulate_inbound === true with no import.meta.env reference.
+Remove app_env from the props interface in resources/js/pages/Conversations/Index.tsx, since it is no longer consumed after the import.meta.env gate is removed.
 Change InboxUpdatedEvent and AvailabilityUpdatedEvent imports in resources/js/pages/Conversations/Index.tsx from @/lib/realtime to @/types, preserving their existing usage in realtime handlers.

@@ -2,5 +2,5 @@
 Add inboxes to the existing inertia.Props in handlers/conversations/index.go, replacing its current omission with []ConversationInboxProp loaded for the active tenant and filtered by deleted_at IS NULL.
 Add agents and contacts to the existing inertia.Props in handlers/conversations/index.go, replacing their current omission with tenant-scoped []AgentProp and []ContactProp using the existing public serializers.
 Add can_simulate_inbound to handlers/conversations/index.go as a boolean computed from config.From(r).App.Env using env == config.Local || env == config.Testing, matching the existing rule in actions.go.
-Emit app_env from handlers/conversations/index.go only if resources/js/pages/Conversations/Index.tsx actually reads it after the frontend change; otherwise leave it absent.
+Do not emit app_env from handlers/conversations/index.go: TASK002 retires the import.meta.env gate, so resources/js/pages/Conversations/Index.tsx no longer consumes app_env.
 Restrict the added props in handlers/conversations/index.go to the existing public structs; do not expose config or revealed_webhook_secret, and do not add schemas, migrations, or new messaging behavior.
