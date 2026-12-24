@@ -244,3 +244,68 @@ func TestTenantContextTxRedirectsWithoutSessionWhenAuthenticated(t *testing.T) {
 		t.Fatalf("expected 302 redirect to /login, got status=%d location=%q", res.Status, res.Header.Get("Location"))
 	}
 }
+
+func TestTenantContextTxAfterCommitRunsOnlyWhenRequestCommits(t *testing.T) {
+	var events []string
+	var callbackInTx bool
+
+	client := tests.New(t, laraveltest.OptionFunc(func(_ testing.TB, options *laravel.Options) {
+		origWeb := options.Routes.Web
+		options.Routes.Web = func(route *routing.Router, cfg *config.Config) {
+			if origWeb != nil {
+				origWeb(route, cfg)
+			}
+
+			guarded := route.Middleware(middleware.TenantContextTx{})
+			guarded.Post("/test-tenant-tx/after-commit-ok", func(r *web.Request) *web.Response {
+				if err := services.AfterCommit(r, func(commitCtx context.Context) error {
+					callbackInTx = db.InTransaction(commitCtx)
+					events = append(events, "after-commit-ok")
+					return nil
+				}); err != nil {
+					return web.Fail(err)
+				}
+
+				events = append(events, "handler-ok")
+				return web.Text("ok")
+			})
+
+			guarded.Post("/test-tenant-tx/after-commit-fail", func(r *web.Request) *web.Response {
+				if err := services.AfterCommit(r, func(context.Context) error {
+					events = append(events, "after-commit-fail")
+					return nil
+				}); err != nil {
+					return web.Fail(err)
+				}
+
+				events = append(events, "handler-fail")
+				return web.Fail(errors.New("handler error"))
+			})
+		}
+	}))
+
+	fix := seedTenantContextFixture(t, client.Context())
+	userA := models.User{ID: fix.userAID, Name: "User A", Email: "user-a@example.test"}
+
+	client.ActingAs(&userA).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenantAID}).
+		Post("/test-tenant-tx/after-commit-ok", nil).
+		AssertOK()
+
+	if callbackInTx {
+		t.Fatal("expected handler AfterCommit callback context to run outside transaction")
+	}
+	if len(events) != 2 || events[0] != "handler-ok" || events[1] != "after-commit-ok" {
+		t.Fatalf("expected [handler-ok after-commit-ok], got %v", events)
+	}
+
+	events = nil
+	client.ActingAs(&userA).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenantAID}).
+		Post("/test-tenant-tx/after-commit-fail", nil).
+		AssertStatus(http.StatusInternalServerError)
+
+	if len(events) != 1 || events[0] != "handler-fail" {
+		t.Fatalf("expected only [handler-fail] after rollback, got %v", events)
+	}
+}

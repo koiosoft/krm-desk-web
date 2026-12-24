@@ -1,0 +1,571 @@
+package conversations
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	laravelauth "go.laravel.com/auth"
+	"go.laravel.com/config"
+	"go.laravel.com/db"
+	"go.laravel.com/inertia"
+	"go.laravel.com/pagination"
+	"go.laravel.com/routing"
+	"go.laravel.com/validation"
+	"go.laravel.com/validation/rule"
+	"go.laravel.com/web"
+
+	"app/middleware"
+	"app/models"
+	"app/services"
+)
+
+const conversationsPerPage = 25
+
+// UserProp represents the sanitized authenticated user exposed to Inertia pages.
+type UserProp struct {
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+// TenantProp represents a tenant workspace exposed to Inertia pages.
+type TenantProp struct {
+	UUID         string  `json:"uuid"`
+	Name         string  `json:"name"`
+	Slug         string  `json:"slug"`
+	BrandPrimary string  `json:"brand_primary"`
+	BrandAccent  string  `json:"brand_accent"`
+	LogoURL      *string `json:"logo_url"`
+}
+
+// MembershipProp represents the user's membership in the active tenant.
+type MembershipProp struct {
+	Role         string     `json:"role" db:"role"`
+	Availability string     `json:"availability" db:"availability"`
+	LastActiveAt *time.Time `json:"last_active_at" db:"last_active_at"`
+}
+
+// IndexFilters carries optional query string filters for conversation listing.
+type IndexFilters struct {
+	Category          string  `json:"category"`
+	Status            string  `json:"status"`
+	AssignedAgentUUID *string `json:"assigned_agent_uuid"`
+}
+
+// Rules validates optional conversation query string filters.
+func (f *IndexFilters) Rules() validation.Rules {
+	return validation.For(f,
+		rule.Field(&f.Category, rule.Max(100)),
+		rule.Field(&f.Status, rule.In(
+			models.ConversationStatusOpen,
+			models.ConversationStatusAbandoned,
+			models.ConversationStatusResolved,
+		)),
+		rule.Field(&f.AssignedAgentUUID, rule.UUID),
+	)
+}
+
+// ConversationInboxProp represents sanitized inbox metadata for conversation
+// history, including soft-deleted inboxes without exposing config or secrets.
+type ConversationInboxProp struct {
+	UUID      string     `json:"uuid"`
+	Name      string     `json:"name"`
+	Channel   string     `json:"channel"`
+	Category  string     `json:"category"`
+	IsActive  bool       `json:"is_active"`
+	DeletedAt *time.Time `json:"deleted_at"`
+}
+
+// ContactProp represents the public contact summary serialized in conversations.
+type ContactProp struct {
+	UUID       string  `json:"uuid"`
+	Name       string  `json:"name"`
+	Email      *string `json:"email"`
+	Phone      *string `json:"phone"`
+	ExternalID *string `json:"external_id"`
+}
+
+// AgentProp represents a sanitized agent summary using UUID references without
+// internal numeric agent_id or user_id values.
+type AgentProp struct {
+	UUID        string `json:"uuid"`
+	Kind        string `json:"kind"`
+	DisplayName string `json:"display_name"`
+	IsActive    bool   `json:"is_active"`
+}
+
+// ConversationProp represents a sanitized conversation list item.
+type ConversationProp struct {
+	UUID             string                `json:"uuid"`
+	Status           string                `json:"status"`
+	Subject          *string               `json:"subject"`
+	ExternalThreadID *string               `json:"external_thread_id"`
+	ChannelMetadata  map[string]any        `json:"channel_metadata"`
+	LastMessageAt    *time.Time            `json:"last_message_at"`
+	CreatedAt        time.Time             `json:"created_at"`
+	UpdatedAt        time.Time             `json:"updated_at"`
+	Inbox            ConversationInboxProp `json:"inbox"`
+	Contact          ContactProp           `json:"contact"`
+	AssignedAgent    *AgentProp            `json:"assigned_agent"`
+}
+
+// MessageProp represents a sanitized message within a selected conversation.
+type MessageProp struct {
+	UUID              string         `json:"uuid"`
+	Direction         string         `json:"direction"`
+	SenderType        string         `json:"sender_type"`
+	SenderAgent       *AgentProp     `json:"sender_agent"`
+	Body              string         `json:"body"`
+	DeliveryStatus    string         `json:"delivery_status"`
+	ExternalMessageID *string        `json:"external_message_id"`
+	ChannelMetadata   map[string]any `json:"channel_metadata"`
+	Attempts          int64          `json:"attempts"`
+	LastError         *string        `json:"last_error"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+}
+
+// ConversationDetailProp represents the selected conversation and its ordered messages.
+type ConversationDetailProp struct {
+	ConversationProp
+	Messages []MessageProp `json:"messages"`
+}
+
+type tenantRow struct {
+	ID           int64   `db:"id"`
+	UUID         string  `db:"uuid"`
+	Name         string  `db:"name"`
+	Slug         string  `db:"slug"`
+	BrandPrimary string  `db:"brand_primary"`
+	BrandAccent  string  `db:"brand_accent"`
+	LogoURL      *string `db:"logo_url"`
+}
+
+type conversationRow struct {
+	ID                int64                   `db:"id"`
+	UUID              string                  `db:"uuid"`
+	Status            string                  `db:"status"`
+	Subject           *string                 `db:"subject"`
+	ExternalThreadID  *string                 `db:"external_thread_id"`
+	ChannelMetadata   db.JSON[map[string]any] `db:"channel_metadata"`
+	LastMessageAt     *time.Time              `db:"last_message_at"`
+	CreatedAt         time.Time               `db:"created_at"`
+	UpdatedAt         time.Time               `db:"updated_at"`
+	InboxUUID         string                  `db:"inbox_uuid"`
+	InboxName         string                  `db:"inbox_name"`
+	InboxChannel      string                  `db:"inbox_channel"`
+	InboxCategory     string                  `db:"inbox_category"`
+	InboxIsActive     bool                    `db:"inbox_is_active"`
+	InboxDeletedAt    *time.Time              `db:"inbox_deleted_at"`
+	ContactUUID       string                  `db:"contact_uuid"`
+	ContactName       string                  `db:"contact_name"`
+	ContactEmail      *string                 `db:"contact_email"`
+	ContactPhone      *string                 `db:"contact_phone"`
+	ContactExternalID *string                 `db:"contact_external_id"`
+	AgentUUID         *string                 `db:"agent_uuid"`
+	AgentKind         *string                 `db:"agent_kind"`
+	AgentDisplayName  *string                 `db:"agent_display_name"`
+	AgentIsActive     *bool                   `db:"agent_is_active"`
+}
+
+type messageRow struct {
+	UUID              string                  `db:"uuid"`
+	Direction         string                  `db:"direction"`
+	SenderType        string                  `db:"sender_type"`
+	Body              string                  `db:"body"`
+	DeliveryStatus    string                  `db:"delivery_status"`
+	ExternalMessageID *string                 `db:"external_message_id"`
+	ChannelMetadata   db.JSON[map[string]any] `db:"channel_metadata"`
+	Attempts          int64                   `db:"attempts"`
+	LastError         *string                 `db:"last_error"`
+	CreatedAt         time.Time               `db:"created_at"`
+	UpdatedAt         time.Time               `db:"updated_at"`
+	AgentUUID         *string                 `db:"agent_uuid"`
+	AgentKind         *string                 `db:"agent_kind"`
+	AgentDisplayName  *string                 `db:"agent_display_name"`
+	AgentIsActive     *bool                   `db:"agent_is_active"`
+}
+
+// Index handles GET /conversations and renders Conversations/Index with
+// selected_conversation = null, paginated conversations, and active filters.
+func Index(r *web.Request) *web.Response {
+	return renderIndex(r, "")
+}
+
+// Show handles GET /conversations/{uuid} and renders Conversations/Index with
+// selected_conversation and its messages loaded alongside the conversation list.
+func Show(r *web.Request) *web.Response {
+	convUUID := r.PathValue("uuid")
+	if !routing.UUID(convUUID) {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return renderIndex(r, convUUID)
+}
+
+func renderIndex(r *web.Request, selectedUUID string) *web.Response {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return web.Abort(http.StatusMethodNotAllowed)
+	}
+
+	user := models.CurrentUser(r)
+	if user == nil || user.ID <= 0 || !r.HasSession() {
+		return web.Redirect("/login")
+	}
+
+	activeTenantID, ok := r.Session().Value[int64](middleware.ActiveTenantSessionKey)
+	if !ok || activeTenantID <= 0 {
+		return web.Redirect("/login")
+	}
+
+	filters, err := r.Query[IndexFilters]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	filters = normalizeFilters(filters)
+
+	var (
+		tenants              []TenantProp
+		activeTenant         TenantProp
+		membership           MembershipProp
+		conversations        *pagination.Paginator[ConversationProp]
+		selectedConversation *ConversationDetailProp
+		unauthorized         bool
+		notFound             bool
+	)
+
+	err = (services.TenantContext{}).WithTenantTx(r, activeTenantID, user.ID, func(txCtx context.Context) error {
+		var found bool
+		var loadErr error
+		tenants, activeTenant, found, loadErr = loadActiveTenants(txCtx, user.ID, activeTenantID)
+		if loadErr != nil {
+			return loadErr
+		}
+		if !found {
+			unauthorized = true
+			return nil
+		}
+
+		membership, loadErr = loadMembership(txCtx, activeTenantID, user.ID)
+		if loadErr != nil {
+			if db.IsNotFound(loadErr) {
+				unauthorized = true
+				return nil
+			}
+			return loadErr
+		}
+
+		if selectedUUID != "" {
+			detail, detailErr := loadSelectedConversation(txCtx, activeTenantID, selectedUUID)
+			if detailErr != nil {
+				if db.IsNotFound(detailErr) {
+					notFound = true
+					return nil
+				}
+				return detailErr
+			}
+			selectedConversation = &detail
+		}
+
+		conversations, loadErr = loadConversations(txCtx, activeTenantID, filters, r.Page(conversationsPerPage))
+		return loadErr
+	})
+	if err != nil {
+		return web.Fail(err)
+	}
+	if unauthorized {
+		return invalidateAndRedirect(r, user.ID)
+	}
+	if notFound {
+		return web.Abort(http.StatusNotFound)
+	}
+
+	return inertia.Render("Conversations/Index", inertia.Props{
+		"auth.user": UserProp{
+			Name:  user.Name,
+			Email: user.Email,
+		},
+		"active_tenant":         activeTenant,
+		"tenants":               tenants,
+		"membership":            membership,
+		"conversations":         conversations,
+		"selected_conversation": selectedConversation,
+		"filters":               filters,
+	})
+}
+
+func normalizeFilters(filters IndexFilters) IndexFilters {
+	filters.Category = strings.TrimSpace(filters.Category)
+	filters.Status = strings.TrimSpace(filters.Status)
+	if filters.AssignedAgentUUID != nil {
+		trimmed := strings.TrimSpace(*filters.AssignedAgentUUID)
+		if trimmed == "" {
+			filters.AssignedAgentUUID = nil
+		} else {
+			filters.AssignedAgentUUID = &trimmed
+		}
+	}
+
+	return filters
+}
+
+func loadActiveTenants(ctx context.Context, userID, activeTenantID int64) ([]TenantProp, TenantProp, bool, error) {
+	rows, err := db.Select[tenantRow](ctx, `
+		SELECT t.id, t.uuid, t.name, t.slug, t.brand_primary, t.brand_accent, t.logo_url
+		FROM tenants t
+		INNER JOIN tenant_users tu ON tu.tenant_id = t.id
+		WHERE tu.user_id = ?
+		  AND t.is_active = TRUE
+		ORDER BY t.id ASC
+	`, userID)
+	if err != nil {
+		return nil, TenantProp{}, false, err
+	}
+
+	tenants := make([]TenantProp, 0, len(rows))
+	var activeTenant TenantProp
+	found := false
+
+	for _, row := range rows {
+		prop := TenantProp{
+			UUID:         row.UUID,
+			Name:         row.Name,
+			Slug:         row.Slug,
+			BrandPrimary: row.BrandPrimary,
+			BrandAccent:  row.BrandAccent,
+			LogoURL:      row.LogoURL,
+		}
+		tenants = append(tenants, prop)
+		if row.ID == activeTenantID {
+			activeTenant = prop
+			found = true
+		}
+	}
+
+	return tenants, activeTenant, found, nil
+}
+
+func loadMembership(ctx context.Context, tenantID, userID int64) (MembershipProp, error) {
+	return db.SelectOne[MembershipProp](ctx, `
+		SELECT tu.role, tu.availability, tu.last_active_at
+		FROM tenant_users tu
+		INNER JOIN tenants t ON t.id = tu.tenant_id
+		WHERE tu.tenant_id = ?
+		  AND tu.user_id = ?
+		  AND t.is_active = TRUE
+		LIMIT 1
+	`, tenantID, userID)
+}
+
+func baseConversationQuery(tenantID int64) *db.Query {
+	// Join inboxes without filtering deleted_at so historical conversations from
+	// soft-deleted inboxes remain accessible in conversation history.
+	return db.Table("conversations AS c").
+		Join("inboxes AS i", "i.id", "=", "c.inbox_id").
+		Join("contacts AS ct", "ct.id", "=", "c.contact_id").
+		LeftJoin("agents AS a", "a.id", "=", "c.assigned_agent_id").
+		Select(
+			"c.id",
+			"c.uuid",
+			"c.status",
+			"c.subject",
+			"c.external_thread_id",
+			"c.channel_metadata",
+			"c.last_message_at",
+			"c.created_at",
+			"c.updated_at",
+			"i.uuid AS inbox_uuid",
+			"i.name AS inbox_name",
+			"i.channel AS inbox_channel",
+			"i.category AS inbox_category",
+			"i.is_active AS inbox_is_active",
+			"i.deleted_at AS inbox_deleted_at",
+			"ct.uuid AS contact_uuid",
+			"ct.name AS contact_name",
+			"ct.email AS contact_email",
+			"ct.phone AS contact_phone",
+			"ct.external_id AS contact_external_id",
+			"a.uuid AS agent_uuid",
+			"a.kind AS agent_kind",
+			"a.display_name AS agent_display_name",
+			"a.is_active AS agent_is_active",
+		).
+		WhereEq("c.tenant_id", tenantID)
+}
+
+func loadConversations(
+	ctx context.Context,
+	tenantID int64,
+	filters IndexFilters,
+	page pagination.Page,
+) (*pagination.Paginator[ConversationProp], error) {
+	query := baseConversationQuery(tenantID)
+
+	if filters.Category != "" {
+		query = query.WhereEq("i.category", filters.Category)
+	}
+	if filters.Status != "" {
+		query = query.WhereEq("c.status", filters.Status)
+	}
+	if filters.AssignedAgentUUID != nil {
+		query = query.WhereEq("a.uuid", *filters.AssignedAgentUUID)
+	}
+
+	paged, err := query.
+		OrderByRaw("COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC").
+		Paginate[conversationRow](ctx, page)
+	if err != nil {
+		return nil, err
+	}
+
+	appendValues := url.Values{}
+	if filters.Category != "" {
+		appendValues.Set("category", filters.Category)
+	}
+	if filters.Status != "" {
+		appendValues.Set("status", filters.Status)
+	}
+	if filters.AssignedAgentUUID != nil {
+		appendValues.Set("assigned_agent_uuid", *filters.AssignedAgentUUID)
+	}
+
+	return paged.Map(mapConversationRow).Appends(appendValues), nil
+}
+
+func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID string) (ConversationDetailProp, error) {
+	row, err := baseConversationQuery(tenantID).
+		WhereEq("c.uuid", convUUID).
+		First[conversationRow](ctx)
+	if err != nil {
+		return ConversationDetailProp{}, err
+	}
+
+	msgRows, err := db.Table("messages AS m").
+		LeftJoin("agents AS sa", "sa.id", "=", "m.sender_agent_id").
+		Select(
+			"m.uuid",
+			"m.direction",
+			"m.sender_type",
+			"m.body",
+			"m.delivery_status",
+			"m.external_message_id",
+			"m.channel_metadata",
+			"m.attempts",
+			"m.last_error",
+			"m.created_at",
+			"m.updated_at",
+			"sa.uuid AS agent_uuid",
+			"sa.kind AS agent_kind",
+			"sa.display_name AS agent_display_name",
+			"sa.is_active AS agent_is_active",
+		).
+		WhereEq("m.tenant_id", tenantID).
+		WhereEq("m.conversation_id", row.ID).
+		OrderBy("m.created_at").
+		OrderBy("m.id").
+		Get[messageRow](ctx)
+	if err != nil {
+		return ConversationDetailProp{}, err
+	}
+
+	messages := make([]MessageProp, 0, len(msgRows))
+	for _, msg := range msgRows {
+		messages = append(messages, MessageProp{
+			UUID:              msg.UUID,
+			Direction:         msg.Direction,
+			SenderType:        msg.SenderType,
+			SenderAgent:       mapAgentProp(msg.AgentUUID, msg.AgentKind, msg.AgentDisplayName, msg.AgentIsActive),
+			Body:              msg.Body,
+			DeliveryStatus:    msg.DeliveryStatus,
+			ExternalMessageID: msg.ExternalMessageID,
+			ChannelMetadata:   normalizeMetadata(msg.ChannelMetadata.V),
+			Attempts:          msg.Attempts,
+			LastError:         msg.LastError,
+			CreatedAt:         msg.CreatedAt,
+			UpdatedAt:         msg.UpdatedAt,
+		})
+	}
+
+	return ConversationDetailProp{
+		ConversationProp: mapConversationRow(row),
+		Messages:         messages,
+	}, nil
+}
+
+func mapConversationRow(row conversationRow) ConversationProp {
+	return ConversationProp{
+		UUID:             row.UUID,
+		Status:           row.Status,
+		Subject:          row.Subject,
+		ExternalThreadID: row.ExternalThreadID,
+		ChannelMetadata:  normalizeMetadata(row.ChannelMetadata.V),
+		LastMessageAt:    row.LastMessageAt,
+		CreatedAt:        row.CreatedAt,
+		UpdatedAt:        row.UpdatedAt,
+		Inbox: ConversationInboxProp{
+			UUID:      row.InboxUUID,
+			Name:      row.InboxName,
+			Channel:   row.InboxChannel,
+			Category:  row.InboxCategory,
+			IsActive:  row.InboxIsActive,
+			DeletedAt: row.InboxDeletedAt,
+		},
+		Contact: ContactProp{
+			UUID:       row.ContactUUID,
+			Name:       row.ContactName,
+			Email:      row.ContactEmail,
+			Phone:      row.ContactPhone,
+			ExternalID: row.ContactExternalID,
+		},
+		AssignedAgent: mapAgentProp(row.AgentUUID, row.AgentKind, row.AgentDisplayName, row.AgentIsActive),
+	}
+}
+
+func mapAgentProp(uuid, kind, displayName *string, isActive *bool) *AgentProp {
+	if uuid == nil || *uuid == "" {
+		return nil
+	}
+
+	prop := &AgentProp{
+		UUID: *uuid,
+	}
+	if kind != nil {
+		prop.Kind = *kind
+	}
+	if displayName != nil {
+		prop.DisplayName = *displayName
+	}
+	if isActive != nil {
+		prop.IsActive = *isActive
+	}
+
+	return prop
+}
+
+func normalizeMetadata(meta map[string]any) map[string]any {
+	if meta == nil {
+		return map[string]any{}
+	}
+
+	return meta
+}
+
+func invalidateAndRedirect(r *web.Request, userID int64) *web.Response {
+	if config.From(r).Session.Driver == "redis" && r.HasSession() {
+		if sessionID := r.Session().ID(); sessionID != "" {
+			if err := (services.SessionIndex{}).RevokeOne(r, userID, sessionID); err != nil {
+				return web.Fail(err)
+			}
+		}
+	}
+
+	if err := laravelauth.Logout(r); err != nil {
+		return web.Fail(err)
+	}
+
+	inertia.ClearHistory(r)
+
+	return web.Redirect("/login")
+}

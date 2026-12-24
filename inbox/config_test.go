@@ -1,0 +1,583 @@
+package inbox
+
+import (
+	"encoding/json/v2"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+
+	laravel "go.laravel.com"
+	"go.laravel.com/config"
+	"go.laravel.com/crypt"
+	"go.laravel.com/inertia"
+	"go.laravel.com/laraveltest"
+	"go.laravel.com/routing"
+	"go.laravel.com/validation"
+	"go.laravel.com/web"
+
+	"app/models"
+	"app/resources"
+)
+
+func baseTestEnv(key string, previousKeys ...string) map[string]string {
+	env := map[string]string{
+		"APP_ENV":              "testing",
+		"APP_DEBUG":            "true",
+		"APP_KEY":              key,
+		"APP_CIPHER":           "AES-256-CBC",
+		"DATABASE_URL":         "",
+		"BROADCAST_CONNECTION": "discard",
+		"CACHE_STORE":          "memory",
+		"INERTIA_SSR":          "false",
+		"MAIL_MAILER":          "log",
+		"OTEL_SDK_DISABLED":    "true",
+		"QUEUE_CONNECTION":     "sync",
+		"SESSION_DRIVER":       "memory",
+	}
+	if len(previousKeys) > 0 {
+		env["APP_PREVIOUS_KEYS"] = strings.Join(previousKeys, ",")
+	}
+
+	return env
+}
+
+func newCryptTestClient(t *testing.T, key string, previousKeys ...string) *laraveltest.Client {
+	t.Helper()
+
+	return laraveltest.New(t, laravel.Options{}, laraveltest.Env(baseTestEnv(key, previousKeys...)))
+}
+
+func TestEncryptDecryptConfigAndWebhookSecretDirectlyWithAppKey(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := newCryptTestClient(t, appKey)
+	ctx := client.Context()
+
+	cfg := Config{
+		"provider": "smtp",
+		"host":     "smtp.example.test",
+		"port":     float64(587),
+		"tls":      true,
+	}
+
+	encCfg, err := EncryptConfig(ctx, cfg)
+	if err != nil {
+		t.Fatalf("EncryptConfig error = %v", err)
+	}
+	if encCfg == "" || strings.Contains(encCfg, "smtp.example.test") {
+		t.Fatalf("EncryptConfig produced non-ciphertext payload: %q", encCfg)
+	}
+
+	// Verify ciphertext is produced directly by go.laravel.com/crypt using APP_KEY.
+	own, err := crypt.New(appKey, crypt.AES256CBC)
+	if err != nil {
+		t.Fatalf("crypt.New error = %v", err)
+	}
+	rawCfg, err := own.Decrypt[Config](encCfg)
+	if err != nil {
+		t.Fatalf("crypt.Encrypter.Decrypt[Config] error = %v", err)
+	}
+	if rawCfg["provider"] != "smtp" || rawCfg["host"] != "smtp.example.test" || rawCfg["port"] != float64(587) || rawCfg["tls"] != true {
+		t.Fatalf("raw decrypted config mismatch: %+v", rawCfg)
+	}
+
+	gotCfg, err := DecryptConfig(ctx, encCfg)
+	if err != nil {
+		t.Fatalf("DecryptConfig error = %v", err)
+	}
+	if gotCfg["provider"] != "smtp" || gotCfg["host"] != "smtp.example.test" || gotCfg["port"] != float64(587) || gotCfg["tls"] != true {
+		t.Fatalf("DecryptConfig = %+v, want %+v", gotCfg, cfg)
+	}
+
+	// Nil config normalizes to empty object {}.
+	encNilCfg, err := EncryptConfig(ctx, nil)
+	if err != nil {
+		t.Fatalf("EncryptConfig(nil) error = %v", err)
+	}
+	gotNilCfg, err := DecryptConfig(ctx, encNilCfg)
+	if err != nil {
+		t.Fatalf("DecryptConfig(nil) error = %v", err)
+	}
+	if gotNilCfg == nil || len(gotNilCfg) != 0 {
+		t.Fatalf("DecryptConfig(nil) = %#v, want empty non-nil Config", gotNilCfg)
+	}
+
+	// Webhook secret generation and direct crypt round-trip.
+	secret1, err := GenerateWebhookSecret()
+	if err != nil {
+		t.Fatalf("GenerateWebhookSecret error = %v", err)
+	}
+	secret2, err := GenerateWebhookSecret()
+	if err != nil {
+		t.Fatalf("second GenerateWebhookSecret error = %v", err)
+	}
+	if len(secret1) != 64 || secret1 == secret2 {
+		t.Fatalf("unexpected generated webhook secrets: %q vs %q", secret1, secret2)
+	}
+
+	encSecret, err := EncryptWebhookSecret(ctx, secret1)
+	if err != nil {
+		t.Fatalf("EncryptWebhookSecret error = %v", err)
+	}
+	if encSecret == "" || strings.Contains(encSecret, secret1) {
+		t.Fatalf("EncryptWebhookSecret leaked plaintext in payload: %q", encSecret)
+	}
+
+	rawSecret, err := own.DecryptString(encSecret)
+	if err != nil || rawSecret != secret1 {
+		t.Fatalf("own.DecryptString = %q, err = %v; want %q", rawSecret, err, secret1)
+	}
+
+	gotSecret, err := DecryptWebhookSecret(ctx, encSecret)
+	if err != nil {
+		t.Fatalf("DecryptWebhookSecret error = %v", err)
+	}
+	if gotSecret != secret1 {
+		t.Fatalf("DecryptWebhookSecret = %q, want %q", gotSecret, secret1)
+	}
+}
+
+func TestKeyRotationWithAppPreviousKeys(t *testing.T) {
+	oldKey := crypt.GenerateKey(crypt.AES256CBC)
+	newKey := crypt.GenerateKey(crypt.AES256CBC)
+
+	oldClient := newCryptTestClient(t, oldKey)
+	oldCtx := oldClient.Context()
+
+	in := models.Inbox{
+		TenantID: 1,
+		UUID:     "00000000-0000-4000-8000-000000000001",
+		Name:     "Support Email",
+		Channel:  ChannelEmail,
+	}
+	plaintextSecret, err := PrepareCreate(oldCtx, &in, Config{"host": "old.smtp.test"})
+	if err != nil {
+		t.Fatalf("PrepareCreate error = %v", err)
+	}
+
+	// Rotate APP_KEY to newKey while keeping oldKey in APP_PREVIOUS_KEYS.
+	rotatedClient := newCryptTestClient(t, newKey, oldKey)
+	rotatedCtx := rotatedClient.Context()
+
+	decryptedCfg, err := DecryptConfig(rotatedCtx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptConfig under APP_PREVIOUS_KEYS error = %v", err)
+	}
+	if decryptedCfg["host"] != "old.smtp.test" {
+		t.Fatalf("decryptedCfg[host] = %v, want old.smtp.test", decryptedCfg["host"])
+	}
+
+	decryptedSecret, err := DecryptWebhookSecret(rotatedCtx, in.WebhookSecret)
+	if err != nil {
+		t.Fatalf("DecryptWebhookSecret under APP_PREVIOUS_KEYS error = %v", err)
+	}
+	if decryptedSecret != plaintextSecret {
+		t.Fatalf("decryptedSecret = %q, want %q", decryptedSecret, plaintextSecret)
+	}
+
+	// Re-encrypt under rotatedCtx so new ciphertexts use newKey (APP_KEY).
+	reencrypted := in
+	if err := PrepareReencryptSecrets(rotatedCtx, &reencrypted); err != nil {
+		t.Fatalf("PrepareReencryptSecrets error = %v", err)
+	}
+	if reencrypted.EncryptedConfig == in.EncryptedConfig || reencrypted.WebhookSecret == in.WebhookSecret {
+		t.Fatal("expected re-encrypted ciphertexts to change under new APP_KEY")
+	}
+
+	// Once oldKey is removed from APP_PREVIOUS_KEYS, only newKey payloads decrypt.
+	newOnlyClient := newCryptTestClient(t, newKey)
+	newOnlyCtx := newOnlyClient.Context()
+
+	if _, err := DecryptConfig(newOnlyCtx, in.EncryptedConfig); !errors.Is(err, crypt.ErrInvalidMAC) {
+		t.Fatalf("DecryptConfig old payload without APP_PREVIOUS_KEYS error = %v, want ErrInvalidMAC", err)
+	}
+	if _, err := DecryptWebhookSecret(newOnlyCtx, in.WebhookSecret); !errors.Is(err, crypt.ErrInvalidMAC) {
+		t.Fatalf("DecryptWebhookSecret old payload without APP_PREVIOUS_KEYS error = %v, want ErrInvalidMAC", err)
+	}
+
+	cfgAfter, err := DecryptConfig(newOnlyCtx, reencrypted.EncryptedConfig)
+	if err != nil || cfgAfter["host"] != "old.smtp.test" {
+		t.Fatalf("DecryptConfig re-encrypted payload = %+v, err = %v", cfgAfter, err)
+	}
+	secretAfter, err := DecryptWebhookSecret(newOnlyCtx, reencrypted.WebhookSecret)
+	if err != nil || secretAfter != plaintextSecret {
+		t.Fatalf("DecryptWebhookSecret re-encrypted payload = %q, err = %v", secretAfter, err)
+	}
+}
+
+type testInboxUpdatePayload struct {
+	Name   string       `json:"name"`
+	Config ConfigUpdate `json:"config"`
+}
+
+func (f *testInboxUpdatePayload) Rules() validation.Rules {
+	return validation.For(f)
+}
+
+func TestConfigUpdateDistinguishesOmittedFromSupplied(t *testing.T) {
+	client := newCryptTestClient(t, crypt.GenerateKey(crypt.AES256CBC))
+	ctx := client.Context()
+
+	in := models.Inbox{
+		TenantID: 1,
+		UUID:     "00000000-0000-4000-8000-000000000002",
+		Name:     "Support WhatsApp",
+		Channel:  ChannelWhatsApp,
+	}
+	originalSecret, err := PrepareCreate(ctx, &in, Config{"phone_number_id": "12345", "token": "wa-secret"})
+	if err != nil {
+		t.Fatalf("PrepareCreate error = %v", err)
+	}
+	originalEncryptedConfig := in.EncryptedConfig
+	originalEncryptedSecret := in.WebhookSecret
+
+	// 1. Omitted "config" preserves existing encrypted_config verbatim.
+	var omittedForm testInboxUpdatePayload
+	if err := json.Unmarshal([]byte(`{"name":"Renamed WhatsApp"}`), &omittedForm); err != nil {
+		t.Fatalf("unmarshal omitted payload: %v", err)
+	}
+	if omittedForm.Config.Present {
+		t.Fatal("expected omittedForm.Config.Present == false")
+	}
+	if failed, err := validation.Validate(ctx, &omittedForm); err != nil || len(failed) != 0 {
+		t.Fatalf("validation.Validate(omittedForm) = %+v, err = %v", failed, err)
+	}
+
+	resolved, err := ResolveConfigUpdate(ctx, in.EncryptedConfig, omittedForm.Config)
+	if err != nil {
+		t.Fatalf("ResolveConfigUpdate(omitted) error = %v", err)
+	}
+	if resolved != originalEncryptedConfig {
+		t.Fatal("ResolveConfigUpdate(omitted) mutated encrypted_config")
+	}
+
+	updated, err := ApplyConfigUpdate(ctx, &in, omittedForm.Config)
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate(omitted) error = %v", err)
+	}
+	if updated {
+		t.Fatal("ApplyConfigUpdate(omitted) reported updated = true, want false")
+	}
+	if in.EncryptedConfig != originalEncryptedConfig {
+		t.Fatal("ApplyConfigUpdate(omitted) did not preserve encrypted_config")
+	}
+	if err := UpdateConfig(ctx, &in, OmittedConfig()); err != nil {
+		t.Fatalf("UpdateConfig(omitted) error = %v", err)
+	}
+	if in.EncryptedConfig != originalEncryptedConfig {
+		t.Fatal("UpdateConfig(omitted) mutated encrypted_config")
+	}
+
+	// 2. Supplied "config" with values replaces encrypted_config.
+	var suppliedForm testInboxUpdatePayload
+	if err := json.Unmarshal([]byte(`{"name":"Renamed WhatsApp","config":{"phone_number_id":"99999"}}`), &suppliedForm); err != nil {
+		t.Fatalf("unmarshal supplied payload: %v", err)
+	}
+	if !suppliedForm.Config.Present {
+		t.Fatal("expected suppliedForm.Config.Present == true")
+	}
+	updated, err = ApplyConfigUpdate(ctx, &in, suppliedForm.Config)
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate(supplied) error = %v", err)
+	}
+	if !updated {
+		t.Fatal("ApplyConfigUpdate(supplied) reported updated = false, want true")
+	}
+	if in.EncryptedConfig == originalEncryptedConfig {
+		t.Fatal("expected ApplyConfigUpdate(supplied) to replace encrypted_config")
+	}
+	cfg, err := DecryptConfig(ctx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptConfig after supplied update error = %v", err)
+	}
+	if cfg["phone_number_id"] != "99999" {
+		t.Fatalf("cfg[phone_number_id] = %v, want 99999", cfg["phone_number_id"])
+	}
+	if _, exists := cfg["token"]; exists {
+		t.Fatalf("expected replaced config not to retain old keys, got %+v", cfg)
+	}
+
+	// 3. Explicitly supplied empty "{}" replaces encrypted_config with empty object.
+	var emptySuppliedForm testInboxUpdatePayload
+	if err := json.Unmarshal([]byte(`{"name":"Cleared","config":{}}`), &emptySuppliedForm); err != nil {
+		t.Fatalf("unmarshal empty supplied payload: %v", err)
+	}
+	if !emptySuppliedForm.Config.Present {
+		t.Fatal("expected emptySuppliedForm.Config.Present == true")
+	}
+	beforeEmpty := in.EncryptedConfig
+	updated, err = ApplyConfigUpdate(ctx, &in, emptySuppliedForm.Config)
+	if err != nil {
+		t.Fatalf("ApplyConfigUpdate(empty) error = %v", err)
+	}
+	if !updated || in.EncryptedConfig == beforeEmpty {
+		t.Fatal("expected ApplyConfigUpdate(empty {}) to replace encrypted_config")
+	}
+	clearedCfg, err := DecryptConfig(ctx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptConfig(empty) error = %v", err)
+	}
+	if len(clearedCfg) != 0 {
+		t.Fatalf("clearedCfg = %+v, want empty map", clearedCfg)
+	}
+
+	// 4. Explicitly supplied null is still treated as supplied (not omitted).
+	var nullSuppliedForm testInboxUpdatePayload
+	if err := json.Unmarshal([]byte(`{"name":"NullConfig","config":null}`), &nullSuppliedForm); err != nil {
+		t.Fatalf("unmarshal null supplied payload: %v", err)
+	}
+	if !nullSuppliedForm.Config.Present {
+		t.Fatal("expected nullSuppliedForm.Config.Present == true")
+	}
+	updated, err = ApplyConfigUpdate(ctx, &in, SuppliedConfig(Config{"temp": "x"}))
+	if err != nil || !updated {
+		t.Fatalf("ApplyConfigUpdate(temp) updated=%v, err=%v", updated, err)
+	}
+	beforeNull := in.EncryptedConfig
+	updated, err = ApplyConfigUpdate(ctx, &in, nullSuppliedForm.Config)
+	if err != nil || !updated || in.EncryptedConfig == beforeNull {
+		t.Fatalf("expected supplied null config to replace encrypted_config, updated=%v err=%v", updated, err)
+	}
+	nullCfg, err := DecryptConfig(ctx, in.EncryptedConfig)
+	if err != nil || len(nullCfg) != 0 {
+		t.Fatalf("DecryptConfig(null supplied) = %+v, err = %v; want empty map", nullCfg, err)
+	}
+
+	// Config updates must never mutate webhook_secret.
+	if in.WebhookSecret != originalEncryptedSecret {
+		t.Fatal("config update unexpectedly modified webhook_secret")
+	}
+	gotSecret, err := DecryptWebhookSecret(ctx, in.WebhookSecret)
+	if err != nil || gotSecret != originalSecret {
+		t.Fatalf("DecryptWebhookSecret after config updates = %q, err = %v; want %q", gotSecret, err, originalSecret)
+	}
+}
+
+func TestWebhookSecretEncryptedPersistenceAndOneTimeInertiaFlash(t *testing.T) {
+	var stored models.Inbox
+	var createdPlaintext string
+	var rotatedPlaintext string
+
+	client := laraveltest.New(t, laravel.Options{
+		Views: resources.Views,
+		Middleware: func(m *laravel.Middleware, cfg *config.Config) {
+			m.Web.Append(inertia.Middleware{ErrorPage: "Error"})
+		},
+		Routes: laravel.Routes{
+			Web: func(route *routing.Router, _ *config.Config) {
+				route.Post("/inboxes", func(r *web.Request) *web.Response {
+					stored = models.Inbox{
+						ID:       1,
+						TenantID: 1,
+						UUID:     "00000000-0000-4000-8000-000000000010",
+						Name:     "Meta Support",
+						Channel:  ChannelMeta,
+					}
+					secret, err := PrepareCreate(r, &stored, Config{"page_id": "page-1", "app_secret": "meta-secret"})
+					if err != nil {
+						return web.Fail(err)
+					}
+					createdPlaintext = secret
+
+					if err := FlashRevealedWebhookSecret(r, secret); err != nil {
+						return web.Fail(err)
+					}
+
+					return web.Redirect("/dashboard")
+				})
+
+				route.Patch("/inboxes/1", func(r *web.Request) *web.Response {
+					if _, err := ApplyConfigUpdate(r, &stored, OmittedConfig()); err != nil {
+						return web.Fail(err)
+					}
+
+					return web.Redirect("/dashboard")
+				})
+
+				route.Post("/inboxes/1/rotate-secret", func(r *web.Request) *web.Response {
+					secret, err := PrepareRotateWebhookSecret(r, &stored)
+					if err != nil {
+						return web.Fail(err)
+					}
+					rotatedPlaintext = secret
+
+					if err := FlashRevealedWebhookSecret(r, secret); err != nil {
+						return web.Fail(err)
+					}
+
+					return web.Redirect("/dashboard")
+				})
+
+				route.Get("/dashboard", func(*web.Request) *web.Response {
+					return inertia.Render("Dashboard", inertia.Props{"inbox": stored})
+				})
+			},
+		},
+	}, laraveltest.Env(baseTestEnv(crypt.GenerateKey(crypt.AES256CBC)))).WithoutRedirects()
+
+	// Create: persists only encrypted form, exposes plaintext only in one-time flash.
+	client.Post("/inboxes", nil).AssertRedirect("/dashboard")
+	if createdPlaintext == "" {
+		t.Fatal("expected generated webhook secret during create")
+	}
+	if stored.WebhookSecret == createdPlaintext || strings.Contains(stored.WebhookSecret, createdPlaintext) {
+		t.Fatal("stored.WebhookSecret must contain ciphertext, not plaintext")
+	}
+	decrypted, err := DecryptWebhookSecret(client.Context(), stored.WebhookSecret)
+	if err != nil || decrypted != createdPlaintext {
+		t.Fatalf("DecryptWebhookSecret = %q, err = %v; want %q", decrypted, err, createdPlaintext)
+	}
+
+	rawModelJSON, err := json.Marshal(stored)
+	if err != nil {
+		t.Fatalf("json.Marshal(stored) error = %v", err)
+	}
+	if strings.Contains(string(rawModelJSON), createdPlaintext) || strings.Contains(string(rawModelJSON), "meta-secret") {
+		t.Fatalf("models.Inbox JSON leaked secret or config: %s", rawModelJSON)
+	}
+
+	client.Get("/dashboard").
+		AssertStatus(http.StatusOK).
+		AssertFlash(RevealedWebhookSecretFlashKey, createdPlaintext).
+		AssertPropMissing("inbox.webhook_secret").
+		AssertPropMissing("inbox.encrypted_config")
+
+	// Second visit must not expose revealed_webhook_secret again.
+	client.Get("/dashboard").
+		AssertStatus(http.StatusOK).
+		AssertFlashMissing(RevealedWebhookSecretFlashKey)
+
+	// Config update must not flash revealed_webhook_secret.
+	client.Patch("/inboxes/1", nil).AssertRedirect("/dashboard")
+	client.Get("/dashboard").
+		AssertStatus(http.StatusOK).
+		AssertFlashMissing(RevealedWebhookSecretFlashKey)
+
+	// Rotate: generates a new secret, stores only encrypted form, flashes once.
+	prevEncryptedSecret := stored.WebhookSecret
+	client.Post("/inboxes/1/rotate-secret", nil).AssertRedirect("/dashboard")
+	if rotatedPlaintext == "" || rotatedPlaintext == createdPlaintext {
+		t.Fatalf("expected distinct rotated secret, got %q (prev %q)", rotatedPlaintext, createdPlaintext)
+	}
+	if stored.WebhookSecret == prevEncryptedSecret || strings.Contains(stored.WebhookSecret, rotatedPlaintext) {
+		t.Fatal("stored.WebhookSecret was not updated with new ciphertext")
+	}
+	decryptedRotated, err := DecryptWebhookSecret(client.Context(), stored.WebhookSecret)
+	if err != nil || decryptedRotated != rotatedPlaintext {
+		t.Fatalf("DecryptWebhookSecret(rotated) = %q, err = %v; want %q", decryptedRotated, err, rotatedPlaintext)
+	}
+
+	client.Get("/dashboard").
+		AssertStatus(http.StatusOK).
+		AssertFlash(RevealedWebhookSecretFlashKey, rotatedPlaintext)
+
+	// Subsequent visit clears the one-time flash.
+	client.Get("/dashboard").
+		AssertStatus(http.StatusOK).
+		AssertFlashMissing(RevealedWebhookSecretFlashKey)
+}
+
+func TestConfigValidationAndErrorGuards(t *testing.T) {
+	client := newCryptTestClient(t, crypt.GenerateKey(crypt.AES256CBC))
+	ctx := client.Context()
+
+	if _, err := EncryptConfig(nil, Config{}); err == nil {
+		t.Fatal("EncryptConfig(nil ctx) = nil, want error")
+	}
+	if _, err := DecryptConfig(nil, "payload"); err == nil {
+		t.Fatal("DecryptConfig(nil ctx) = nil, want error")
+	}
+	if _, err := EncryptWebhookSecret(nil, "secret"); err == nil {
+		t.Fatal("EncryptWebhookSecret(nil ctx) = nil, want error")
+	}
+	if _, err := EncryptWebhookSecret(ctx, ""); err == nil {
+		t.Fatal("EncryptWebhookSecret(empty) = nil, want error")
+	}
+	if _, err := DecryptWebhookSecret(nil, "payload"); err == nil {
+		t.Fatal("DecryptWebhookSecret(nil ctx) = nil, want error")
+	}
+	if _, err := DecryptConfig(ctx, "not-valid-base64-payload"); !errors.Is(err, crypt.ErrInvalidPayload) {
+		t.Fatalf("DecryptConfig(invalid) error = %v, want ErrInvalidPayload", err)
+	}
+	if _, err := DecryptWebhookSecret(ctx, "not-valid-base64-payload"); !errors.Is(err, crypt.ErrInvalidPayload) {
+		t.Fatalf("DecryptWebhookSecret(invalid) error = %v, want ErrInvalidPayload", err)
+	}
+
+	if _, err := PrepareCreate(nil, &models.Inbox{}, nil); err == nil {
+		t.Fatal("PrepareCreate(nil ctx) = nil, want error")
+	}
+	if _, err := PrepareCreate(ctx, nil, nil); err == nil {
+		t.Fatal("PrepareCreate(nil model) = nil, want error")
+	}
+	if _, err := Create(nil, &models.Inbox{}, nil); err == nil {
+		t.Fatal("Create(nil ctx) = nil, want error")
+	}
+	if _, err := Create(ctx, nil, nil); err == nil {
+		t.Fatal("Create(nil model) = nil, want error")
+	}
+	if err := UpdateConfig(nil, &models.Inbox{}, OmittedConfig()); err == nil {
+		t.Fatal("UpdateConfig(nil ctx) = nil, want error")
+	}
+	if err := UpdateConfig(ctx, nil, OmittedConfig()); err == nil {
+		t.Fatal("UpdateConfig(nil model) = nil, want error")
+	}
+	if _, err := RotateWebhookSecret(nil, &models.Inbox{}); err == nil {
+		t.Fatal("RotateWebhookSecret(nil ctx) = nil, want error")
+	}
+	if _, err := RotateWebhookSecret(ctx, nil); err == nil {
+		t.Fatal("RotateWebhookSecret(nil model) = nil, want error")
+	}
+	if _, err := PrepareRotateWebhookSecret(nil, &models.Inbox{}); err == nil {
+		t.Fatal("PrepareRotateWebhookSecret(nil ctx) = nil, want error")
+	}
+	if _, err := PrepareRotateWebhookSecret(ctx, nil); err == nil {
+		t.Fatal("PrepareRotateWebhookSecret(nil model) = nil, want error")
+	}
+	if err := ReencryptSecrets(nil, &models.Inbox{}); err == nil {
+		t.Fatal("ReencryptSecrets(nil ctx) = nil, want error")
+	}
+	if err := ReencryptSecrets(ctx, nil); err == nil {
+		t.Fatal("ReencryptSecrets(nil model) = nil, want error")
+	}
+	if err := PrepareReencryptSecrets(nil, &models.Inbox{}); err == nil {
+		t.Fatal("PrepareReencryptSecrets(nil ctx) = nil, want error")
+	}
+	if err := PrepareReencryptSecrets(ctx, nil); err == nil {
+		t.Fatal("PrepareReencryptSecrets(nil model) = nil, want error")
+	}
+	if _, err := ResolveConfigUpdate(nil, "enc", OmittedConfig()); err == nil {
+		t.Fatal("ResolveConfigUpdate(nil ctx) = nil, want error")
+	}
+	if _, err := ApplyConfigUpdate(nil, &models.Inbox{}, OmittedConfig()); err == nil {
+		t.Fatal("ApplyConfigUpdate(nil ctx) = nil, want error")
+	}
+	if _, err := ApplyConfigUpdate(ctx, nil, OmittedConfig()); err == nil {
+		t.Fatal("ApplyConfigUpdate(nil model) = nil, want error")
+	}
+
+	if err := FlashRevealedWebhookSecret(nil, "secret"); err == nil {
+		t.Fatal("FlashRevealedWebhookSecret(nil req) = nil, want error")
+	}
+
+	// FlashRevealedWebhookSecret requires non-empty secret and active session.
+	noSessionClient := laraveltest.New(t, laravel.Options{
+		Routes: laravel.Routes{
+			API: func(route *routing.Router, _ *config.Config) {
+				route.Post("/flash-empty", func(r *web.Request) *web.Response {
+					if err := FlashRevealedWebhookSecret(r, ""); err != nil {
+						return web.Abort(http.StatusBadRequest)
+					}
+					return web.NoContent()
+				})
+				route.Post("/flash-no-session", func(r *web.Request) *web.Response {
+					if err := FlashRevealedWebhookSecret(r, "secret"); err != nil {
+						return web.Abort(http.StatusBadRequest)
+					}
+					return web.NoContent()
+				})
+			},
+		},
+	}, laraveltest.Env(baseTestEnv(crypt.GenerateKey(crypt.AES256CBC))))
+	noSessionClient.Post("/api/flash-empty", nil).AssertStatus(http.StatusBadRequest)
+	noSessionClient.Post("/api/flash-no-session", nil).AssertStatus(http.StatusBadRequest)
+}

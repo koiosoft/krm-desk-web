@@ -3,6 +3,7 @@ package feature_test
 import (
 	"context"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -55,6 +56,7 @@ func TestSeedKoiosoftAbortsOnInvalidEnv(t *testing.T) {
 			client.AssertDatabaseCount("tenants", 0)
 			client.AssertDatabaseCount("users", 0)
 			client.AssertDatabaseCount("tenant_users", 0)
+			client.AssertDatabaseCount("agents", 0)
 		})
 	}
 }
@@ -78,6 +80,7 @@ func TestSeedKoiosoftIsIdempotentAndUpdatesPassword(t *testing.T) {
 	client.AssertDatabaseCount("tenants", 1)
 	client.AssertDatabaseCount("users", 1)
 	client.AssertDatabaseCount("tenant_users", 1)
+	client.AssertDatabaseCount("agents", 1)
 
 	tenant, err := db.SelectOne[models.Tenant](ctx, "SELECT * FROM tenants WHERE slug = ?", "koiosoft")
 	if err != nil {
@@ -106,6 +109,15 @@ func TestSeedKoiosoftIsIdempotentAndUpdatesPassword(t *testing.T) {
 		t.Fatalf("unexpected seeded membership: %+v", membership)
 	}
 
+	agent, err := db.SelectOne[models.Agent](ctx, "SELECT * FROM agents WHERE tenant_id = ? AND user_id = ?", tenant.ID, user.ID)
+	if err != nil {
+		t.Fatalf("query seeded agent: %v", err)
+	}
+	if agent.Kind != models.AgentKindHuman || agent.UserID == nil || *agent.UserID != user.ID || agent.DisplayName != "KOIOSOFT Admin" || !agent.IsActive || agent.UUID == "" {
+		t.Fatalf("unexpected seeded agent: %+v", agent)
+	}
+	assertAgentsForceRLS(t, ctx)
+
 	t.Setenv("KRM_ADMIN_PASSWORD", updatedPassword)
 	t.Setenv("KRM_ADMIN_NAME", "KOIOSOFT Root Admin")
 
@@ -116,6 +128,7 @@ func TestSeedKoiosoftIsIdempotentAndUpdatesPassword(t *testing.T) {
 	client.AssertDatabaseCount("tenants", 1)
 	client.AssertDatabaseCount("users", 1)
 	client.AssertDatabaseCount("tenant_users", 1)
+	client.AssertDatabaseCount("agents", 1)
 
 	tenantAfter, err := db.SelectOne[models.Tenant](ctx, "SELECT * FROM tenants WHERE slug = ?", "koiosoft")
 	if err != nil {
@@ -137,6 +150,143 @@ func TestSeedKoiosoftIsIdempotentAndUpdatesPassword(t *testing.T) {
 	}
 	if !hash.Check(updatedPassword, userAfter.Password) {
 		t.Fatalf("expected new password hash to verify updated password")
+	}
+
+	agentAfter, err := db.SelectOne[models.Agent](ctx, "SELECT * FROM agents WHERE tenant_id = ? AND user_id = ?", tenant.ID, user.ID)
+	if err != nil {
+		t.Fatalf("re-query seeded agent: %v", err)
+	}
+	if agentAfter.UUID != agent.UUID {
+		t.Fatalf("expected agent uuid to remain %q, got %q", agent.UUID, agentAfter.UUID)
+	}
+	if agentAfter.DisplayName != "KOIOSOFT Root Admin" || agentAfter.Kind != models.AgentKindHuman || !agentAfter.IsActive {
+		t.Fatalf("unexpected agent after re-seed: %+v", agentAfter)
+	}
+	assertAgentsForceRLS(t, ctx)
+}
+
+func TestSeedKoiosoftOnlySeedsAdminAgent(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t.Setenv("KRM_ADMIN_EMAIL", "admin@koiosoft.test")
+	t.Setenv("KRM_ADMIN_PASSWORD", "valid-password-123")
+	t.Setenv("KRM_ADMIN_NAME", "KOIOSOFT Admin")
+
+	if err := seeders.SeedKoiosoft(ctx); err != nil {
+		t.Fatalf("initial seed failed: %v", err)
+	}
+
+	tenant, err := db.SelectOne[models.Tenant](ctx, "SELECT * FROM tenants WHERE slug = ?", "koiosoft")
+	if err != nil {
+		t.Fatalf("query koiosoft tenant: %v", err)
+	}
+
+	otherUserID, err := db.SelectOne[int64](ctx, `
+		INSERT INTO users (name, email, email_verified_at, password, created_at, updated_at)
+		VALUES ('Member Without Agent', 'member@koiosoft.test', NOW(), 'unused-hash', NOW(), NOW())
+		RETURNING id
+	`)
+	if err != nil {
+		t.Fatalf("insert extra user: %v", err)
+	}
+
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", strconv.FormatInt(tenant.ID, 10)); err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, `
+			INSERT INTO tenant_users (tenant_id, user_id, role, availability, created_at, updated_at)
+			VALUES (?, ?, 'agent', 'offline', NOW(), NOW())
+		`, tenant.ID, otherUserID); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("insert extra tenant_user: %v", err)
+	}
+
+	if err := seeders.SeedKoiosoft(ctx); err != nil {
+		t.Fatalf("re-seed failed: %v", err)
+	}
+
+	client.AssertDatabaseCount("tenant_users", 2)
+	client.AssertDatabaseCount("agents", 1)
+}
+
+func TestSeedDemoIsIdempotentAndSeedsAdminAgent(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	const adminEmail = "admin@koiosoft.test"
+	t.Setenv("KRM_ADMIN_EMAIL", adminEmail)
+	t.Setenv("KRM_ADMIN_PASSWORD", "valid-password-123")
+	t.Setenv("KRM_ADMIN_NAME", "KOIOSOFT Admin")
+
+	if err := seeders.SeedKoiosoft(ctx); err != nil {
+		t.Fatalf("koiosoft seed failed: %v", err)
+	}
+
+	if err := seeders.SeedDemo(ctx); err != nil {
+		t.Fatalf("first demo seed failed: %v", err)
+	}
+
+	client.AssertDatabaseCount("tenants", 2)
+	client.AssertDatabaseCount("tenant_users", 2)
+	client.AssertDatabaseCount("agents", 2)
+
+	demoTenant, err := db.SelectOne[models.Tenant](ctx, "SELECT * FROM tenants WHERE slug = ?", "demo")
+	if err != nil {
+		t.Fatalf("query demo tenant: %v", err)
+	}
+	adminUser, err := db.SelectOne[models.User](ctx, "SELECT * FROM users WHERE email = ?", adminEmail)
+	if err != nil {
+		t.Fatalf("query admin user: %v", err)
+	}
+
+	demoAgent, err := db.SelectOne[models.Agent](ctx, "SELECT * FROM agents WHERE tenant_id = ? AND user_id = ?", demoTenant.ID, adminUser.ID)
+	if err != nil {
+		t.Fatalf("query demo agent: %v", err)
+	}
+	if demoAgent.Kind != models.AgentKindHuman || demoAgent.UserID == nil || *demoAgent.UserID != adminUser.ID || demoAgent.DisplayName != "KOIOSOFT Admin" || !demoAgent.IsActive || demoAgent.UUID == "" {
+		t.Fatalf("unexpected demo agent: %+v", demoAgent)
+	}
+	assertAgentsForceRLS(t, ctx)
+
+	if err := seeders.SeedDemo(ctx); err != nil {
+		t.Fatalf("second demo seed failed: %v", err)
+	}
+
+	client.AssertDatabaseCount("tenants", 2)
+	client.AssertDatabaseCount("tenant_users", 2)
+	client.AssertDatabaseCount("agents", 2)
+
+	demoAgentAfter, err := db.SelectOne[models.Agent](ctx, "SELECT * FROM agents WHERE tenant_id = ? AND user_id = ?", demoTenant.ID, adminUser.ID)
+	if err != nil {
+		t.Fatalf("re-query demo agent: %v", err)
+	}
+	if demoAgentAfter.UUID != demoAgent.UUID {
+		t.Fatalf("expected demo agent uuid to remain %q, got %q", demoAgent.UUID, demoAgentAfter.UUID)
+	}
+	assertAgentsForceRLS(t, ctx)
+}
+
+func assertAgentsForceRLS(t *testing.T, ctx context.Context) {
+	t.Helper()
+
+	rlsFlags, err := db.SelectOne[struct {
+		RelRowSecurity      bool `db:"relrowsecurity"`
+		RelForceRowSecurity bool `db:"relforcerowsecurity"`
+	}](ctx, `
+		SELECT relrowsecurity, relforcerowsecurity
+		FROM pg_class
+		WHERE oid = 'public.agents'::regclass
+	`)
+	if err != nil {
+		t.Fatalf("query pg_class for agents: %v", err)
+	}
+	if !rlsFlags.RelRowSecurity || !rlsFlags.RelForceRowSecurity {
+		t.Fatalf("expected RLS enabled and forced on agents, got %+v", rlsFlags)
 	}
 }
 

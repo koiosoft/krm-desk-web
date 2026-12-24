@@ -9,6 +9,8 @@ import (
 
 	"go.laravel.com/config"
 	"go.laravel.com/db"
+
+	"app/models"
 )
 
 const (
@@ -22,8 +24,9 @@ const (
 // brand-token swaps visually validated. It refuses to run outside development.
 //
 // Unlike SeedKoiosoft it does not create or update the admin user: the
-// membership attaches to the existing user identified by KRM_ADMIN_EMAIL, so
-// the switcher sees the demo tenant for whoever the developer logs in as.
+// membership and human agent attach to the existing user identified by
+// KRM_ADMIN_EMAIL, so the switcher sees the demo tenant for whoever the
+// developer logs in as.
 func SeedDemo(ctx context.Context) error {
 	if err := assertDevEnvironment(ctx); err != nil {
 		return err
@@ -60,8 +63,8 @@ func SeedDemo(ctx context.Context) error {
 			return fmt.Errorf("demo seeder: restore tenants force rls: %w", err)
 		}
 
-		userID, err := db.SelectOne[int64](txCtx, `
-			SELECT id FROM users WHERE email = ?
+		user, err := db.SelectOne[models.User](txCtx, `
+			SELECT * FROM users WHERE email = ?
 		`, email)
 		if err != nil {
 			if db.IsNotFound(err) {
@@ -82,11 +85,11 @@ func SeedDemo(ctx context.Context) error {
 			SET role = EXCLUDED.role,
 				availability = EXCLUDED.availability,
 				updated_at = NOW()
-		`, tenantID, userID); err != nil {
+		`, tenantID, user.ID); err != nil {
 			return fmt.Errorf("demo seeder: upsert tenant_user: %w", err)
 		}
 
-		return nil
+		return upsertTenantAdminAgent(txCtx, "demo seeder", tenantID, user.ID, user.Name)
 	})
 }
 

@@ -9,7 +9,10 @@ import (
 	"go.laravel.com/web"
 
 	authhandlers "app/handlers/auth"
+	"app/handlers/conversations"
 	"app/handlers/dashboard"
+	"app/handlers/inboxes"
+	"app/handlers/presence"
 	"app/handlers/tenant_switch"
 	"app/handlers/welcome"
 	"app/middleware"
@@ -30,6 +33,23 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}, middleware.TenantContextTx{}).Group(func(route *routing.Router) {
 		route.Get("/dashboard", dashboard.Show).Name("dashboard")
+		route.Get("/conversations", conversations.Index).Name("conversations.index")
+		route.Post("/conversations", conversations.Store).Name("conversations.store")
+		route.Get("/conversations/{uuid}", conversations.Show).Name("conversations.show").Where("uuid", routing.UUID)
+		route.Post("/conversations/{uuid}/messages", conversations.StoreMessage).Name("conversations.messages.store").Where("uuid", routing.UUID)
+		route.Post("/conversations/{uuid}/status", conversations.UpdateStatus).Name("conversations.status").Where("uuid", routing.UUID)
+		if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
+			route.Post("/conversations/{uuid}/simulate-inbound", conversations.SimulateInbound).Name("conversations.simulate_inbound").Where("uuid", routing.UUID)
+		}
+		route.Post("/conversations/{uuid}/typing", conversations.Typing).Name("conversations.typing").Where("uuid", routing.UUID)
+		route.Get("/inboxes", inboxes.Index).Name("inboxes.index")
+		route.Post("/inboxes", inboxes.Store).Name("inboxes.store")
+		route.Put("/inboxes/{uuid}", inboxes.Update).Name("inboxes.update").Where("uuid", routing.UUID)
+		route.Post("/inboxes/{uuid}/toggle", inboxes.Toggle).Name("inboxes.toggle").Where("uuid", routing.UUID)
+		route.Delete("/inboxes/{uuid}", inboxes.Destroy).Name("inboxes.destroy").Where("uuid", routing.UUID)
+		route.Post("/inboxes/{uuid}/rotate-secret", inboxes.RotateSecret).Name("inboxes.rotate_secret").Where("uuid", routing.UUID)
+		route.Post("/presence/heartbeat", presence.Heartbeat).Name("presence.heartbeat")
+		route.Post("/presence/disconnect", presence.Disconnect).Name("presence.disconnect")
 	})
 
 	route.Fallback(func(*web.Request) *web.Response {

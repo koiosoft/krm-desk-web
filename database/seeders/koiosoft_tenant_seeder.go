@@ -21,7 +21,7 @@ const (
 )
 
 // SeedKoiosoft idempotently seeds KOIOSOFT (Tenant #1), its initial admin user,
-// and the admin tenant_users membership using migration privileges.
+// the admin tenant_users membership, and the admin's human agent using migration privileges.
 func SeedKoiosoft(ctx context.Context) error {
 	email := strings.TrimSpace(os.Getenv("KRM_ADMIN_EMAIL"))
 	if email == "" {
@@ -98,6 +98,6 @@ func SeedKoiosoft(ctx context.Context) error {
 			return fmt.Errorf("koiosoft seeder: upsert tenant_user: %w", err)
 		}
 
-		return nil
+		return upsertTenantAdminAgent(txCtx, "koiosoft seeder", tenantID, userID, name)
 	})
 }

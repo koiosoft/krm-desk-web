@@ -228,3 +228,125 @@ func TestTenantContextRollbackClearsLocalSettingsAndGuardsNilCallback(t *testing
 		t.Fatalf("expected local settings to roll back, got tenant=%q user=%q", tenantSetting, userSetting)
 	}
 }
+
+func TestTenantContextWithTenantOnlyTxIsolatesTenantRowsWithoutUserSetting(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedTenantContextFixture(t, ctx)
+
+	var tc services.TenantContext
+	if err := tc.WithTenantOnlyTx(ctx, fix.tenantAID, nil); err == nil {
+		t.Fatal("expected error for nil WithTenantOnlyTx callback")
+	}
+
+	sentinel := errors.New("abort tenant-only tx")
+	err := tc.WithTenantOnlyTx(ctx, fix.tenantBID, func(txCtx context.Context) error {
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected sentinel error, got %v", err)
+	}
+
+	tenantSetting, err := db.SelectOne[string](ctx, "SELECT COALESCE(current_setting('app.current_tenant_id', true), '')")
+	if err != nil {
+		t.Fatalf("read app.current_tenant_id: %v", err)
+	}
+	if tenantSetting != "" {
+		t.Fatalf("expected local tenant setting to roll back, got %q", tenantSetting)
+	}
+
+	err = tc.WithTenantOnlyTx(ctx, fix.tenantAID, func(txCtx context.Context) error {
+		tenantSetting, err := db.SelectOne[string](txCtx, "SELECT COALESCE(current_setting('app.current_tenant_id', true), '')")
+		if err != nil {
+			return err
+		}
+		userSetting, err := db.SelectOne[string](txCtx, "SELECT COALESCE(current_setting('app.current_user_id', true), '')")
+		if err != nil {
+			return err
+		}
+		if tenantSetting != strconv.FormatInt(fix.tenantAID, 10) {
+			t.Fatalf("expected app.current_tenant_id=%d, got %q", fix.tenantAID, tenantSetting)
+		}
+		if userSetting != "" {
+			t.Fatalf("expected empty app.current_user_id, got %q", userSetting)
+		}
+
+		contacts, err := model.Query[models.Contact]().Get(txCtx)
+		if err != nil {
+			return err
+		}
+		if len(contacts) != 1 || contacts[0].TenantID != fix.tenantAID || contacts[0].Name != "Contact A" {
+			t.Fatalf("expected only Contact A for tenant %d, got %+v", fix.tenantAID, contacts)
+		}
+
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithTenantOnlyTx failed: %v", err)
+	}
+}
+
+func TestTenantContextAfterCommitRunsOnlyOnCommit(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedTenantContextFixture(t, ctx)
+
+	if err := services.AfterCommit(ctx, nil); err == nil {
+		t.Fatal("expected error for nil AfterCommit callback")
+	}
+
+	outsideRan := false
+	if err := services.AfterCommit(ctx, func(context.Context) error {
+		outsideRan = true
+		return nil
+	}); err != nil {
+		t.Fatalf("AfterCommit outside tx failed: %v", err)
+	}
+	if !outsideRan {
+		t.Fatal("expected AfterCommit outside tx to run immediately")
+	}
+
+	var tc services.TenantContext
+	var events []string
+	var callbackInTx bool
+	err := tc.WithTenantOnlyTx(ctx, fix.tenantAID, func(txCtx context.Context) error {
+		if err := services.AfterCommit(txCtx, func(commitCtx context.Context) error {
+			callbackInTx = db.InTransaction(commitCtx)
+			events = append(events, "after-commit")
+			return nil
+		}); err != nil {
+			return err
+		}
+
+		events = append(events, "inside-tx")
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("WithTenantOnlyTx commit failed: %v", err)
+	}
+	if callbackInTx {
+		t.Fatal("expected AfterCommit callback context to be outside the committed transaction")
+	}
+	if len(events) != 2 || events[0] != "inside-tx" || events[1] != "after-commit" {
+		t.Fatalf("expected [inside-tx after-commit], got %v", events)
+	}
+
+	rolledBackRan := false
+	sentinel := errors.New("rollback tx")
+	err = tc.WithTenantOnlyTx(ctx, fix.tenantAID, func(txCtx context.Context) error {
+		if err := services.AfterCommit(txCtx, func(context.Context) error {
+			rolledBackRan = true
+			return nil
+		}); err != nil {
+			return err
+		}
+
+		return sentinel
+	})
+	if !errors.Is(err, sentinel) {
+		t.Fatalf("expected sentinel error, got %v", err)
+	}
+	if rolledBackRan {
+		t.Fatal("expected AfterCommit callback not to run when transaction rolls back")
+	}
+}

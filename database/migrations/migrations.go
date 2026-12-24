@@ -13,4 +13,8 @@ var All = []db.Migration{
 	{Name: "2024_01_01_000040_create_visitors_table", Run: createVisitorsTable},
 	{Name: "2024_01_01_000050_create_contact_notes_table", Run: createContactNotesTable},
 	{Name: "2024_01_01_000060_enable_tenant_rls_policies", Run: enableTenantRLSPolicies},
+	{Name: "2024_01_01_000070_create_agents_table", Run: createAgentsTable},
+	{Name: "2024_01_01_000080_create_inboxes_table", Run: createInboxesTable},
+	{Name: "2024_01_01_000090_create_conversations_table", Run: createConversationsTable},
+	{Name: "2024_01_01_000100_create_messages_table", Run: createMessagesTable},
 }
