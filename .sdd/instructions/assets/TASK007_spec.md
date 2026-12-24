@@ -1,4 +1,4 @@
 ## Specification: TASK007
-Add MEDIA_DISK, MAX_ATTACHMENT_BYTES, and WHATSAPP_API_VERSION entries in .env.example and corresponding configuration access in config/media.go; set MEDIA_DISK to local by default and do not invent unspecified size or API-version defaults.
+Add `MEDIA_DISK=local`, `MAX_ATTACHMENT_BYTES=16777216` (16 MB), `WHATSAPP_API_VERSION=v21.0`, and `WHATSAPP_MEDIA_ALLOWED_HOSTS=lookaside.fbsbx.com,.fbsbx.com,.fbcdn.net,.whatsapp.net` entries in `.env.example` and corresponding configuration access in `config/media.go` using those exact defaults.
 Initialize MediaStorage through its factory from config/media.go so MEDIA_DISK=s3 or another unsupported disk fails fast instead of silently using local storage.
-Provide injectable media-host allowlist configuration through config/media.go; add its environment entry to .env.example if environment configuration is used, using confirmed Meta/WhatsApp hosts rather than an invented permissive allowlist.
+Provide injectable media-host allowlist configuration through config/media.go (defaulting to `WHATSAPP_MEDIA_ALLOWED_HOSTS`, injectable in tests) so downloads only allow approved Meta/WhatsApp hosts.

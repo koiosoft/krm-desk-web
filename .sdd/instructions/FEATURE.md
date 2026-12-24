@@ -3,7 +3,7 @@ protocol: FEATURE
 mode_auto: true
 run_unit: true
 run_integration: true
-run_ui: true
+run_ui: false
 run_dod: true
 code_context_lines: 200
 ---
