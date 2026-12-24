@@ -1,3 +1,0 @@
-## Specification: TASK009
-Add email-channel input normalization and validation in inbox/email.go for from_address and reply_to_address, preserving the optional email-related fields from_address, from_name_template, and reply_to_address.
-Apply inbox/email.go validation when channel = 'email' and surface invalid email formats as 422 Unprocessable Entity; do not invent additional template syntax restrictions.

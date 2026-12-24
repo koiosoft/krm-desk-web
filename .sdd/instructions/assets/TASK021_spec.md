@@ -1,5 +1,0 @@
-## Specification: TASK021
-Add POST /conversations/{uuid}/messages handling in handlers/conversations/messages.go requiring the current user's active human agents row in the tenant; return 403 Forbidden when it is missing, inactive, or not human.
-Insert outbound messages as pending with sender_type = 'agent' and the internal sender_agent_id in handlers/conversations/messages.go, then dispatch SendOutgoingMessageJob with explicit tenant_id and tenant_uuid only after COMMIT.
-Insert internal_note messages as sent with sender_type = 'agent' in handlers/conversations/messages.go, then broadcast after COMMIT only to the internal agent-facing channel without dispatching a channel driver.
-Provide a JSON-compatible 403 response in handlers/conversations/messages.go for the fetch-based composer so authorization failures do not trigger Inertia's raw error overlay; return 404 for foreign or missing conversations.

@@ -1,4 +1,5 @@
 ## Specification: TASK002
-Add database/migrations/create_inboxes_table.go and models/inbox.go with BIGINT identity id, tenant_id, unique uuid, name, channel, category DEFAULT 'general', encrypted_config TEXT, webhook_secret TEXT, nullable from_address, from_name_template, reply_to_address, deleted_at, is_active DEFAULT TRUE, created_at, and updated_at.
-Constrain channel in database/migrations/create_inboxes_table.go to email, livechat, whatsapp, meta, or mercadolibre; add tenant_id referencing tenants.id ON DELETE CASCADE and partial indexes (tenant_id, category) and (tenant_id, channel) WHERE deleted_at IS NULL.
-Enable and force RLS in database/migrations/create_inboxes_table.go with explicit SELECT, INSERT WITH CHECK, UPDATE USING and WITH CHECK, and DELETE USING policies using tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::bigint.
+Consume server-provided inboxes, agents, and contacts in resources/js/pages/Conversations/Index.tsx using the existing optional contracts: Array<ConversationInbox | Inbox>, Agent[], and Contact[]; preserve the Agent kind union 'human' | 'ai'.
+Replace the import.meta.env.DEV fallback for can_simulate_inbound in resources/js/pages/Conversations/Index.tsx with a false default when the optional server prop is absent.
+Remove app_env from the props interface in resources/js/pages/Conversations/Index.tsx if it is no longer read; retain it only when an actual runtime consumer remains.
+Change InboxUpdatedEvent and AvailabilityUpdatedEvent imports in resources/js/pages/Conversations/Index.tsx from @/lib/realtime to @/types, preserving their existing usage in realtime handlers.

@@ -1,4 +1,0 @@
-## Specification: TASK026
-Add missing BROADCAST_CONNECTION=reverb and REVERB_APP_ID, REVERB_APP_KEY, REVERB_APP_SECRET, REVERB_HOST, REVERB_PORT, and REVERB_SCHEME entries to .env.example using safe local placeholders.
-Add the browser client's required VITE_REVERB_* entries and any missing established Redis queue configuration to .env.example; do not expose REVERB_APP_SECRET, APP_KEY, or APP_PREVIOUS_KEYS through VITE-prefixed variables.
-Preserve existing migration and runtime database separation in .env.example: DB_MIGRATE_URL uses krm_migrator, runtime uses krm_app with NOBYPASSRLS, and tests use DB_TEST_URL.

@@ -1,5 +1,0 @@
-## Specification: TASK017
-Add GET /inboxes handling in handlers/inboxes/index.go to return the tenant's non-deleted inbox listing with the specified active-list behavior, has_secret, and read-only webhook_url /webhooks/{channel}/{tenant_uuid}/{inbox_uuid}; never return encrypted_config or webhook_secret.
-Add POST /inboxes handling in handlers/inboxes/store.go to validate the channel and email fields, generate uuid and webhook secret, and encrypt configuration and webhook secret before persistence.
-Return a 303 redirect from handlers/inboxes/store.go with one-time session flash revealed_webhook_secret; do not place the plaintext secret in ordinary persisted Inertia props.
-Use UUID-based public references and tenant-scoped transactions in both inbox handlers; invalid channels or email formats must return 422.

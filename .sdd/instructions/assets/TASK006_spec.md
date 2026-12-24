@@ -1,4 +1,0 @@
-## Specification: TASK006
-Add TenantContext.WithTenantOnlyTx(ctx, tenantID, fn) to services/tenant_context.go for jobs without user_id; reject nil fn with 'tenant context: fn is required', use db.Transaction, set the local tenant setting through setLocalSetting, and invoke fn with txCtx as shown in the supplied example.
-Use the framework's AfterCommit if available in go.laravel.com v0.4.0, or add AfterCommit(ctx, fn) in services/tenant_context.go, so callbacks registered inside handler or job transactions run only after the enclosing transaction commits.
-Keep services/tenant_context.go compatible with existing WithUserTx and WithTenantTx behavior; do not change tenants RLS policies or require tenant lookup from tenant-only jobs because their payloads carry tenant_uuid.
