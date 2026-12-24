@@ -2,16 +2,18 @@ import Echo, { type ConnectionStatus } from 'laravel-echo';
 import Pusher from 'pusher-js';
 
 import type {
-    AgentKind,
+    AvailabilityUpdatedEvent,
     ConversationAssignedEvent,
     ConversationCreatedEvent,
     ConversationTypingEvent,
     ConversationUpdatedEvent,
-    InboxChannel,
+    InboxUpdatedEvent,
     InternalNoteEvent,
     MessageReceivedEvent,
     MessageSentEvent,
 } from '@/types';
+
+export type { AvailabilityUpdatedEvent, InboxUpdatedEvent } from '@/types';
 
 const PRIVATE_CHANNEL_PREFIX = 'private-';
 const BROADCAST_AUTH_ENDPOINT = '/broadcasting/auth';
@@ -32,26 +34,6 @@ export const REALTIME_EVENTS = {
     conversationTyping: '.conversation.typing',
     availabilityUpdated: '.availability.updated',
 } as const;
-
-export interface InboxUpdatedEvent {
-    tenant_uuid: string;
-    inbox_uuid: string;
-    name?: string;
-    channel?: InboxChannel;
-    category?: string;
-    is_active?: boolean;
-    action?: string;
-    updated_at: string;
-}
-
-export interface AvailabilityUpdatedEvent {
-    tenant_uuid: string;
-    agent_uuid?: string | null;
-    agent_kind?: AgentKind;
-    availability: string;
-    last_active_at?: string | null;
-    updated_at: string;
-}
 
 export type DeliveryStatusEvent = MessageSentEvent;
 

@@ -47,14 +47,13 @@ import {
     readCsrfHeaders,
     subscribeConversation,
     subscribeTenantInboxes,
-    type AvailabilityUpdatedEvent,
-    type InboxUpdatedEvent,
 } from '@/lib/realtime';
 import { cn } from '@/lib/utils';
 import {
     CONVERSATION_STATUSES,
     type Agent,
     type AgentKind,
+    type AvailabilityUpdatedEvent,
     type Contact,
     type Conversation,
     type ConversationAssignedEvent,
@@ -67,6 +66,7 @@ import {
     type ConversationsPageProps,
     type Inbox,
     type InboxChannel,
+    type InboxUpdatedEvent,
     type InternalNoteEvent,
     type Message,
     type MessageDeliveryStatus,
@@ -78,7 +78,6 @@ interface ConversationsIndexPageProps extends ConversationsPageProps {
     inboxes?: Array<ConversationInbox | Inbox>;
     agents?: Agent[];
     contacts?: Contact[];
-    app_env?: string;
     can_simulate_inbound?: boolean;
 }
 
@@ -173,19 +172,6 @@ function formatUtcTimestamp(isoValue: string | null | undefined): string {
     }
 
     return `${UTC_TIMESTAMP_FORMATTER.format(parsed)} UTC`;
-}
-
-function isLocalOrTestingEnv(appEnv?: string, canSimulateInbound?: boolean): boolean {
-    if (typeof canSimulateInbound === 'boolean') {
-        return canSimulateInbound;
-    }
-
-    if (typeof appEnv === 'string' && appEnv.trim().length > 0) {
-        const normalized = appEnv.trim().toLowerCase();
-        return normalized === 'local' || normalized === 'testing';
-    }
-
-    return Boolean(import.meta.env.DEV || import.meta.env.MODE === 'test');
 }
 
 function isInboxSelectableForCreation(inbox: SelectableInbox): boolean {
@@ -466,12 +452,11 @@ export default function ConversationsIndex({
     inboxes: inboxesProp,
     agents: agentsProp,
     contacts: contactsProp,
-    app_env: appEnv,
     can_simulate_inbound: canSimulateInboundProp,
 }: ConversationsIndexPageProps) {
     const activeTenantUuid = activeTenant?.uuid ?? null;
     const selectedConversationUuid = selectedConversationProp?.uuid ?? null;
-    const canSimulateInbound = isLocalOrTestingEnv(appEnv, canSimulateInboundProp);
+    const canSimulateInbound = canSimulateInboundProp === true;
 
     const [liveConversations, setLiveConversations] = useState<Conversation[]>(conversations.data);
     const [liveSelectedConversation, setLiveSelectedConversation] = useState<ConversationDetail | null>(

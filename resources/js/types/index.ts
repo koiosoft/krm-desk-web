@@ -1,4 +1,4 @@
-export type { Agent, AgentKind } from './agent';
+export type { Agent, AgentKind, AvailabilityUpdatedEvent } from './agent';
 export {
     CONVERSATION_STATUSES,
     MESSAGE_DELIVERY_STATUSES,
@@ -28,5 +28,5 @@ export type {
     PaginationLink,
 } from './conversation';
 export { INBOX_CHANNELS } from './inbox';
-export type { Inbox, InboxChannel, InboxFlashData } from './inbox';
+export type { Inbox, InboxChannel, InboxFlashData, InboxUpdatedEvent } from './inbox';
 export type { AuthUser, TenantSummary, Membership, PageProps } from './tenant';

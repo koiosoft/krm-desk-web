@@ -1321,3 +1321,253 @@ func TestConversationsStoreRejectsSoftDeletedInactiveForeignInboxesAndInvalidInp
 	dispatched.AssertNotDispatched[conversation.ConversationCreated]()
 	broadcasts.AssertNothingBroadcasted()
 }
+
+func TestConversationsIndexScopesInboxesAgentsAndContactsToActiveTenant(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Scope User", "scope-user@example.test")
+	otherUser := seedDashboardUser(t, client, "Foreign Scope User", "foreign-scope-user@example.test")
+
+	tenant1 := seedDashboardTenant(t, ctx, "Scope T1", "scope-t1", "#0f172a", "#38bdf8", nil, true)
+	tenant2 := seedDashboardTenant(t, ctx, "Scope T2", "scope-t2", "#111111", "#222222", nil, true)
+	seedDashboardMembership(t, ctx, tenant1.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, tenant2.ID, otherUser.ID, "admin", "online", nil)
+
+	var tc services.TenantContext
+
+	if err := tc.WithTenantTx(ctx, tenant1.ID, user.ID, func(txCtx context.Context) error {
+		activeInbox := models.Inbox{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000002101",
+			Name:     "Scope Inbox T1",
+			Channel:  models.InboxChannelEmail,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &activeInbox, inbox.Config{"smtp_pass": "secret-scope-t1"}); err != nil {
+			return err
+		}
+
+		agent := models.Agent{
+			TenantID:    tenant1.ID,
+			UUID:        "00000000-0000-4000-8000-000000002102",
+			Kind:        models.AgentKindHuman,
+			UserID:      &user.ID,
+			DisplayName: "Scope Agent T1",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &agent); err != nil {
+			return err
+		}
+
+		email := "scope-contact-t1@example.test"
+		contact := models.Contact{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000002103",
+			Name:     "Scope Contact T1",
+			Email:    &email,
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+
+		deletedInbox := models.Inbox{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000002104",
+			Name:     "Deleted Scope Inbox T1",
+			Channel:  models.InboxChannelWhatsApp,
+			Category: "billing",
+		}
+		if _, err := inbox.Create(txCtx, &deletedInbox, inbox.Config{"token": "secret-deleted-scope"}); err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, "UPDATE inboxes SET deleted_at = NOW(), is_active = FALSE WHERE id = ?", deletedInbox.ID); err != nil {
+			return err
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant1 scope data: %v", err)
+	}
+
+	if err := tc.WithTenantTx(ctx, tenant2.ID, otherUser.ID, func(txCtx context.Context) error {
+		foreignInbox := models.Inbox{
+			TenantID: tenant2.ID,
+			UUID:     "00000000-0000-4000-8000-000000002201",
+			Name:     "Foreign Scope Inbox T2",
+			Channel:  models.InboxChannelLivechat,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &foreignInbox, inbox.Config{"widget_secret": "secret-foreign-scope"}); err != nil {
+			return err
+		}
+
+		foreignAgent := models.Agent{
+			TenantID:    tenant2.ID,
+			UUID:        "00000000-0000-4000-8000-000000002202",
+			Kind:        models.AgentKindAI,
+			DisplayName: "Foreign Scope Agent T2",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &foreignAgent); err != nil {
+			return err
+		}
+
+		foreignContact := models.Contact{
+			TenantID: tenant2.ID,
+			UUID:     "00000000-0000-4000-8000-000000002203",
+			Name:     "Foreign Scope Contact T2",
+		}
+		if err := model.Create(txCtx, &foreignContact); err != nil {
+			return err
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant2 scope data: %v", err)
+	}
+
+	grantConversationRuntimePrivileges(t, ctx)
+
+	authed := client.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant1.ID})
+
+	res := authed.Get("/conversations").
+		AssertOK().
+		AssertJSONPath("component", "Conversations/Index")
+
+	for _, forbidden := range []string{
+		"Foreign Scope Inbox T2", "Foreign Scope Agent T2", "Foreign Scope Contact T2",
+		"00000000-0000-4000-8000-000000002201", "00000000-0000-4000-8000-000000002202", "00000000-0000-4000-8000-000000002203",
+		"secret-scope-t1", "secret-deleted-scope", "secret-foreign-scope",
+	} {
+		if strings.Contains(res.Body, forbidden) {
+			t.Fatalf("response leaked forbidden value %q: %s", forbidden, res.Body)
+		}
+	}
+
+	var payload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+
+	inboxes, ok := payload.Props["inboxes"].([]any)
+	if !ok || len(inboxes) != 1 {
+		t.Fatalf("expected exactly 1 inbox for active tenant, got %T with length %d", payload.Props["inboxes"], len(inboxes))
+	}
+	agents, ok := payload.Props["agents"].([]any)
+	if !ok || len(agents) != 1 {
+		t.Fatalf("expected exactly 1 agent for active tenant, got %T with length %d", payload.Props["agents"], len(agents))
+	}
+	contacts, ok := payload.Props["contacts"].([]any)
+	if !ok || len(contacts) != 1 {
+		t.Fatalf("expected exactly 1 contact for active tenant, got %T with length %d", payload.Props["contacts"], len(contacts))
+	}
+
+	for _, item := range inboxes {
+		if m, ok := item.(map[string]any); ok {
+			if uuid, ok := m["uuid"].(string); ok && strings.Contains(uuid, "2104") {
+				t.Fatalf("soft-deleted inbox uuid leaked: %s", uuid)
+			}
+			if name, ok := m["name"].(string); ok && strings.Contains(name, "Deleted Scope Inbox") {
+				t.Fatalf("soft-deleted inbox name leaked: %s", name)
+			}
+		}
+	}
+
+	assertNoForbiddenSerializationKeys(t, payload.Props["inboxes"], "inboxes")
+	assertNoForbiddenSerializationKeys(t, payload.Props["agents"], "agents")
+	assertNoForbiddenSerializationKeys(t, payload.Props["contacts"], "contacts")
+
+	res.AssertPropMissing("revealed_webhook_secret")
+	res.AssertPropMissing("app_env")
+
+	if payload.Props["can_simulate_inbound"] == nil {
+		t.Fatalf("expected can_simulate_inbound prop to be present")
+	}
+}
+
+func TestConversationsIndexCanSimulateInboundByEnvironment(t *testing.T) {
+	for _, envName := range []string{"local", "testing", "production"} {
+		t.Run("env_"+envName, func(t *testing.T) {
+			client := tests.New(t, laraveltest.Env(map[string]string{
+				"APP_ENV": envName,
+				"APP_URL": "http://example.com",
+			}))
+			ctx := client.Context()
+
+			user := seedDashboardUser(t, client, "Env User "+envName, "env-user-"+envName+"@example.test")
+			tenant := seedDashboardTenant(t, ctx, "Env Tenant "+envName, "env-t-"+envName, "#0f172a", "#38bdf8", nil, true)
+			seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+
+			var tc services.TenantContext
+			if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+				activeInbox := models.Inbox{
+					TenantID: tenant.ID,
+					UUID:     "00000000-0000-4000-8000-000000003001",
+					Name:     "Env Inbox " + envName,
+					Channel:  models.InboxChannelEmail,
+					Category: "support",
+				}
+				if _, err := inbox.Create(txCtx, &activeInbox, inbox.Config{"smtp_pass": "secret-env-" + envName}); err != nil {
+					return err
+				}
+
+				agent := models.Agent{
+					TenantID:    tenant.ID,
+					UUID:        "00000000-0000-4000-8000-000000003002",
+					Kind:        models.AgentKindHuman,
+					UserID:      &user.ID,
+					DisplayName: "Env Agent " + envName,
+					IsActive:    true,
+				}
+				if err := model.Create(txCtx, &agent); err != nil {
+					return err
+				}
+
+				email := "env-contact-" + envName + "@example.test"
+				contact := models.Contact{
+					TenantID: tenant.ID,
+					UUID:     "00000000-0000-4000-8000-000000003003",
+					Name:     "Env Contact " + envName,
+					Email:    &email,
+				}
+				return model.Create(txCtx, &contact)
+			}); err != nil {
+				t.Fatalf("seed env %s data: %v", envName, err)
+			}
+
+			grantConversationRuntimePrivileges(t, ctx)
+
+			authed := client.WithHeader("X-Inertia", "true").
+				WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+				ActingAs(&user).
+				WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+			res := authed.Get("/conversations").
+				AssertOK().
+				AssertJSONPath("component", "Conversations/Index")
+
+			var payload conversationsInertiaPayload
+			if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+				t.Fatalf("unmarshal payload: %v", err)
+			}
+
+			val, ok := payload.Props["can_simulate_inbound"]
+			if !ok {
+				t.Fatalf("expected can_simulate_inbound prop to be present in env %s", envName)
+			}
+
+			wantTrue := envName == "local" || envName == "testing"
+			gotBool, ok := val.(bool)
+			if !ok {
+				t.Fatalf("can_simulate_inbound is not a bool in env %s: got %T", envName, val)
+			}
+			if gotBool != wantTrue {
+				t.Fatalf("can_simulate_inbound = %v in env %s, want %v", gotBool, envName, wantTrue)
+			}
+		})
+	}
+}

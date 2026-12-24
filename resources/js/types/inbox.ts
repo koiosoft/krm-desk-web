@@ -28,3 +28,14 @@ export interface Inbox {
 export type InboxFlashData = {
     revealed_webhook_secret?: string | null;
 };
+
+export interface InboxUpdatedEvent {
+    tenant_uuid: string;
+    inbox_uuid: string;
+    name?: string;
+    channel?: InboxChannel;
+    category?: string;
+    is_active?: boolean;
+    action?: string;
+    updated_at: string;
+}

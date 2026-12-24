@@ -381,13 +381,27 @@ func TestTenantSwitchBulkSessionRevocationRedirectsAllSessionsToLogin(t *testing
 	seedTenantSwitchMembership(t, ctx, tenant1.ID, otherUser.ID)
 
 	rdb := redis.Connection(ctx, "default")
+
+	indexKey := fmt.Sprintf("user_sessions:%d", user.ID)
+	otherIndexKey := fmt.Sprintf("user_sessions:%d", otherUser.ID)
+
+	// Seed stale colliding session entries left behind by an aborted run so this
+	// test proves the pre-delete below makes the tracked-session count deterministic.
+	// Without clearing these, len(sessionIDs) would exceed 2 and the assertion fails.
+	if err := rdb.SAdd(t.Context(), indexKey, "stale-colliding-session").Err(); err != nil {
+		t.Fatalf("seed stale session for %s: %v", indexKey, err)
+	}
+	if err := rdb.SAdd(t.Context(), otherIndexKey, "stale-colliding-session-other").Err(); err != nil {
+		t.Fatalf("seed stale session for %s: %v", otherIndexKey, err)
+	}
+
+	// Retain the existing t.Cleanup so the seeded/tracked keys are removed on exit.
 	t.Cleanup(func() {
-		rdb.Del(t.Context(),
-			fmt.Sprintf("user_sessions:%d", user.ID),
-			fmt.Sprintf("user_sessions:%d", otherUser.ID),
-		)
+		rdb.Del(t.Context(), indexKey, otherIndexKey)
 	})
 
+	// Ensure clean state by deleting any existing (stale) session index keys before loginBrowser.
+	rdb.Del(t.Context(), indexKey, otherIndexKey)
 	loginBrowser := func(email string) (*laraveltest.Client, *http.Cookie) {
 		browser := client.NewBrowser()
 		res := browser.WithoutRedirects().
@@ -422,7 +436,6 @@ func TestTenantSwitchBulkSessionRevocationRedirectsAllSessionsToLogin(t *testing
 	browser1.WithoutRedirects().Get("/dashboard").AssertOK()
 	browser2.WithoutRedirects().Get("/dashboard").AssertOK()
 
-	indexKey := fmt.Sprintf("user_sessions:%d", user.ID)
 	sessionIDs, err := rdb.SMembers(t.Context(), indexKey).Result()
 	if err != nil {
 		t.Fatalf("read %s: %v", indexKey, err)

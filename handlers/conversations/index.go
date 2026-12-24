@@ -170,6 +170,30 @@ type conversationRow struct {
 	AgentIsActive     *bool                   `db:"agent_is_active"`
 }
 
+type inboxRow struct {
+	UUID      string     `db:"uuid"`
+	Name      string     `db:"name"`
+	Channel   string     `db:"channel"`
+	Category  string     `db:"category"`
+	IsActive  bool       `db:"is_active"`
+	DeletedAt *time.Time `db:"deleted_at"`
+}
+
+type agentRow struct {
+	UUID        string `db:"uuid"`
+	Kind        string `db:"kind"`
+	DisplayName string `db:"display_name"`
+	IsActive    bool   `db:"is_active"`
+}
+
+type contactRow struct {
+	UUID       string  `db:"uuid"`
+	Name       string  `db:"name"`
+	Email      *string `db:"email"`
+	Phone      *string `db:"phone"`
+	ExternalID *string `db:"external_id"`
+}
+
 type messageRow struct {
 	UUID              string                  `db:"uuid"`
 	Direction         string                  `db:"direction"`
@@ -234,6 +258,9 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		selectedConversation *ConversationDetailProp
 		unauthorized         bool
 		notFound             bool
+		inboxes              []ConversationInboxProp
+		agents               []AgentProp
+		contacts             []ContactProp
 	)
 
 	err = (services.TenantContext{}).WithTenantTx(r, activeTenantID, user.ID, func(txCtx context.Context) error {
@@ -270,6 +297,21 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		}
 
 		conversations, loadErr = loadConversations(txCtx, activeTenantID, filters, r.Page(conversationsPerPage))
+		if loadErr != nil {
+			return loadErr
+		}
+
+		inboxes, loadErr = loadInboxes(txCtx, activeTenantID)
+		if loadErr != nil {
+			return loadErr
+		}
+
+		agents, loadErr = loadAgents(txCtx, activeTenantID)
+		if loadErr != nil {
+			return loadErr
+		}
+
+		contacts, loadErr = loadContacts(txCtx, activeTenantID)
 		return loadErr
 	})
 	if err != nil {
@@ -281,6 +323,8 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 	if notFound {
 		return web.Abort(http.StatusNotFound)
 	}
+	env := config.From(r).App.Env
+	canSimulateInbound := env == config.Local || env == config.Testing
 
 	return inertia.Render("Conversations/Index", inertia.Props{
 		"auth.user": UserProp{
@@ -293,6 +337,10 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		"conversations":         conversations,
 		"selected_conversation": selectedConversation,
 		"filters":               filters,
+		"inboxes":               inboxes,
+		"agents":                agents,
+		"contacts":              contacts,
+		"can_simulate_inbound":  canSimulateInbound,
 	})
 }
 
@@ -432,6 +480,97 @@ func loadConversations(
 	}
 
 	return paged.Map(mapConversationRow).Appends(appendValues), nil
+}
+
+func loadInboxes(ctx context.Context, tenantID int64) ([]ConversationInboxProp, error) {
+	rows, err := db.Table("inboxes").
+		Select(
+			"uuid",
+			"name",
+			"channel",
+			"category",
+			"is_active",
+			"deleted_at",
+		).
+		WhereEq("tenant_id", tenantID).
+		WhereNull("deleted_at").
+		OrderBy("id").
+		Get[inboxRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	inboxes := make([]ConversationInboxProp, 0, len(rows))
+	for _, row := range rows {
+		inboxes = append(inboxes, ConversationInboxProp{
+			UUID:      row.UUID,
+			Name:      row.Name,
+			Channel:   row.Channel,
+			Category:  row.Category,
+			IsActive:  row.IsActive,
+			DeletedAt: row.DeletedAt,
+		})
+	}
+
+	return inboxes, nil
+}
+
+func loadAgents(ctx context.Context, tenantID int64) ([]AgentProp, error) {
+	rows, err := db.Table("agents").
+		Select(
+			"uuid",
+			"kind",
+			"display_name",
+			"is_active",
+		).
+		WhereEq("tenant_id", tenantID).
+		OrderBy("id").
+		Get[agentRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	agents := make([]AgentProp, 0, len(rows))
+	for _, row := range rows {
+		agents = append(agents, AgentProp{
+			UUID:        row.UUID,
+			Kind:        row.Kind,
+			DisplayName: row.DisplayName,
+			IsActive:    row.IsActive,
+		})
+	}
+
+	return agents, nil
+}
+
+func loadContacts(ctx context.Context, tenantID int64) ([]ContactProp, error) {
+	rows, err := db.Table("contacts").
+		Select(
+			"uuid",
+			"name",
+			"email",
+			"phone",
+			"external_id",
+		).
+		WhereEq("tenant_id", tenantID).
+		OrderBy("id").
+		Get[contactRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	contacts := make([]ContactProp, 0, len(rows))
+	for _, row := range rows {
+		contacts = append(contacts, ContactProp{
+			UUID:       row.UUID,
+			Name:       row.Name,
+			Email:      row.Email,
+			Phone:      row.Phone,
+			ExternalID: row.ExternalID,
+		})
+	}
+
+	return contacts, nil
 }
 
 func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID string) (ConversationDetailProp, error) {
