@@ -1,4 +1,4 @@
 ## Specification: TASK005
-Add MediaStorage in services/media_storage.go with Save(ctx context.Context, path string, r io.Reader) error, Open(ctx context.Context, path string) (io.ReadCloser, error), and Delete(ctx context.Context, path string) error.
-Add NewMediaStorage(disk string, rootDir string) in services/media_storage.go: empty or local selects LocalMediaStorage, s3 returns an explicit not-implemented error, and any other disk returns an unsupported-disk error; do not add an S3 SDK.
-Implement LocalMediaStorage in services/local_media_storage.go so Save, Open, and Delete cannot resolve paths outside rootDir; use private storage outside public/ and support tests with t.TempDir().
+Replace transaction-callback dispatch in handlers/webhook/handler.go with direct queue.Dispatch calls after the read-only WithTenantOnlyTx transaction has closed.
+Check each queue.Dispatch error directly in handlers/webhook/handler.go and return 500 Internal Server Error if any dispatch fails instead of returning 202 Accepted.
+Change successful webhook responses in handlers/webhook/handler.go to return 202 Accepted with the actual number of successfully queued jobs rather than an assumed queued count.

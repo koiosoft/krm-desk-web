@@ -1,4 +1,3 @@
 ## Specification: TASK006
-Add shared attachment validation in services/attachment_validation.go that enforces MAX_ATTACHMENT_BYTES and determines MIME from magic bytes using http.DetectContentType, including acceptance of application/ogg rather than trusting filenames or supplied Content-Type.
-Reject executable or HTML content disguised as an attachment in services/attachment_validation.go, and bound reads so oversized uploads or downloads cannot consume unbounded memory.
-Add filename sanitization in services/attachment_validation.go for safe Content-Disposition values; never permit attacker-controlled filenames to select storage paths.
+Strip reserved keys matching whatsapp_*, wa_*, to, and wa_id from form.ChannelMetadata in handlers/conversations/store.go before persistence instead of accepting client-controlled WhatsApp state or recipient values.
+Strip the same reserved keys from form.ChannelMetadata in handlers/conversations/messages.go before persistence; preserve nonreserved metadata and use the same boundary policy as conversation creation.

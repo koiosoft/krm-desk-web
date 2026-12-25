@@ -1,6 +1,3 @@
 ## Specification: TASK013
-Extend ProcessIncomingMessageJob in jobs/process_incoming_message.go to carry tenant_id and tenant_uuid explicitly and perform tenant database work through WithTenantOnlyTx.
-Allow body = "" when a supported attachment exists in jobs/process_incoming_message.go, normalize WhatsApp conversations to interaction_type = 'direct_message', and reuse existing open or abandoned conversations through the established contact-resolution flow.
-Update messaging_window_expires_at monotonically in jobs/process_incoming_message.go using GREATEST with the inbound event time plus 24 hours, so delayed events cannot shorten the window.
-Preserve wamid idempotency in jobs/process_incoming_message.go and atomically create an attachments row with status = 'pending' and external_media_id alongside the inbound message.
-Dispatch DownloadWhatsAppMediaJob and other queue/broadcast effects through services.AfterCommit in jobs/process_incoming_message.go, including explicit tenant_id and tenant_uuid in queued payloads.
+Add direction = 'outbound' to external_message_id lookups in jobs/process_whatsapp_status.go and add inbox_id filtering when available; retain tenant scoping instead of permitting matches against inbound or unrelated-inbox messages.
+Change shouldApplyWhatsAppStatus in jobs/process_whatsapp_status.go to return false when incomingStatus == "failed" and currentDeliveryStatus == models.MessageDeliveryStatusFailed.

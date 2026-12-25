@@ -1,4 +1,2 @@
 ## Specification: TASK007
-Add `MEDIA_DISK=local`, `MAX_ATTACHMENT_BYTES=16777216` (16 MB), `WHATSAPP_API_VERSION=v21.0`, and `WHATSAPP_MEDIA_ALLOWED_HOSTS=lookaside.fbsbx.com,.fbsbx.com,.fbcdn.net,.whatsapp.net` entries in `.env.example` and corresponding configuration access in `config/media.go` using those exact defaults.
-Initialize MediaStorage through its factory from config/media.go so MEDIA_DISK=s3 or another unsupported disk fails fast instead of silently using local storage.
-Provide injectable media-host allowlist configuration through config/media.go (defaulting to `WHATSAPP_MEDIA_ALLOWED_HOSTS`, injectable in tests) so downloads only allow approved Meta/WhatsApp hosts.
+Change SendOutgoingMessageJob in its defining source file, whose path must be supplied, to stop resolving recipients from client-provided channel_metadata.to or channel_metadata.wa_id; resolve recipients exclusively through the application's authoritative recipient data.

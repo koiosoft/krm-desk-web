@@ -1,3 +1,4 @@
 ## Specification: TASK011
-Add GET and POST /webhooks/{channel}/{tenant_uuid}/{inbox_uuid} in routes/webhooks.go and mount them as a root stateless group in bootstrap/app.go.
-Exclude the /api prefix, web middleware, sessions, CSRF, auth, and TenantContextTx from this group in routes/webhooks.go and bootstrap/app.go; encapsulate a dedicated root-router helper in routes/webhooks.go if required by the installed router.
+Replace conflicting attachment insertion in jobs/process_incoming_message.go with ON CONFLICT (tenant_id, external_media_id) WHERE external_media_id IS NOT NULL DO NOTHING, using the existing partial unique index without adding a migration.
+Check whether an attachment row was actually inserted in jobs/process_incoming_message.go using RETURNING id or rowsAffected > 0 before enqueueing DownloadWhatsAppMediaJob; do not dispatch duplicate downloads or attachment_id = 0.
+Clarify the inbound job comment or contract in jobs/process_incoming_message.go to state that deduplication guarantees idempotency only when external_message_id, also called wamid, is present.

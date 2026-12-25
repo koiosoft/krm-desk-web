@@ -1,4 +1,2 @@
 ## Specification: TASK015
-Add ProcessWhatsAppStatusJob in jobs/process_whatsapp_status.go (and register it in `jobs.All` in `jobs/jobs.go`) with tenant_id and tenant_uuid and resolve messages by tenant-scoped wamid through WithTenantOnlyTx.
-Advance wa_status monotonically in jobs/process_whatsapp_status.go using sent < delivered < read, ignoring delayed events that would regress status and safely acknowledging an unknown wamid without a fatal job failure.
-Handle failed events in jobs/process_whatsapp_status.go with sanitized last_error, preserving the existing delivery_status constraint rather than introducing delivered/read values into that column; reuse sanitizeDeliveryError from jobs/send_outgoing_message.go and send safe broadcasts through AfterCommit.
+Review JOIN clauses in handlers/conversations/index.go and add tenant_id equality to applicable ON clauses instead of joining tenant-owned rows solely by identifiers; preserve existing tenant filters and RLS behavior.

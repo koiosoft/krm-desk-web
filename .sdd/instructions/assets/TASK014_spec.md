@@ -1,4 +1,3 @@
 ## Specification: TASK014
-Add DownloadWhatsAppMediaJob in jobs/download_whatsapp_media.go (and register it in `jobs.All` in `jobs/jobs.go`) with explicit tenant_id and tenant_uuid and tenant-isolated attachment/configuration access through WithTenantOnlyTx.
-Download WhatsApp media in two steps in jobs/download_whatsapp_media.go through the injectable driver client, enforcing the Meta/WhatsApp allowlist, CheckRedirect validation, explicit timeouts, io.LimitReader, MAX_ATTACHMENT_BYTES, and magic-byte MIME validation including application/ogg.
-Save valid media through MediaStorage in jobs/download_whatsapp_media.go and transition the pending attachment to ready with its storage metadata; transition failed downloads to failed with sanitized last_error and publish safe updates through AfterCommit.
+Replace raw last_error exposure in MessageProp construction in handlers/conversations/index.go with strictly sanitized client-safe output that never includes internal errors, stack traces, IDs, or secrets.
+Apply the same strict last_error sanitization in handlers/conversations/messages.go; exclude id, agent_id, user_id, access_token, app_secret, and webhook_secret rather than relying on raw internal error strings.

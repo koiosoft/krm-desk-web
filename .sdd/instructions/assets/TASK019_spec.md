@@ -1,5 +1,0 @@
-## Specification: TASK019
-Note: Extend the existing Sprint 1B package `handlers/inboxes/` (`handlers/inboxes/store.go` and `handlers/inboxes/update.go`) rather than creating a parallel singular `handlers/inbox/` directory.
-Extend protected POST /inboxes in `handlers/inboxes/store.go` to validate phone_number_id, access_token, and verify_token when channel = 'whatsapp' and persist configuration through the encrypted inbox configuration facility.
-Extend protected PUT /inboxes/{uuid} in handlers/inbox/update.go to validate the effective WhatsApp configuration while preserving previous secrets when submitted values are empty or omitted.
-Return only phone_number_id, waba_id, api_version, has_access_token, has_verify_token, and has_app_secret as WhatsApp configuration data from handlers/inbox/store.go and handlers/inbox/update.go; keep tenant isolation and existing protected-route behavior.

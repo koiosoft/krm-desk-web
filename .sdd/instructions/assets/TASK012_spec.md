@@ -1,7 +1,2 @@
 ## Specification: TASK012
-Implement route resolution in handlers/webhook/handler.go using webhook_endpoints JOIN webhook_tenants for tenant_uuid and inbox_uuid, requiring both is_active flags, deleted_at IS NULL, and matching channel; return 404 on any mismatch.
-Read encrypted inbox configuration only through services.TenantContext.WithTenantOnlyTx in handlers/webhook/handler.go after secret-free route resolution.
-Implement WhatsApp GET verification in handlers/webhook/handler.go by requiring hub.mode == "subscribe" and comparing hub.verify_token with hmac.Equal; return 200 text/plain containing hub.challenge on success and 403 on failure.
-Limit POST bodies to 2 MB in handlers/webhook/handler.go and read the raw bytes before JSON parsing; verify X-Hub-Signature-256 in sha256=<hex> form with hmac.Equal using app_secret or webhook_secret as fallback, returning 401/403 without enqueueing on absent or invalid signatures.
-Normalize supported messages[] and statuses[] in handlers/webhook/handler.go into ProcessIncomingMessageJob and ProcessWhatsAppStatusJob payloads that always include tenant_id and tenant_uuid; dispatch external queue effects through services.AfterCommit.
-Return 200 OK or 202 Accepted for valid supported POSTs in handlers/webhook/handler.go, and return 200 OK without errors or jobs for validly signed unsupported events such as reaction, sticker, location, or empty payloads.
+Change resolveInboundEventTime in jobs/process_incoming_message.go to clamp resolved timestamps to [now - 24h, now] rather than accepting arbitrarily old or future event times.

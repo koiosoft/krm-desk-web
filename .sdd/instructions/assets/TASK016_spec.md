@@ -1,5 +1,3 @@
 ## Specification: TASK016
-Extend SendOutgoingMessageJob in jobs/send_outgoing_message.go to include tenant_id and tenant_uuid and load message, inbox configuration, and optional attachment through WithTenantOnlyTx.
-Apply WhatsApp 24-hour window validation only to direction = 'outbound' in jobs/send_outgoing_message.go; on an expired window set delivery_status = 'failed' and last_error = 'WhatsApp 24-hour messaging window has expired', while allowing internal_note.
-Send text or one ready attachment through WhatsAppDriver in jobs/send_outgoing_message.go, using POST /media then POST /messages for media and persisting the returned wamid.
-Reuse or extend sanitizeDeliveryError in jobs/send_outgoing_message.go so API failures never disclose access_token, app_secret, webhook_secret, encrypted_config, or internal identifiers; emit queue/broadcast effects through AfterCommit.
+Change MergeWhatsAppConfig in its defining source file, whose path must be supplied, to treat phone_number_id as a nonsecret field: replace silent preservation on an explicitly supplied empty value with storing the empty value.
+Preserve existing secret-field merge protections in the MergeWhatsAppConfig source file while distinguishing an omitted phone_number_id from an explicitly empty phone_number_id.

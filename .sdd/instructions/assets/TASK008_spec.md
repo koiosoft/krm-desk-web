@@ -1,2 +1,2 @@
 ## Specification: TASK008
-Add storage/app/private/ to .gitignore so the new local attachment storage is excluded from version control and remains outside public/.
+Set conv.InteractionType from inb.Channel in handlers/conversations/store.go instead of retaining an incorrect or client-controlled interaction type: map email to email, livechat to livechat, and all other channels to direct_message.
