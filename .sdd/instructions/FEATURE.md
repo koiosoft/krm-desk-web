@@ -11,7 +11,7 @@ code_context_lines: 200
 Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response contracts, and conversation UI behavior without schema changes or deferred Sprint 2B work.
 
 ## Key Artifacts (to focus on)
-- **Files**: config/media.go, inbox/whatsapp.go, handlers/webhook/handler.go, handlers/conversations/store.go, handlers/conversations/messages.go, handlers/conversations/index.go, jobs/download_whatsapp_media.go, jobs/process_incoming_message.go, jobs/process_whatsapp_status.go, resources/js/pages/Conversations/Index.tsx, resources/js/types/conversation.ts, tests/feature/webhooks_test.go, tests/feature/whatsapp_messaging_test.go, config/media_test.go, inbox/whatsapp_test.go, handlers/webhook/handler_test.go, handlers/conversations/store_test.go, handlers/conversations/messages_test.go, handlers/conversations/index_test.go, jobs/download_whatsapp_media_test.go, jobs/process_incoming_message_test.go, jobs/process_whatsapp_status_test.go
+- **Files**: config/media.go, inbox/whatsapp.go, inbox/config.go, inbox/config_test.go, handlers/webhook/handler.go, handlers/conversations/store.go, handlers/conversations/messages.go, handlers/conversations/index.go, jobs/send_outgoing_message.go, jobs/send_outgoing_message_test.go, jobs/download_whatsapp_media.go, jobs/process_incoming_message.go, jobs/process_whatsapp_status.go, resources/js/pages/Conversations/Index.tsx, resources/js/types/conversation.ts, tests/feature/webhooks_test.go, tests/feature/whatsapp_messaging_test.go, config/media_test.go, inbox/whatsapp_test.go, handlers/webhook/handler_test.go, handlers/conversations/store_test.go, handlers/conversations/messages_test.go, handlers/conversations/index_test.go, jobs/download_whatsapp_media_test.go, jobs/process_incoming_message_test.go, jobs/process_whatsapp_status_test.go
 - **Classes/Interfaces**: MediaHostAllowlist, WhatsAppDriver, SendOutgoingMessageJob, DownloadWhatsAppMediaJob, MessageProp, PaginationLink, MessageComposer
 - **Configuration**: SESSION_DRIVER, phone_number_id, waba_id
 
@@ -29,7 +29,7 @@ Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
 - TASK006 [ ] Remove reserved client metadata at both conversation and message creation boundaries. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input]
-- TASK007 [ ] Remove client-metadata recipient trust from SendOutgoingMessageJob. [CONTEXT_REQUIRED: The source file defining SendOutgoingMessageJob and its existing authoritative recipient-resolution fields were not supplied; identify that single source file before editing.] [ASSET: ./assets/TASK007_spec.md]
+- TASK007 [ ] Remove client-metadata recipient trust from SendOutgoingMessageJob in jobs/send_outgoing_message.go. [ASSET: ./assets/TASK007_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows, database-and-models]
 - TASK008 [ ] Derive conversation interaction type from the resolved inbox channel in handlers/conversations/store.go. [ASSET: ./assets/TASK008_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
@@ -47,9 +47,9 @@ Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend]
 - TASK015 [ ] Add explicit tenant constraints to applicable conversation-list joins in handlers/conversations/index.go. [ASSET: ./assets/TASK015_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
-- TASK016 [ ] Preserve explicit clearing of the nonsecret phone_number_id field in MergeWhatsAppConfig. [CONTEXT_REQUIRED: The source file defining MergeWhatsAppConfig and its existing tests were not supplied; identify the defining source file before editing.] [ASSET: ./assets/TASK016_spec.md]
+- TASK016 [ ] Preserve explicit clearing of the nonsecret phone_number_id field in MergeWhatsAppConfig in inbox/config.go. [ASSET: ./assets/TASK016_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input]
-- TASK017 [ ] Make pagination gap links use an explicit null page. [CONTEXT_REQUIRED: Confirm the source file defining gapLink; the requirements associate pagination work with handlers/conversations/index.go but do not supply the actual definition.] [ASSET: ./assets/TASK017_spec.md]
+- TASK017 [ ] Make pagination gap/ellipsis links use an explicit null page (locate where PaginationLink gap items are built, e.g. in handlers/conversations/index.go). [ASSET: ./assets/TASK017_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend]
 - TASK018 [ ] Reset MessageComposer identity when switching conversations in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK018_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
@@ -64,7 +64,7 @@ Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response
 - UNIT004 [ ] In handlers/webhook/handler_test.go, normalize mixed matching and mismatching phone/account entries and changes; assert only resolved-inbox items survive and waba_id matching is conditional on inbox configuration.
 - UNIT005 [ ] In handlers/webhook/handler_test.go, use a queue fake to cover complete dispatch success, zero eligible jobs, first-dispatch failure, and partial dispatch followed by failure; assert actual queued counts on success and HTTP 500 on any failure.
 - UNIT006 [ ] In handlers/conversations/store_test.go and handlers/conversations/messages_test.go, submit whatsapp_* and wa_* keys plus exact to and wa_id keys alongside ordinary metadata; assert reserved values are stripped and ordinary values remain.
-- UNIT007 [ ] In the test file adjacent to the confirmed SendOutgoingMessageJob source, cover conflicting legacy to and wa_id metadata and assert recipient resolution uses only authoritative application data. The implementation and test paths require source discovery.
+- UNIT007 [ ] In jobs/send_outgoing_message_test.go, cover conflicting legacy to and wa_id metadata and assert recipient resolution uses only authoritative application data.
 - UNIT008 [ ] In handlers/conversations/store_test.go, verify email, livechat, and other channels map respectively to email, livechat, and direct_message despite conflicting request interaction types.
 - UNIT009 [ ] In handlers/conversations/messages_test.go, cover active, inactive, and soft-deleted inbox lookups and assert unavailable inboxes cannot create or enqueue messages.
 - UNIT010 [ ] In jobs/download_whatsapp_media_test.go, use t.TempDir() to verify affected == 0 removes only the newly written file, while successful updates and an existing winning attachment file remain intact.
@@ -72,8 +72,8 @@ Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response
 - UNIT012 [ ] In jobs/process_incoming_message_test.go, freeze the reference time and test timestamps below, at, within, and above the inclusive [now - 24h, now] interval.
 - UNIT013 [ ] In jobs/process_whatsapp_status_test.go, verify an incoming failed status returns false for an already failed message, and retain coverage for out-of-order sent, delivered, read, and failed transitions.
 - UNIT014 [ ] In handlers/conversations/index_test.go and handlers/conversations/messages_test.go, serialize last_error values containing stack traces, internal identifiers, and token/secret strings; assert none of the sensitive values appear in response props.
-- UNIT015 [ ] In the test file adjacent to the confirmed MergeWhatsAppConfig source, distinguish omitted, explicitly empty, and nonempty phone_number_id inputs and verify secret preservation remains unchanged. The exact test path requires source discovery.
-- UNIT016 [ ] In the test file adjacent to the confirmed gapLink implementation, assert gap links serialize an explicit null page and ordinary page links retain numeric values. The exact test path requires source discovery.
+- UNIT015 [ ] In inbox/config_test.go, distinguish omitted, explicitly empty, and nonempty phone_number_id inputs and verify secret preservation remains unchanged.
+- UNIT016 [ ] In the test file adjacent to the pagination link builder (e.g. handlers/conversations/index_test.go), assert gap/ellipsis links serialize an explicit null page and ordinary page links retain numeric values.
 
 ## End Unit Test List
 
@@ -94,8 +94,8 @@ Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response
 
 ## UI Test List
 
-- UIT001 [ ] Manually verify resources/js/pages/Conversations/Index.tsx by entering unsent composer state in one conversation and switching to another; assert the composer remounts without leaking the previous conversation's local state. The input execution_flags.run_ui is true despite the requirements' run_ui: false assumption; use a manual browser check without Playwright, vitest, or jsdom.
-- UIT002 [ ] Manually verify conversation pagination renders gap links with null pages without selecting an invalid page, and client-safe message errors do not display internal details. Keep this check offline and do not introduce prohibited UI test tooling.
+- UIT001 [ ] Verify resources/js/pages/Conversations/Index.tsx (automated UI test with Playwright/vitest/jsdom as appropriate) by entering unsent composer state in one conversation and switching to another; assert the composer remounts without leaking the previous conversation's local state.
+- UIT002 [ ] Verify conversation pagination renders gap links with null pages without selecting an invalid page, and client-safe message errors do not display internal details (automated UI test with Playwright/vitest/jsdom as appropriate, keeping checks offline).
 
 ## End UI Test List
 

@@ -44,7 +44,7 @@ This micro-cycle hardens the Sprint 2A delivery (`FEATURE-2026-12-24-191247`, co
 - **Assumptions and dependencies:**
   - `krm_app` retains `rolbypassrls = false`.
   - All tests run 100% offline using `httptest.Server` and `t.TempDir()`, with no `FlushDB` on Redis DB 0.
-  - `run_ui: false` (no Playwright, vitest, or jsdom).
+  - `run_ui: true` (automated UI verification allowed with Playwright, vitest, or jsdom).
 
 ## 2. Data model
 No schema or migration changes are introduced in this cycle.
