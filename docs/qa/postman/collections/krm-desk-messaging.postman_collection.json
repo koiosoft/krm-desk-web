@@ -1,0 +1,963 @@
+{
+    "info": {
+        "name": "KRM Desk Messaging (Asserted)",
+        "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    },
+    "event": [
+        {
+            "listen": "prerequest",
+            "script": {
+                "type": "text/javascript",
+                "exec": [
+                    "pm.collectionVariables.set('no_sensitive_fields_check', 'true');"
+                ]
+            }
+        }
+    ],
+    "variable": [
+        {
+            "key": "base_url",
+            "value": "http://localhost:8000"
+        },
+        {
+            "key": "admin_email",
+            "value": "tu_admin@koiosoft.com"
+        },
+        {
+            "key": "admin_password",
+            "value": "tu_password"
+        },
+        {
+            "key": "xsrf_token",
+            "value": ""
+        },
+        {
+            "key": "tenant_uuid",
+            "value": "REEMPLAZAR_TENANT_UUID"
+        },
+        {
+            "key": "inbox_uuid",
+            "value": "REEMPLAZAR_INBOX_UUID"
+        },
+        {
+            "key": "conversation_uuid",
+            "value": "REEMPLAZAR_CONVERSATION_UUID"
+        },
+        {
+            "key": "other_tenant_inbox_uuid",
+            "value": "REEMPLAZAR_OTHER_INBOX_UUID"
+        },
+        {
+            "key": "other_tenant_conversation_uuid",
+            "value": "REEMPLAZAR_OTHER_CONVERSATION_UUID"
+        },
+        {
+            "key": "socket_id",
+            "value": "1234.5678"
+        }
+    ],
+    "item": [
+        {
+            "name": "0. Auth & CSRF",
+            "item": [
+                {
+                    "name": "GET /login (cookies + XSRF)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const cookie = pm.cookies.get('XSRF-TOKEN');",
+                                    "if (cookie) {",
+                                    "  pm.collectionVariables.set('xsrf_token', decodeURIComponent(cookie));",
+                                    "}",
+                                    "pm.test('XSRF token capturado', () => {",
+                                    "  pm.expect(pm.collectionVariables.get('xsrf_token')).to.be.a('string').and.not.empty;",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": "{{base_url}}/login"
+                    }
+                },
+                {
+                    "name": "POST /login",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Login exitoso (200 o 303)', () => {",
+                                    "  pm.expect(pm.response.code).to.be.oneOf([200, 303]);",
+                                    "});",
+                                    "const raw = pm.response.text();",
+                                    "const forbidden = ['\"id\"', '\"tenant_id\"', '\"agent_id\"', '\"user_id\"', '\"encrypted_config\"', '\"webhook_secret\"'];",
+                                    "pm.test('Sin campos sensibles en respuesta', () => {",
+                                    "  forbidden.forEach(k => pm.expect(raw).to.not.include(k));",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}"
+                        },
+                        "url": "{{base_url}}/login"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "1. Inboxes",
+            "item": [
+                {
+                    "name": "GET /inboxes?active=true",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const raw = pm.response.text();",
+                                    "pm.test('Sin encrypted_config ni webhook_secret', () => {",
+                                    "  pm.expect(raw).to.not.include('encrypted_config');",
+                                    "  pm.expect(raw).to.not.include('webhook_secret');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-Inertia",
+                                "value": "true"
+                            }
+                        ],
+                        "url": "{{base_url}}/inboxes?active=true"
+                    }
+                },
+                {
+                    "name": "POST /inboxes (crear)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Redirección 303 a /inboxes', () => {",
+                                    "  pm.response.to.have.status(303);",
+                                    "  const loc = pm.response.headers.get('Location') || '';",
+                                    "  pm.expect(loc).to.include('/inboxes');",
+                                    "});",
+                                    "const raw = pm.response.text();",
+                                    "pm.test('Sin encrypted_config en respuesta', () => {",
+                                    "  pm.expect(raw).to.not.include('encrypted_config');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"name\": \"Soporte Email\",\n  \"channel\": \"email\",\n  \"category\": \"general\",\n  \"from_address\": \"soporte@koiosoft.com\",\n  \"config\": { \"host\": \"smtp.local\" }\n}"
+                        },
+                        "url": "{{base_url}}/inboxes"
+                    }
+                },
+                {
+                    "name": "POST /inboxes (inválido -> 422)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Validación 422', () => pm.response.to.have.status(422));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"name\": \"Mal\",\n  \"channel\": \"email\",\n  \"from_address\": \"invalido\"\n}"
+                        },
+                        "url": "{{base_url}}/inboxes"
+                    }
+                },
+                {
+                    "name": "PUT /inboxes/{{inbox_uuid}} (editar sin tocar config)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 303', () => pm.response.to.have.status(303));",
+                                    "pm.expect(pm.response.text()).to.not.include('encrypted_config');"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "PUT",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"name\": \"Soporte Renombrado\"\n}"
+                        },
+                        "url": "{{base_url}}/inboxes/{{inbox_uuid}}"
+                    }
+                },
+                {
+                    "name": "POST /inboxes/{{inbox_uuid}}/toggle",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 303', () => pm.response.to.have.status(303));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}"
+                        },
+                        "url": "{{base_url}}/inboxes/{{inbox_uuid}}/toggle"
+                    }
+                },
+                {
+                    "name": "POST /inboxes/{{inbox_uuid}}/rotate-secret",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 303', () => pm.response.to.have.status(303));",
+                                    "pm.expect(pm.response.text()).to.not.include('encrypted_config');"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{}"
+                        },
+                        "url": "{{base_url}}/inboxes/{{inbox_uuid}}/rotate-secret"
+                    }
+                },
+                {
+                    "name": "DELETE /inboxes/{{inbox_uuid}} (soft delete)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 303', () => pm.response.to.have.status(303));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "DELETE",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "url": "{{base_url}}/inboxes/{{inbox_uuid}}"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "2. Conversations & Messages",
+            "item": [
+                {
+                    "name": "GET /conversations (filtros)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const raw = pm.response.text();",
+                                    "pm.test('Sin tenant_id ni agent_id', () => {",
+                                    "  pm.expect(raw).to.not.include('\"tenant_id\"');",
+                                    "  pm.expect(raw).to.not.include('\"agent_id\"');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-Inertia",
+                                "value": "true"
+                            }
+                        ],
+                        "url": "{{base_url}}/conversations?status=open&category=general"
+                    }
+                },
+                {
+                    "name": "GET /conversations/{{conversation_uuid}}",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const raw = pm.response.text();",
+                                    "pm.test('Sin campos sensibles', () => {",
+                                    "  ['\"tenant_id\"', '\"agent_id\"', '\"user_id\"', '\"encrypted_config\"', '\"webhook_secret\"'].forEach(k => {",
+                                    "    pm.expect(raw).to.not.include(k);",
+                                    "  });",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-Inertia",
+                                "value": "true"
+                            }
+                        ],
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}"
+                    }
+                },
+                {
+                    "name": "POST /conversations (crear manual)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Redirección 303 a /conversations/', () => {",
+                                    "  pm.response.to.have.status(303);",
+                                    "  pm.expect(pm.response.headers.get('Location') || '').to.include('/conversations/');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"inbox_uuid\": \"{{inbox_uuid}}\",\n  \"subject\": \"Consulta Postman\",\n  \"contact\": { \"name\": \"Juan Perez\", \"email\": \"juan@example.com\" }\n}"
+                        },
+                        "url": "{{base_url}}/conversations"
+                    }
+                },
+                {
+                    "name": "POST /conversations/{{conversation_uuid}}/messages (outbound)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                                    "const body = pm.response.json();",
+                                    "pm.test('delivery_status es pending', () => {",
+                                    "  pm.expect(body.delivery_status).to.eql('pending');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"direction\": \"outbound\",\n  \"body\": \"Hola desde Postman\"\n}"
+                        },
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}/messages"
+                    }
+                },
+                {
+                    "name": "POST /conversations/{{conversation_uuid}}/messages (internal_note)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                                    "const body = pm.response.json();",
+                                    "pm.test('delivery_status es sent', () => {",
+                                    "  pm.expect(body.delivery_status).to.eql('sent');",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"direction\": \"internal_note\",\n  \"body\": \"Nota solo interna\"\n}"
+                        },
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}/messages"
+                    }
+                },
+                {
+                    "name": "POST /conversations/{{conversation_uuid}}/status (resolved)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200 o 303', () => {",
+                                    "  pm.expect(pm.response.code).to.be.oneOf([200, 303]);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"status\": \"resolved\"\n}"
+                        },
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}/status"
+                    }
+                },
+                {
+                    "name": "POST /conversations/{{conversation_uuid}}/status (inválido -> 422)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Validación 422', () => pm.response.to.have.status(422));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"status\": \"cerrado\"\n}"
+                        },
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}/status"
+                    }
+                },
+                {
+                    "name": "POST /conversations/{{conversation_uuid}}/typing",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 204', () => pm.response.to.have.status(204));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"is_typing\": true\n}"
+                        },
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}/typing"
+                    }
+                },
+                {
+                    "name": "POST /conversations/{{conversation_uuid}}/simulate-inbound",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 202 (o 404 en prod/staging)', () => {",
+                                    "  pm.expect(pm.response.code).to.be.oneOf([202, 404]);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"body\": \"Mensaje entrante simulado\"\n}"
+                        },
+                        "url": "{{base_url}}/conversations/{{conversation_uuid}}/simulate-inbound"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "3. Presence & Reverb",
+            "item": [
+                {
+                    "name": "POST /presence/heartbeat",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const body = pm.response.json();",
+                                    "pm.test('availability online', () => pm.expect(body.availability).to.eql('online'));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"socket_id\": \"{{socket_id}}\"\n}"
+                        },
+                        "url": "{{base_url}}/presence/heartbeat"
+                    }
+                },
+                {
+                    "name": "POST /presence/disconnect",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const body = pm.response.json();",
+                                    "pm.test('offline_check_dispatched true', () => {",
+                                    "  pm.expect(body.offline_check_dispatched).to.eql(true);",
+                                    "});"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"socket_id\": \"{{socket_id}}\"\n}"
+                        },
+                        "url": "{{base_url}}/presence/disconnect"
+                    }
+                },
+                {
+                    "name": "POST /broadcasting/auth (inboxes)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const body = pm.response.json();",
+                                    "pm.test('Contiene firma auth', () => pm.expect(body).to.have.property('auth'));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"socket_id\": \"{{socket_id}}\",\n  \"channel_name\": \"private-tenant.{{tenant_uuid}}.inboxes\"\n}"
+                        },
+                        "url": "{{base_url}}/broadcasting/auth"
+                    }
+                },
+                {
+                    "name": "POST /broadcasting/auth (conversation)",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                                    "const body = pm.response.json();",
+                                    "pm.test('Contiene firma auth', () => pm.expect(body).to.have.property('auth'));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"socket_id\": \"{{socket_id}}\",\n  \"channel_name\": \"private-tenant.{{tenant_uuid}}.conversation.{{conversation_uuid}}\"\n}"
+                        },
+                        "url": "{{base_url}}/broadcasting/auth"
+                    }
+                }
+            ]
+        },
+        {
+            "name": "4. Security & Isolation",
+            "item": [
+                {
+                    "name": "Cross-tenant conversation -> 404",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 404', () => pm.response.to.have.status(404));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-Inertia",
+                                "value": "true"
+                            }
+                        ],
+                        "url": "{{base_url}}/conversations/{{other_tenant_conversation_uuid}}"
+                    }
+                },
+                {
+                    "name": "Cross-tenant broadcast auth -> 403",
+                    "event": [
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status 403', () => pm.response.to.have.status(403));"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Accept",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            },
+                            {
+                                "key": "X-XSRF-TOKEN",
+                                "value": "{{xsrf_token}}"
+                            }
+                        ],
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n  \"socket_id\": \"{{socket_id}}\",\n  \"channel_name\": \"tenant.{{tenant_uuid}}.inboxes\"\n}"
+                        },
+                        "url": "{{base_url}}/broadcasting/auth"
+                    }
+                }
+            ]
+        }
+    ]
+}
