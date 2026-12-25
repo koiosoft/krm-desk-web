@@ -43,18 +43,19 @@ type MembershipProp struct {
 // InboxProp represents a sanitized, non-deleted inbox exposed to Inertia pages
 // using UUID-based public references without encrypted_config or webhook_secret.
 type InboxProp struct {
-	UUID             string    `json:"uuid"`
-	Name             string    `json:"name"`
-	Channel          string    `json:"channel"`
-	Category         string    `json:"category"`
-	FromAddress      *string   `json:"from_address"`
-	FromNameTemplate *string   `json:"from_name_template"`
-	ReplyToAddress   *string   `json:"reply_to_address"`
-	IsActive         bool      `json:"is_active"`
-	HasSecret        bool      `json:"has_secret"`
-	WebhookURL       string    `json:"webhook_url"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	UUID             string                         `json:"uuid"`
+	Name             string                         `json:"name"`
+	Channel          string                         `json:"channel"`
+	Category         string                         `json:"category"`
+	FromAddress      *string                        `json:"from_address"`
+	FromNameTemplate *string                        `json:"from_name_template"`
+	ReplyToAddress   *string                        `json:"reply_to_address"`
+	IsActive         bool                           `json:"is_active"`
+	HasSecret        bool                           `json:"has_secret"`
+	WebhookURL       string                         `json:"webhook_url"`
+	WhatsAppConfig   *models.WhatsAppConfigResponse `json:"whatsapp_config,omitzero"`
+	CreatedAt        time.Time                      `json:"created_at"`
+	UpdatedAt        time.Time                      `json:"updated_at"`
 }
 
 // IndexFilters carries optional query string filters for GET /inboxes.
@@ -77,6 +78,7 @@ type inboxRow struct {
 	Name             string    `db:"name"`
 	Channel          string    `db:"channel"`
 	Category         string    `db:"category"`
+	EncryptedConfig  string    `db:"encrypted_config"`
 	FromAddress      *string   `db:"from_address"`
 	FromNameTemplate *string   `db:"from_name_template"`
 	ReplyToAddress   *string   `db:"reply_to_address"`
@@ -214,6 +216,7 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 			"name",
 			"channel",
 			"category",
+			"encrypted_config",
 			"from_address",
 			"from_name_template",
 			"reply_to_address",
@@ -239,6 +242,18 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 
 	inboxes := make([]InboxProp, 0, len(rows))
 	for _, row := range rows {
+		var waCfg *models.WhatsAppConfigResponse
+		if row.Channel == models.InboxChannelWhatsApp {
+			var waErr error
+			waCfg, waErr = models.Inbox{
+				Channel:         row.Channel,
+				EncryptedConfig: row.EncryptedConfig,
+			}.SafeWhatsAppConfig(ctx)
+			if waErr != nil {
+				return nil, waErr
+			}
+		}
+
 		inboxes = append(inboxes, InboxProp{
 			UUID:             row.UUID,
 			Name:             row.Name,
@@ -250,6 +265,7 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 			IsActive:         row.IsActive,
 			HasSecret:        row.HasSecret,
 			WebhookURL:       fmt.Sprintf("/webhooks/%s/%s/%s", row.Channel, tenantUUID, row.UUID),
+			WhatsAppConfig:   waCfg,
 			CreatedAt:        row.CreatedAt,
 			UpdatedAt:        row.UpdatedAt,
 		})

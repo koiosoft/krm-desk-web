@@ -10,6 +10,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/commands"
+	appconfig "app/config"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
@@ -26,6 +27,7 @@ func Options() laravel.Options {
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,
+			Bare:     routes.Webhooks,
 			Channels: routes.Channels,
 			Health:   "/up",
 		},
@@ -49,6 +51,7 @@ func Options() laravel.Options {
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
 
+		Register: appconfig.RegisterMedia,
 		Services: laravel.BuildServices(services.New),
 	}
 }

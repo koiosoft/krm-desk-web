@@ -16,6 +16,7 @@ import (
 	"go.laravel.com/validation"
 	"go.laravel.com/web"
 
+	appconfig "app/config"
 	"app/models"
 	"app/resources"
 )
@@ -580,4 +581,562 @@ func TestConfigValidationAndErrorGuards(t *testing.T) {
 	}, laraveltest.Env(baseTestEnv(crypt.GenerateKey(crypt.AES256CBC))))
 	noSessionClient.Post("/api/flash-empty", nil).AssertStatus(http.StatusBadRequest)
 	noSessionClient.Post("/api/flash-no-session", nil).AssertStatus(http.StatusBadRequest)
+}
+
+func TestWhatsAppConfigEncryptDecryptAndKeyRotation(t *testing.T) {
+	oldKey := crypt.GenerateKey(crypt.AES256CBC)
+	newKey := crypt.GenerateKey(crypt.AES256CBC)
+
+	oldClient := newCryptTestClient(t, oldKey)
+	oldCtx := oldClient.Context()
+
+	in := models.Inbox{
+		TenantID: 1,
+		UUID:     "00000000-0000-4000-8000-000000000021",
+		Name:     "WhatsApp Cloud",
+		Channel:  ChannelWhatsApp,
+	}
+	webhookPlaintext, err := PrepareCreateWhatsApp(oldCtx, &in, WhatsAppConfig{
+		PhoneNumberID: " 10987654321 ",
+		AccessToken:   " EAA-secret-access-token ",
+		VerifyToken:   " verify-secret-token ",
+		WABAID:        " 2233445566 ",
+		APIVersion:    " v22.0 ",
+		AppSecret:     " meta-app-secret-123 ",
+	})
+	if err != nil {
+		t.Fatalf("PrepareCreateWhatsApp error = %v", err)
+	}
+	if webhookPlaintext == "" {
+		t.Fatal("expected generated webhook secret")
+	}
+	for _, secret := range []string{"EAA-secret-access-token", "verify-secret-token", "meta-app-secret-123"} {
+		if strings.Contains(in.EncryptedConfig, secret) {
+			t.Fatalf("encrypted_config leaked plaintext %q", secret)
+		}
+	}
+
+	// Verify ciphertext is produced directly by go.laravel.com/crypt using APP_KEY.
+	own, err := crypt.New(oldKey, crypt.AES256CBC)
+	if err != nil {
+		t.Fatalf("crypt.New error = %v", err)
+	}
+	rawWA, err := own.Decrypt[WhatsAppConfig](in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("own.Decrypt[WhatsAppConfig] error = %v", err)
+	}
+	if rawWA.PhoneNumberID != "10987654321" ||
+		rawWA.AccessToken != "EAA-secret-access-token" ||
+		rawWA.VerifyToken != "verify-secret-token" ||
+		rawWA.WABAID != "2233445566" ||
+		rawWA.APIVersion != "v22.0" ||
+		rawWA.AppSecret != "meta-app-secret-123" {
+		t.Fatalf("unexpected decrypted WhatsAppConfig: %+v", rawWA)
+	}
+
+	// Generic DecryptConfig also reads WhatsApp payloads cleanly.
+	rawMap, err := DecryptConfig(oldCtx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptConfig error = %v", err)
+	}
+	if rawMap["phone_number_id"] != "10987654321" || rawMap["access_token"] != "EAA-secret-access-token" {
+		t.Fatalf("unexpected DecryptConfig map: %+v", rawMap)
+	}
+
+	// Optional fields omitted: waba_id and app_secret stay empty, api_version defaults to v21.0.
+	minimalEnc, err := EncryptWhatsAppConfig(oldCtx, WhatsAppConfig{
+		PhoneNumberID: "111222333",
+		AccessToken:   "tok-minimal",
+		VerifyToken:   "ver-minimal",
+	})
+	if err != nil {
+		t.Fatalf("EncryptWhatsAppConfig(minimal) error = %v", err)
+	}
+	minimalDec, err := DecryptWhatsAppConfig(oldCtx, minimalEnc)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig(minimal) error = %v", err)
+	}
+	if minimalDec.APIVersion != "v21.0" || minimalDec.WABAID != "" || minimalDec.AppSecret != "" {
+		t.Fatalf("unexpected minimal WhatsAppConfig: %+v", minimalDec)
+	}
+
+	// Key rotation: APP_PREVIOUS_KEYS decrypts old payload, re-encryption upgrades to new APP_KEY.
+	rotatedClient := newCryptTestClient(t, newKey, oldKey)
+	rotatedCtx := rotatedClient.Context()
+
+	decryptedRotated, err := DecryptWhatsAppConfig(rotatedCtx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig with APP_PREVIOUS_KEYS error = %v", err)
+	}
+	if decryptedRotated.AccessToken != "EAA-secret-access-token" || decryptedRotated.AppSecret != "meta-app-secret-123" {
+		t.Fatalf("unexpected rotated decryption: %+v", decryptedRotated)
+	}
+
+	reencrypted := in
+	if err := PrepareReencryptSecrets(rotatedCtx, &reencrypted); err != nil {
+		t.Fatalf("PrepareReencryptSecrets error = %v", err)
+	}
+
+	newOnlyClient := newCryptTestClient(t, newKey)
+	newOnlyCtx := newOnlyClient.Context()
+	if _, err := DecryptWhatsAppConfig(newOnlyCtx, in.EncryptedConfig); !errors.Is(err, crypt.ErrInvalidMAC) {
+		t.Fatalf("expected ErrInvalidMAC without APP_PREVIOUS_KEYS, got %v", err)
+	}
+	afterReencrypt, err := DecryptWhatsAppConfig(newOnlyCtx, reencrypted.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig(reencrypted) error = %v", err)
+	}
+	if afterReencrypt.AccessToken != "EAA-secret-access-token" || afterReencrypt.VerifyToken != "verify-secret-token" || afterReencrypt.AppSecret != "meta-app-secret-123" {
+		t.Fatalf("re-encrypted WhatsAppConfig mismatch: %+v", afterReencrypt)
+	}
+}
+
+func TestWhatsAppConfigValidation(t *testing.T) {
+	client := newCryptTestClient(t, crypt.GenerateKey(crypt.AES256CBC))
+	ctx := client.Context()
+
+	cases := []struct {
+		name      string
+		cfg       WhatsAppConfig
+		wantField string
+	}{
+		{
+			name: "missing phone_number_id",
+			cfg: WhatsAppConfig{
+				PhoneNumberID: "   ",
+				AccessToken:   "tok",
+				VerifyToken:   "ver",
+			},
+			wantField: "phone_number_id",
+		},
+		{
+			name: "missing access_token",
+			cfg: WhatsAppConfig{
+				PhoneNumberID: "123",
+				AccessToken:   "",
+				VerifyToken:   "ver",
+			},
+			wantField: "access_token",
+		},
+		{
+			name: "missing verify_token",
+			cfg: WhatsAppConfig{
+				PhoneNumberID: "123",
+				AccessToken:   "tok",
+				VerifyToken:   "   ",
+			},
+			wantField: "verify_token",
+		},
+		{
+			name: "invalid api_version",
+			cfg: WhatsAppConfig{
+				PhoneNumberID: "123",
+				AccessToken:   "tok",
+				VerifyToken:   "ver",
+				APIVersion:    "v21.0/../../me",
+			},
+			wantField: "api_version",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := EncryptWhatsAppConfig(ctx, tc.cfg)
+			var inputErr *web.InputError
+			if !errors.As(err, &inputErr) {
+				t.Fatalf("expected *web.InputError, got %v", err)
+			}
+			if len(inputErr.Fields.Messages(tc.wantField)) == 0 {
+				t.Fatalf("expected error on %q, got %+v", tc.wantField, inputErr.Fields)
+			}
+		})
+	}
+
+	if _, err := WhatsAppConfigFromConfig(Config{"phone_number_id": 12345}); err == nil {
+		t.Fatal("expected WhatsAppConfigFromConfig to reject non-string phone_number_id")
+	}
+	if _, err := WhatsAppConfigUpdateFromConfig(Config{"access_token": true}); err == nil {
+		t.Fatal("expected WhatsAppConfigUpdateFromConfig to reject non-string access_token")
+	}
+}
+
+func TestWhatsAppConfigMergingPreservesOmittedAndEmptySecrets(t *testing.T) {
+	oldKey := crypt.GenerateKey(crypt.AES256CBC)
+	newKey := crypt.GenerateKey(crypt.AES256CBC)
+
+	oldClient := newCryptTestClient(t, oldKey)
+	oldCtx := oldClient.Context()
+
+	in := models.Inbox{
+		TenantID: 1,
+		UUID:     "00000000-0000-4000-8000-000000000022",
+		Name:     "WA Merge",
+		Channel:  ChannelWhatsApp,
+	}
+	originalWebhookSecret, err := PrepareCreateWhatsApp(oldCtx, &in, WhatsAppConfig{
+		PhoneNumberID: "phone-1",
+		AccessToken:   "access-secret-1",
+		VerifyToken:   "verify-secret-1",
+		WABAID:        "waba-1",
+		APIVersion:    "v21.0",
+		AppSecret:     "app-secret-1",
+	})
+	if err != nil {
+		t.Fatalf("PrepareCreateWhatsApp error = %v", err)
+	}
+	initialEncryptedConfig := in.EncryptedConfig
+	initialWebhookSecret := in.WebhookSecret
+
+	type putPayload struct {
+		Config validation.Sometimes[WhatsAppConfigUpdate] `json:"config"`
+	}
+
+	// 1. Omitted config field preserves encrypted_config verbatim.
+	var omittedConfigForm putPayload
+	if err := json.Unmarshal([]byte(`{}`), &omittedConfigForm); err != nil {
+		t.Fatalf("unmarshal omitted config: %v", err)
+	}
+	updated, err := ApplyWhatsAppConfigUpdate(oldCtx, &in, omittedConfigForm.Config)
+	if err != nil || updated {
+		t.Fatalf("ApplyWhatsAppConfigUpdate(omitted) updated=%v, err=%v", updated, err)
+	}
+	if in.EncryptedConfig != initialEncryptedConfig {
+		t.Fatal("omitted config mutated encrypted_config")
+	}
+
+	// 2. PUT with omitted secrets and empty/whitespace/null secrets preserves all previously encrypted secrets.
+	rotatedClient := newCryptTestClient(t, newKey, oldKey)
+	rotatedCtx := rotatedClient.Context()
+
+	var emptySecretsForm putPayload
+	if err := json.Unmarshal([]byte(`{
+		"config": {
+			"phone_number_id": "phone-2",
+			"access_token": "",
+			"verify_token": "   ",
+			"app_secret": null
+		}
+	}`), &emptySecretsForm); err != nil {
+		t.Fatalf("unmarshal empty secrets payload: %v", err)
+	}
+
+	updated, err = ApplyWhatsAppConfigUpdate(rotatedCtx, &in, emptySecretsForm.Config)
+	if err != nil || !updated {
+		t.Fatalf("ApplyWhatsAppConfigUpdate(empty secrets) updated=%v, err=%v", updated, err)
+	}
+
+	// New ciphertext must be decryptable using newKey alone (re-encrypted under APP_KEY).
+	newOnlyClient := newCryptTestClient(t, newKey)
+	newOnlyCtx := newOnlyClient.Context()
+	merged, err := DecryptWhatsAppConfig(newOnlyCtx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig after merge error = %v", err)
+	}
+	if merged.PhoneNumberID != "phone-2" {
+		t.Fatalf("PhoneNumberID = %q, want phone-2", merged.PhoneNumberID)
+	}
+	if merged.AccessToken != "access-secret-1" {
+		t.Fatalf("AccessToken = %q, want access-secret-1 preserved", merged.AccessToken)
+	}
+	if merged.VerifyToken != "verify-secret-1" {
+		t.Fatalf("VerifyToken = %q, want verify-secret-1 preserved", merged.VerifyToken)
+	}
+	if merged.AppSecret != "app-secret-1" {
+		t.Fatalf("AppSecret = %q, want app-secret-1 preserved", merged.AppSecret)
+	}
+	if merged.WABAID != "waba-1" || merged.APIVersion != "v21.0" {
+		t.Fatalf("expected non-secret omitted fields preserved, got waba_id=%q api_version=%q", merged.WABAID, merged.APIVersion)
+	}
+
+	// 3. PUT with omitted secrets, clearing waba_id, updating api_version, and rotating only access_token.
+	var partialRotateForm putPayload
+	if err := json.Unmarshal([]byte(`{
+		"config": {
+			"access_token": "access-secret-2",
+			"waba_id": "",
+			"api_version": "v22.0"
+		}
+	}`), &partialRotateForm); err != nil {
+		t.Fatalf("unmarshal partial rotate payload: %v", err)
+	}
+
+	updated, err = ApplyWhatsAppConfigUpdate(newOnlyCtx, &in, partialRotateForm.Config)
+	if err != nil || !updated {
+		t.Fatalf("ApplyWhatsAppConfigUpdate(partial rotate) updated=%v, err=%v", updated, err)
+	}
+	afterRotate, err := DecryptWhatsAppConfig(newOnlyCtx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig after partial rotate error = %v", err)
+	}
+	if afterRotate.PhoneNumberID != "phone-2" ||
+		afterRotate.AccessToken != "access-secret-2" ||
+		afterRotate.VerifyToken != "verify-secret-1" ||
+		afterRotate.AppSecret != "app-secret-1" ||
+		afterRotate.WABAID != "" ||
+		afterRotate.APIVersion != "v22.0" {
+		t.Fatalf("unexpected merged config after partial rotate: %+v", afterRotate)
+	}
+
+	// 4. Generic ConfigUpdate map merge preserves secrets when omitted or empty.
+	resolvedMapEnc, err := ResolveWhatsAppConfigMapUpdate(newOnlyCtx, in.EncryptedConfig, SuppliedConfig(Config{
+		"phone_number_id": "phone-3",
+		"access_token":    "",
+		"app_secret":      nil,
+	}))
+	if err != nil {
+		t.Fatalf("ResolveWhatsAppConfigMapUpdate error = %v", err)
+	}
+	afterMap, err := DecryptWhatsAppConfig(newOnlyCtx, resolvedMapEnc)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig(map merge) error = %v", err)
+	}
+	if afterMap.PhoneNumberID != "phone-3" ||
+		afterMap.AccessToken != "access-secret-2" ||
+		afterMap.VerifyToken != "verify-secret-1" ||
+		afterMap.AppSecret != "app-secret-1" {
+		t.Fatalf("unexpected map-merged WhatsAppConfig: %+v", afterMap)
+	}
+
+	// 5. Explicit empty api_version resets to the default v21.0 while preserving secrets.
+	var resetVersionForm putPayload
+	if err := json.Unmarshal([]byte(`{"config":{"api_version":""}}`), &resetVersionForm); err != nil {
+		t.Fatalf("unmarshal reset version form: %v", err)
+	}
+	if updated, err := ApplyWhatsAppConfigUpdate(newOnlyCtx, &in, resetVersionForm.Config); err != nil || !updated {
+		t.Fatalf("ApplyWhatsAppConfigUpdate(reset api_version) updated=%v, err=%v", updated, err)
+	}
+	afterReset, err := DecryptWhatsAppConfig(newOnlyCtx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig after api_version reset error = %v", err)
+	}
+	if afterReset.APIVersion != "v21.0" || afterReset.AccessToken != "access-secret-2" || afterReset.VerifyToken != "verify-secret-1" {
+		t.Fatalf("unexpected config after api_version reset: %+v", afterReset)
+	}
+
+	// 6. Explicit empty phone_number_id fails with 422 InputError.
+	var badPhoneForm putPayload
+	if err := json.Unmarshal([]byte(`{"config":{"phone_number_id":""}}`), &badPhoneForm); err != nil {
+		t.Fatalf("unmarshal bad phone form: %v", err)
+	}
+	_, err = ResolveWhatsAppConfigUpdate(newOnlyCtx, in.EncryptedConfig, badPhoneForm.Config)
+	var inputErr *web.InputError
+	if !errors.As(err, &inputErr) || len(inputErr.Fields.Messages("phone_number_id")) == 0 {
+		t.Fatalf("expected *web.InputError on phone_number_id, got %v", err)
+	}
+
+	// Webhook secret must remain untouched by config merges.
+	if in.WebhookSecret != initialWebhookSecret {
+		t.Fatal("WhatsApp config merge unexpectedly modified webhook_secret")
+	}
+	gotSec, err := DecryptWebhookSecret(rotatedCtx, in.WebhookSecret)
+	if err != nil || gotSec != originalWebhookSecret {
+		t.Fatalf("DecryptWebhookSecret = %q, err = %v; want %q", gotSec, err, originalWebhookSecret)
+	}
+}
+
+func TestWhatsAppConfigSecretFreeProjection(t *testing.T) {
+	oldKey := crypt.GenerateKey(crypt.AES256CBC)
+	newKey := crypt.GenerateKey(crypt.AES256CBC)
+
+	oldClient := newCryptTestClient(t, oldKey)
+	oldCtx := oldClient.Context()
+
+	full := WhatsAppConfig{
+		PhoneNumberID: " 10987654321 ",
+		AccessToken:   " EAA-projection-access-secret ",
+		VerifyToken:   " projection-verify-secret ",
+		WABAID:        " 2233445566 ",
+		APIVersion:    " v22.0 ",
+		AppSecret:     " projection-app-secret ",
+	}
+
+	pub := full.PublicResponse()
+	if pub.PhoneNumberID != "10987654321" ||
+		pub.WABAID != "2233445566" ||
+		pub.APIVersion != "v22.0" ||
+		!pub.HasAccessToken ||
+		!pub.HasVerifyToken ||
+		!pub.HasAppSecret {
+		t.Fatalf("unexpected WhatsAppConfig.PublicResponse(): %+v", pub)
+	}
+
+	rawPub, err := json.Marshal(pub)
+	if err != nil {
+		t.Fatalf("json.Marshal(PublicResponse) error = %v", err)
+	}
+	for _, secret := range []string{
+		"EAA-projection-access-secret",
+		"projection-verify-secret",
+		"projection-app-secret",
+	} {
+		if strings.Contains(string(rawPub), secret) {
+			t.Fatalf("PublicResponse JSON leaked plaintext secret %q: %s", secret, rawPub)
+		}
+	}
+
+	var pubMap map[string]any
+	if err := json.Unmarshal(rawPub, &pubMap); err != nil {
+		t.Fatalf("json.Unmarshal(PublicResponse) error = %v", err)
+	}
+	for _, forbidden := range []string{"access_token", "verify_token", "app_secret"} {
+		if _, exists := pubMap[forbidden]; exists {
+			t.Fatalf("PublicResponse JSON exposed forbidden key %q: %s", forbidden, rawPub)
+		}
+	}
+
+	// Whitespace-only or empty secrets project false flags.
+	blankSecrets := WhatsAppConfig{
+		PhoneNumberID: "12345",
+		AccessToken:   "   ",
+		VerifyToken:   "",
+		APIVersion:    "v21.0",
+		AppSecret:     "\t",
+	}
+	blankPub := blankSecrets.PublicResponse()
+	if blankPub.HasAccessToken || blankPub.HasVerifyToken || blankPub.HasAppSecret {
+		t.Fatalf("expected false presence flags for blank secrets, got %+v", blankPub)
+	}
+
+	// PrepareCreateWhatsApp defaults blank channel and rejects non-whatsapp channels.
+	wrongChannel := models.Inbox{Channel: ChannelEmail}
+	if _, err := PrepareCreateWhatsApp(oldCtx, &wrongChannel, full); err == nil {
+		t.Fatal("expected PrepareCreateWhatsApp to reject non-whatsapp channel")
+	}
+
+	in := models.Inbox{
+		ID:       9,
+		TenantID: 2,
+		UUID:     "00000000-0000-4000-8000-000000000023",
+		Name:     "WA Projection",
+	}
+	webhookPlaintext, err := PrepareCreateWhatsApp(oldCtx, &in, full)
+	if err != nil {
+		t.Fatalf("PrepareCreateWhatsApp error = %v", err)
+	}
+	if in.Channel != ChannelWhatsApp {
+		t.Fatalf("expected PrepareCreateWhatsApp to default Channel to %q, got %q", ChannelWhatsApp, in.Channel)
+	}
+
+	// Project model using APP_PREVIOUS_KEYS and verify serialized JSON is secret-free.
+	rotatedClient := newCryptTestClient(t, newKey, oldKey)
+	rotatedCtx := rotatedClient.Context()
+	projected, err := in.WithSafeWhatsAppConfig(rotatedCtx)
+	if err != nil {
+		t.Fatalf("WithSafeWhatsAppConfig error = %v", err)
+	}
+	rawInbox, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatalf("json.Marshal(projected) error = %v", err)
+	}
+	for _, secret := range []string{
+		"EAA-projection-access-secret",
+		"projection-verify-secret",
+		"projection-app-secret",
+		webhookPlaintext,
+		in.EncryptedConfig,
+		in.WebhookSecret,
+	} {
+		if strings.Contains(string(rawInbox), secret) {
+			t.Fatalf("projected Inbox JSON leaked secret %q: %s", secret, rawInbox)
+		}
+	}
+}
+
+func TestWhatsAppConfigUsesConfiguredDefaultAPIVersion(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	env := baseTestEnv(appKey)
+	env["WHATSAPP_API_VERSION"] = "v22.0"
+
+	client := laraveltest.New(t, laravel.Options{
+		Register: appconfig.RegisterMedia,
+	}, laraveltest.Env(env))
+	ctx := client.Context()
+
+	if media := appconfig.MediaFrom(ctx); media == nil || media.WhatsAppAPIVersion != "v22.0" {
+		t.Fatalf("MediaFrom(ctx).WhatsAppAPIVersion = %+v, want v22.0", media)
+	}
+
+	// Create with omitted api_version uses configured WHATSAPP_API_VERSION.
+	in := models.Inbox{
+		TenantID: 1,
+		UUID:     "00000000-0000-4000-8000-000000000024",
+		Name:     "WA Configured Default",
+		Channel:  ChannelWhatsApp,
+	}
+	if _, err := PrepareCreateWhatsApp(ctx, &in, WhatsAppConfig{
+		PhoneNumberID: "10987654321",
+		AccessToken:   "EAA-access-token",
+		VerifyToken:   "verify-token",
+	}); err != nil {
+		t.Fatalf("PrepareCreateWhatsApp error = %v", err)
+	}
+
+	created, err := DecryptWhatsAppConfig(ctx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig error = %v", err)
+	}
+	if created.APIVersion != "v22.0" {
+		t.Fatalf("created APIVersion = %q, want v22.0", created.APIVersion)
+	}
+
+	// Explicit override persists while blank/null reset reverts to configured WHATSAPP_API_VERSION.
+	type putPayload struct {
+		Config validation.Sometimes[WhatsAppConfigUpdate] `json:"config"`
+	}
+
+	var overrideForm putPayload
+	if err := json.Unmarshal([]byte(`{"config":{"api_version":"v20.0"}}`), &overrideForm); err != nil {
+		t.Fatalf("unmarshal override payload: %v", err)
+	}
+	updated, err := ApplyWhatsAppConfigUpdate(ctx, &in, overrideForm.Config)
+	if err != nil || !updated {
+		t.Fatalf("ApplyWhatsAppConfigUpdate(override) updated=%v, err=%v", updated, err)
+	}
+	overridden, err := DecryptWhatsAppConfig(ctx, in.EncryptedConfig)
+	if err != nil {
+		t.Fatalf("DecryptWhatsAppConfig(override) error = %v", err)
+	}
+	if overridden.APIVersion != "v20.0" {
+		t.Fatalf("overridden APIVersion = %q, want v20.0", overridden.APIVersion)
+	}
+
+	for _, payload := range []string{
+		`{"config":{"api_version":""}}`,
+		`{"config":{"api_version":null}}`,
+	} {
+		if _, err := ApplyWhatsAppConfigUpdate(ctx, &in, overrideForm.Config); err != nil {
+			t.Fatalf("reset setup override error = %v", err)
+		}
+		var resetForm putPayload
+		if err := json.Unmarshal([]byte(payload), &resetForm); err != nil {
+			t.Fatalf("unmarshal reset payload %s: %v", payload, err)
+		}
+		updated, err := ApplyWhatsAppConfigUpdate(ctx, &in, resetForm.Config)
+		if err != nil || !updated {
+			t.Fatalf("ApplyWhatsAppConfigUpdate(%s) updated=%v, err=%v", payload, updated, err)
+		}
+		afterReset, err := DecryptWhatsAppConfig(ctx, in.EncryptedConfig)
+		if err != nil {
+			t.Fatalf("DecryptWhatsAppConfig(%s) error = %v", payload, err)
+		}
+		if afterReset.APIVersion != "v22.0" {
+			t.Fatalf("afterReset APIVersion for %s = %q, want v22.0", payload, afterReset.APIVersion)
+		}
+	}
+
+	// Blank WHATSAPP_API_VERSION falls back to appconfig.DefaultWhatsAppAPIVersion.
+	defaultClient := laraveltest.New(t, laravel.Options{
+		Register: appconfig.RegisterMedia,
+	}, laraveltest.Env(baseTestEnv(appKey)))
+	defaultValidated, err := ValidateWhatsAppConfig(defaultClient.Context(), WhatsAppConfig{
+		PhoneNumberID: "10987654321",
+		AccessToken:   "EAA-access-token",
+		VerifyToken:   "verify-token",
+	})
+	if err != nil {
+		t.Fatalf("ValidateWhatsAppConfig(default) error = %v", err)
+	}
+	if defaultValidated.APIVersion != appconfig.DefaultWhatsAppAPIVersion {
+		t.Fatalf("defaultValidated.APIVersion = %q, want %q", defaultValidated.APIVersion, appconfig.DefaultWhatsAppAPIVersion)
+	}
 }

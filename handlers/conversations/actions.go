@@ -136,15 +136,17 @@ func UpdateStatus(r *web.Request) *web.Response {
 		updatedConv = conv
 
 		updatedEvent := conversation.ConversationUpdated{
-			TenantUUID:       activeTenant.UUID,
-			ConversationUUID: conv.UUID,
-			InboxUUID:        inb.UUID,
-			ContactUUID:      contact.UUID,
-			Status:           conv.Status,
-			PreviousStatus:   previousStatus,
-			Subject:          conv.Subject,
-			UpdatedFields:    []string{"status"},
-			UpdatedAt:        updatedAt,
+			TenantUUID:               activeTenant.UUID,
+			ConversationUUID:         conv.UUID,
+			InboxUUID:                inb.UUID,
+			ContactUUID:              contact.UUID,
+			Status:                   conv.Status,
+			PreviousStatus:           previousStatus,
+			InteractionType:          conv.InteractionType,
+			MessagingWindowExpiresAt: conv.MessagingWindowExpiresAt,
+			Subject:                  conv.Subject,
+			UpdatedFields:            []string{"status"},
+			UpdatedAt:                updatedAt,
 		}
 		if assignedAgent != nil {
 			updatedEvent.AgentUUID = assignedAgent.UUID

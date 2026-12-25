@@ -7,6 +7,8 @@ import {
     Check,
     CheckCheck,
     Clock,
+    Download,
+    FileText,
     Filter,
     FlaskConical,
     Inbox as InboxIcon,
@@ -15,6 +17,7 @@ import {
     Mail,
     MessageCircle,
     MessageSquare,
+    Paperclip,
     Plus,
     Radio,
     RotateCcw,
@@ -53,6 +56,8 @@ import {
     CONVERSATION_STATUSES,
     type Agent,
     type AgentKind,
+    type Attachment,
+    type AttachmentUpdatedEvent,
     type AvailabilityUpdatedEvent,
     type Contact,
     type Conversation,
@@ -251,10 +256,69 @@ function upsertThreadMessage(messages: Message[], incoming: Message): Message[] 
         sender_agent: incoming.sender_agent ?? current.sender_agent,
         external_message_id: incoming.external_message_id ?? current.external_message_id,
         last_error: incoming.last_error !== undefined ? incoming.last_error : current.last_error,
+        attachments: incoming.attachments !== undefined ? incoming.attachments : current.attachments,
     };
 
     const next = [...messages];
     next[existingIndex] = merged;
+    return next;
+}
+
+function formatAttachmentBytes(sizeBytes: number): string {
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+        return '0 B';
+    }
+    if (sizeBytes < 1024) {
+        return `${sizeBytes} B`;
+    }
+    const kib = sizeBytes / 1024;
+    if (kib < 1024) {
+        return `${kib.toFixed(1)} KB`;
+    }
+    return `${(kib / 1024).toFixed(1)} MB`;
+}
+
+function buildAttachmentUrl(attachmentUuid: string): string {
+    return `/attachments/${encodeURIComponent(attachmentUuid)}`;
+}
+
+function isWhatsAppWindowExpired(conversation: Conversation | null, nowMs: number): boolean {
+    if (!conversation || conversation.inbox.channel !== 'whatsapp') {
+        return false;
+    }
+
+    if (!conversation.messaging_window_expires_at) {
+        return true;
+    }
+
+    const expiresMs = Date.parse(conversation.messaging_window_expires_at);
+    if (Number.isNaN(expiresMs)) {
+        return true;
+    }
+
+    return expiresMs <= nowMs;
+}
+
+function upsertAttachmentOnMessage(attachments: Attachment[] | undefined, event: AttachmentUpdatedEvent): Attachment[] {
+    const existingList = attachments ?? [];
+    const existingIndex = existingList.findIndex((att) => att.uuid === event.attachment_uuid);
+    const updatedAttachment: Attachment = {
+        uuid: event.attachment_uuid,
+        original_filename: event.original_filename,
+        mime_type: event.mime_type,
+        size_bytes: event.size_bytes,
+        external_media_id: event.external_media_id ?? null,
+        status: event.status,
+        created_at: existingIndex >= 0 ? existingList[existingIndex].created_at : event.updated_at,
+        updated_at: event.updated_at,
+    };
+
+    if (existingIndex === -1) {
+        return [...existingList, updatedAttachment];
+    }
+
+    const next = [...existingList];
+    next[existingIndex] = updatedAttachment;
     return next;
 }
 
@@ -442,6 +506,136 @@ function InboxHistoryBadges({ inbox }: { inbox: ConversationInbox }) {
     return null;
 }
 
+function MessageAttachments({ attachments }: { attachments?: Attachment[] }) {
+    if (!attachments || attachments.length === 0) {
+        return null;
+    }
+
+    return (
+        <div className="flex flex-col gap-2 pt-1" aria-label="Message attachments">
+            {attachments.map((attachment) => {
+                const sizeLabel = formatAttachmentBytes(attachment.size_bytes);
+                const displayName = attachment.original_filename || 'attachment';
+
+                if (attachment.status === 'pending') {
+                    return (
+                        <div
+                            key={attachment.uuid}
+                            data-attachment-uuid={attachment.uuid}
+                            data-attachment-status="pending"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/80 px-3 py-2 text-xs"
+                        >
+                            <div className="flex min-w-0 items-center gap-2">
+                                <Loader2
+                                    className="size-3.5 shrink-0 animate-spin text-muted-foreground"
+                                    aria-hidden="true"
+                                />
+                                <span className="truncate font-medium text-foreground">{displayName}</span>
+                                <span className="shrink-0 text-muted-foreground">{sizeLabel}</span>
+                            </div>
+                            <Badge variant="outline" className="text-[10px]">
+                                Pending
+                            </Badge>
+                        </div>
+                    );
+                }
+
+                if (attachment.status === 'failed') {
+                    return (
+                        <div
+                            key={attachment.uuid}
+                            data-attachment-uuid={attachment.uuid}
+                            data-attachment-status="failed"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs"
+                        >
+                            <div className="flex min-w-0 items-center gap-2">
+                                <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
+                                <span className="truncate font-medium text-foreground">{displayName}</span>
+                                {attachment.size_bytes > 0 ? (
+                                    <span className="shrink-0 text-muted-foreground">{sizeLabel}</span>
+                                ) : null}
+                            </div>
+                            <Badge variant="outline" className="border-destructive/40 text-[10px] text-destructive">
+                                Failed
+                            </Badge>
+                        </div>
+                    );
+                }
+
+                const attachmentUrl = buildAttachmentUrl(attachment.uuid);
+                const mime = attachment.mime_type.toLowerCase();
+                const isImage = mime.startsWith('image/');
+                const isAudio = mime.startsWith('audio/') || mime === 'application/ogg';
+                const isVideo = mime.startsWith('video/');
+
+                return (
+                    <div
+                        key={attachment.uuid}
+                        data-attachment-uuid={attachment.uuid}
+                        data-attachment-status="ready"
+                        className="flex flex-col gap-2 rounded-lg border border-border bg-background/80 p-2.5 text-xs"
+                    >
+                        {isImage ? (
+                            <a
+                                href={attachmentUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="block overflow-hidden rounded-md border border-border bg-muted/30"
+                            >
+                                <img
+                                    src={attachmentUrl}
+                                    alt={displayName}
+                                    loading="lazy"
+                                    className="max-h-64 w-auto max-w-full object-contain"
+                                />
+                            </a>
+                        ) : null}
+
+                        {isAudio ? (
+                            <audio controls preload="metadata" src={attachmentUrl} className="w-full max-w-xs" />
+                        ) : null}
+
+                        {isVideo ? (
+                            <video
+                                controls
+                                preload="metadata"
+                                src={attachmentUrl}
+                                className="max-h-64 w-full rounded-md border border-border bg-muted/30"
+                            />
+                        ) : null}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                                {isImage || isAudio || isVideo ? (
+                                    <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                ) : (
+                                    <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                )}
+                                <span className="truncate font-medium text-foreground">{displayName}</span>
+                                <span className="shrink-0 text-muted-foreground">{sizeLabel}</span>
+                                <Badge variant="outline" className="text-[10px]">
+                                    Ready
+                                </Badge>
+                            </div>
+
+                            <a
+                                href={attachmentUrl}
+                                download={displayName}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
+                            >
+                                <Download className="size-3" aria-hidden="true" />
+                                <span>Download</span>
+                            </a>
+                        </div>
+                    </div>
+                );
+            })}
+        </div>
+    );
+}
+
 export default function ConversationsIndex({
     active_tenant: activeTenant,
     membership,
@@ -465,6 +659,7 @@ export default function ConversationsIndex({
     const [liveAvailability, setLiveAvailability] = useState<string>(membership?.availability ?? 'offline');
     const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() => getRealtimeConnectionStatus());
     const [typingAgents, setTypingAgents] = useState<Record<string, TypingIndicatorEntry>>({});
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
     // Filters state (preserved across thread switches).
     const [filterCategory, setFilterCategory] = useState(filters.category ?? '');
@@ -502,7 +697,33 @@ export default function ConversationsIndex({
         setStatusActionError(null);
         setSimulateError(null);
         setSimulateNotice(null);
+        setNowMs(Date.now());
     }, [selectedConversationProp]);
+
+    // Schedule an automatic state refresh if an active WhatsApp 24h window expires while open.
+    useEffect(() => {
+        if (!liveSelectedConversation || liveSelectedConversation.inbox.channel !== 'whatsapp') {
+            return;
+        }
+
+        const expiresAt = liveSelectedConversation.messaging_window_expires_at;
+        if (!expiresAt) {
+            return;
+        }
+
+        const expiresMs = Date.parse(expiresAt);
+        const currentNow = Date.now();
+        if (Number.isNaN(expiresMs) || expiresMs <= currentNow) {
+            return;
+        }
+
+        const delayMs = Math.min(expiresMs - currentNow + 50, 2_147_483_647);
+        const timer = window.setTimeout(() => {
+            setNowMs(Date.now());
+        }, delayMs);
+
+        return () => window.clearTimeout(timer);
+    }, [liveSelectedConversation]);
 
     useEffect(() => {
         setLiveAvailability(membership?.availability ?? 'offline');
@@ -714,6 +935,11 @@ export default function ConversationsIndex({
                         return {
                             ...conv,
                             status: event.status,
+                            interaction_type: event.interaction_type ?? conv.interaction_type,
+                            messaging_window_expires_at:
+                                event.messaging_window_expires_at !== undefined
+                                    ? event.messaging_window_expires_at
+                                    : conv.messaging_window_expires_at,
                             subject: event.subject !== undefined ? event.subject : conv.subject,
                             updated_at: event.updated_at,
                         };
@@ -745,7 +971,16 @@ export default function ConversationsIndex({
                     sortConversationsByRecency(
                         current.map((conv) =>
                             conv.uuid === event.conversation_uuid
-                                ? { ...conv, last_message_at: event.created_at, updated_at: event.created_at }
+                                ? {
+                                      ...conv,
+                                      last_message_at: event.created_at,
+                                      updated_at: event.created_at,
+                                      interaction_type: event.interaction_type ?? conv.interaction_type,
+                                      messaging_window_expires_at:
+                                          event.messaging_window_expires_at !== undefined
+                                              ? event.messaging_window_expires_at
+                                              : conv.messaging_window_expires_at,
+                                  }
                                 : conv,
                         ),
                     ),
@@ -760,7 +995,16 @@ export default function ConversationsIndex({
                     sortConversationsByRecency(
                         current.map((conv) =>
                             conv.uuid === event.conversation_uuid
-                                ? { ...conv, last_message_at: event.created_at, updated_at: event.created_at }
+                                ? {
+                                      ...conv,
+                                      last_message_at: event.created_at,
+                                      updated_at: event.created_at,
+                                      interaction_type: event.interaction_type ?? conv.interaction_type,
+                                      messaging_window_expires_at:
+                                          event.messaging_window_expires_at !== undefined
+                                              ? event.messaging_window_expires_at
+                                              : conv.messaging_window_expires_at,
+                                  }
                                 : conv,
                         ),
                     ),
@@ -789,6 +1033,11 @@ export default function ConversationsIndex({
                     return {
                         ...current,
                         status: event.status,
+                        interaction_type: event.interaction_type ?? current.interaction_type,
+                        messaging_window_expires_at:
+                            event.messaging_window_expires_at !== undefined
+                                ? event.messaging_window_expires_at
+                                : current.messaging_window_expires_at,
                         subject: event.subject !== undefined ? event.subject : current.subject,
                         updated_at: event.updated_at,
                     };
@@ -818,6 +1067,7 @@ export default function ConversationsIndex({
                     channel_metadata: {},
                     attempts: 0,
                     last_error: null,
+                    attachments: event.attachments,
                     created_at: event.created_at,
                     updated_at: event.created_at,
                 };
@@ -829,6 +1079,11 @@ export default function ConversationsIndex({
                     return {
                         ...current,
                         last_message_at: event.created_at,
+                        interaction_type: event.interaction_type ?? current.interaction_type,
+                        messaging_window_expires_at:
+                            event.messaging_window_expires_at !== undefined
+                                ? event.messaging_window_expires_at
+                                : current.messaging_window_expires_at,
                         messages: upsertThreadMessage(current.messages, incomingMessage),
                     };
                 });
@@ -846,6 +1101,7 @@ export default function ConversationsIndex({
                     channel_metadata: {},
                     attempts: 0,
                     last_error: null,
+                    attachments: event.attachments,
                     created_at: event.created_at,
                     updated_at: event.created_at,
                 };
@@ -857,6 +1113,11 @@ export default function ConversationsIndex({
                     return {
                         ...current,
                         last_message_at: event.direction === 'outbound' ? event.created_at : current.last_message_at,
+                        interaction_type: event.interaction_type ?? current.interaction_type,
+                        messaging_window_expires_at:
+                            event.messaging_window_expires_at !== undefined
+                                ? event.messaging_window_expires_at
+                                : current.messaging_window_expires_at,
                         messages: upsertThreadMessage(current.messages, incomingMessage),
                     };
                 });
@@ -874,6 +1135,7 @@ export default function ConversationsIndex({
                     channel_metadata: {},
                     attempts: 0,
                     last_error: null,
+                    attachments: event.attachments,
                     created_at: event.created_at,
                     updated_at: event.created_at,
                 };
@@ -886,6 +1148,27 @@ export default function ConversationsIndex({
                         ...current,
                         messages: upsertThreadMessage(current.messages, noteMessage),
                     };
+                });
+            },
+            onAttachmentUpdated: (event: AttachmentUpdatedEvent) => {
+                setLiveSelectedConversation((current) => {
+                    if (!current || current.uuid !== event.conversation_uuid) {
+                        return current;
+                    }
+
+                    let matched = false;
+                    const updatedMessages = current.messages.map((msg) => {
+                        if (msg.uuid !== event.message_uuid) {
+                            return msg;
+                        }
+                        matched = true;
+                        return {
+                            ...msg,
+                            attachments: upsertAttachmentOnMessage(msg.attachments, event),
+                        };
+                    });
+
+                    return matched ? { ...current, messages: updatedMessages } : current;
                 });
             },
             onTyping: (event: ConversationTypingEvent) => {
@@ -1210,6 +1493,11 @@ export default function ConversationsIndex({
     const SelectedChannelIcon = liveSelectedConversation
         ? (CHANNEL_ICONS[liveSelectedConversation.inbox.channel] ?? InboxIcon)
         : InboxIcon;
+    const isWhatsappExpired = isWhatsAppWindowExpired(liveSelectedConversation, nowMs);
+    const whatsappWindowExpiredAtLabel = formatUtcTimestamp(liveSelectedConversation?.messaging_window_expires_at);
+    const whatsappExpiredReason = whatsappWindowExpiredAtLabel
+        ? `WhatsApp 24-hour messaging window expired (${whatsappWindowExpiredAtLabel}). Outbound replies are blocked; internal notes remain available.`
+        : 'WhatsApp 24-hour messaging window has expired. Outbound replies are blocked; internal notes remain available.';
 
     return (
         <AppLayout title={pageTitle}>
@@ -2188,9 +2476,12 @@ export default function ConversationsIndex({
                                                                     ) : null}
                                                                 </div>
 
-                                                                <p className="text-sm whitespace-pre-wrap text-foreground">
-                                                                    {message.body}
-                                                                </p>
+                                                                {message.body.trim().length > 0 ? (
+                                                                    <p className="text-sm whitespace-pre-wrap text-foreground">
+                                                                        {message.body}
+                                                                    </p>
+                                                                ) : null}
+                                                                <MessageAttachments attachments={message.attachments} />
                                                             </li>
                                                         );
                                                     }
@@ -2236,9 +2527,13 @@ export default function ConversationsIndex({
                                                                 ) : null}
                                                             </div>
 
-                                                            <p className="text-sm whitespace-pre-wrap text-foreground">
-                                                                {message.body}
-                                                            </p>
+                                                            {message.body.trim().length > 0 ? (
+                                                                <p className="text-sm whitespace-pre-wrap text-foreground">
+                                                                    {message.body}
+                                                                </p>
+                                                            ) : null}
+
+                                                            <MessageAttachments attachments={message.attachments} />
 
                                                             {!isInbound ? (
                                                                 <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
@@ -2291,8 +2586,30 @@ export default function ConversationsIndex({
                                     </CardContent>
                                 </Card>
 
+                                {isWhatsappExpired ? (
+                                    <div
+                                        role="alert"
+                                        data-messaging-window-status="expired"
+                                        className="flex items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+                                    >
+                                        <Clock className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+                                        <div className="flex flex-col gap-0.5">
+                                            <p className="font-medium text-destructive">
+                                                WhatsApp 24-hour messaging window expired
+                                            </p>
+                                            <p className="text-xs text-muted-foreground">
+                                                {whatsappWindowExpiredAtLabel
+                                                    ? `The customer service window closed at ${whatsappWindowExpiredAtLabel}. Outbound replies are disabled until the customer sends a new message, while internal notes remain available.`
+                                                    : 'No active 24-hour customer service window is open. Outbound replies are disabled until the customer sends a new message, while internal notes remain available.'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                ) : null}
+
                                 <MessageComposer
                                     conversationUuid={liveSelectedConversation.uuid}
+                                    outboundDisabled={isWhatsappExpired}
+                                    outboundDisabledReason={isWhatsappExpired ? whatsappExpiredReason : undefined}
                                     onMessageCreated={handleComposerMessageCreated}
                                 />
 

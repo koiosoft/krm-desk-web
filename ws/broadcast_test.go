@@ -64,8 +64,33 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 
 	secretConfig := "super-secret-encrypted-config-value"
 	webhookSecret := "whsec_do_not_leak"
+	accessToken := "EAAG_do_not_leak"
+	appSecret := "appsec_do_not_leak"
+	storagePath := "tenants/101/conversations/601/secret.ogg"
+	rawLastError := "raw failure with access_token=" + accessToken
 	subject := "Account question"
 	extMsgID := "ext-999"
+	extMediaID := "wa-media-999"
+	windowExpiresAt := now.Add(24 * time.Hour)
+
+	attModel := models.Attachment{
+		ID:               777,
+		TenantID:         101,
+		UUID:             "88888888-8888-4888-8888-888888888888",
+		ConversationID:   601,
+		MessageID:        701,
+		StorageDisk:      models.AttachmentStorageDiskS3,
+		StoragePath:      storagePath,
+		OriginalFilename: "voice.ogg",
+		MimeType:         "application/ogg",
+		SizeBytes:        2048,
+		ExternalMediaID:  &extMediaID,
+		Status:           models.AttachmentStatusReady,
+		LastError:        &rawLastError,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	safeAttachments := conversation.NewAttachments([]models.Attachment{attModel})
 
 	inboxModel := models.Inbox{
 		ID:              901,
@@ -90,31 +115,35 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		t.Fatalf("PublishInboxUpdated() error = %v", err)
 	}
 	if err := ws.PublishConversationCreated(ctx, conversation.ConversationCreated{
-		TenantUUID:       testTenantUUID,
-		InboxUUID:        testInboxUUID,
-		ConversationUUID: testConversationUUID,
-		ContactUUID:      testContactUUID,
-		Channel:          models.InboxChannelEmail,
-		Status:           models.ConversationStatusOpen,
-		Subject:          &subject,
-		AgentUUID:        testAgentUUID,
-		AgentKind:        models.AgentKindHuman,
-		CreatedAt:        now,
+		TenantUUID:               testTenantUUID,
+		InboxUUID:                testInboxUUID,
+		ConversationUUID:         testConversationUUID,
+		ContactUUID:              testContactUUID,
+		Channel:                  models.InboxChannelWhatsApp,
+		Status:                   models.ConversationStatusOpen,
+		InteractionType:          models.ConversationInteractionTypeDirectMessage,
+		MessagingWindowExpiresAt: &windowExpiresAt,
+		Subject:                  &subject,
+		AgentUUID:                testAgentUUID,
+		AgentKind:                models.AgentKindHuman,
+		CreatedAt:                now,
 	}); err != nil {
 		t.Fatalf("PublishConversationCreated() error = %v", err)
 	}
 	if err := ws.PublishConversationUpdated(ctx, conversation.ConversationUpdated{
-		TenantUUID:       testTenantUUID,
-		InboxUUID:        testInboxUUID,
-		ConversationUUID: testConversationUUID,
-		ContactUUID:      testContactUUID,
-		Status:           models.ConversationStatusResolved,
-		PreviousStatus:   models.ConversationStatusOpen,
-		Subject:          &subject,
-		AgentUUID:        testAgentUUID,
-		AgentKind:        models.AgentKindAI,
-		UpdatedFields:    []string{"status"},
-		UpdatedAt:        now,
+		TenantUUID:               testTenantUUID,
+		InboxUUID:                testInboxUUID,
+		ConversationUUID:         testConversationUUID,
+		ContactUUID:              testContactUUID,
+		Status:                   models.ConversationStatusResolved,
+		PreviousStatus:           models.ConversationStatusOpen,
+		InteractionType:          models.ConversationInteractionTypeDirectMessage,
+		MessagingWindowExpiresAt: &windowExpiresAt,
+		Subject:                  &subject,
+		AgentUUID:                testAgentUUID,
+		AgentKind:                models.AgentKindAI,
+		UpdatedFields:            []string{"status"},
+		UpdatedAt:                now,
 	}); err != nil {
 		t.Fatalf("PublishConversationUpdated() error = %v", err)
 	}
@@ -129,35 +158,41 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		t.Fatalf("PublishConversationAssigned() error = %v", err)
 	}
 	if err := ws.PublishMessageReceived(ctx, conversation.MessageReceived{
-		TenantUUID:        testTenantUUID,
-		InboxUUID:         testInboxUUID,
-		ConversationUUID:  testConversationUUID,
-		ContactUUID:       testContactUUID,
-		MessageUUID:       testMessageUUID,
-		Channel:           models.InboxChannelEmail,
-		Direction:         models.MessageDirectionInbound,
-		SenderType:        models.MessageSenderTypeContact,
-		Body:              "Hello",
-		ExternalMessageID: &extMsgID,
-		CreatedAt:         now,
+		TenantUUID:               testTenantUUID,
+		InboxUUID:                testInboxUUID,
+		ConversationUUID:         testConversationUUID,
+		ContactUUID:              testContactUUID,
+		MessageUUID:              testMessageUUID,
+		Channel:                  models.InboxChannelWhatsApp,
+		Direction:                models.MessageDirectionInbound,
+		SenderType:               models.MessageSenderTypeContact,
+		Body:                     "Hello",
+		ExternalMessageID:        &extMsgID,
+		InteractionType:          models.ConversationInteractionTypeDirectMessage,
+		MessagingWindowExpiresAt: &windowExpiresAt,
+		Attachments:              safeAttachments,
+		CreatedAt:                now,
 	}); err != nil {
 		t.Fatalf("PublishMessageReceived() error = %v", err)
 	}
 	if err := ws.PublishMessageSent(ctx, conversation.MessageSent{
-		TenantUUID:        testTenantUUID,
-		InboxUUID:         testInboxUUID,
-		ConversationUUID:  testConversationUUID,
-		ContactUUID:       testContactUUID,
-		MessageUUID:       testMessageUUID,
-		Channel:           models.InboxChannelEmail,
-		Direction:         models.MessageDirectionOutbound,
-		SenderType:        models.MessageSenderTypeAgent,
-		AgentUUID:         testAgentUUID,
-		AgentKind:         models.AgentKindHuman,
-		DeliveryStatus:    models.MessageDeliveryStatusSent,
-		Body:              "Reply",
-		ExternalMessageID: &extMsgID,
-		CreatedAt:         now,
+		TenantUUID:               testTenantUUID,
+		InboxUUID:                testInboxUUID,
+		ConversationUUID:         testConversationUUID,
+		ContactUUID:              testContactUUID,
+		MessageUUID:              testMessageUUID,
+		Channel:                  models.InboxChannelWhatsApp,
+		Direction:                models.MessageDirectionOutbound,
+		SenderType:               models.MessageSenderTypeAgent,
+		AgentUUID:                testAgentUUID,
+		AgentKind:                models.AgentKindHuman,
+		DeliveryStatus:           models.MessageDeliveryStatusSent,
+		Body:                     "Reply",
+		ExternalMessageID:        &extMsgID,
+		InteractionType:          models.ConversationInteractionTypeDirectMessage,
+		MessagingWindowExpiresAt: &windowExpiresAt,
+		Attachments:              safeAttachments,
+		CreatedAt:                now,
 	}); err != nil {
 		t.Fatalf("PublishMessageSent() error = %v", err)
 	}
@@ -170,7 +205,7 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		SenderType:     models.MessageSenderTypeAgent,
 		Body:           "Private note for teammates",
 		CreatedAt:      now,
-	}, agentModel)); err != nil {
+	}, agentModel, attModel)); err != nil {
 		t.Fatalf("PublishInternalNote() error = %v", err)
 	}
 	if err := ws.PublishTyping(ctx, ws.Typing{
@@ -192,10 +227,25 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 	}, agentModel, now)); err != nil {
 		t.Fatalf("PublishAvailabilityUpdated() error = %v", err)
 	}
+	if err := ws.PublishAttachmentUpdated(ctx, conversation.AttachmentUpdated{
+		TenantUUID:       testTenantUUID,
+		InboxUUID:        testInboxUUID,
+		ConversationUUID: testConversationUUID,
+		MessageUUID:      testMessageUUID,
+		AttachmentUUID:   "77777777-7777-4777-8777-777777777777",
+		OriginalFilename: "voice.ogg",
+		MimeType:         "application/ogg",
+		SizeBytes:        2048,
+		ExternalMediaID:  &extMediaID,
+		Status:           models.AttachmentStatusReady,
+		UpdatedAt:        now,
+	}); err != nil {
+		t.Fatalf("PublishAttachmentUpdated() error = %v", err)
+	}
 
 	recorded := broadcasts.Broadcasts()
-	if len(recorded) != 9 {
-		t.Fatalf("recorded %d broadcasts, want 9", len(recorded))
+	if len(recorded) != 10 {
+		t.Fatalf("recorded %d broadcasts, want 10", len(recorded))
 	}
 
 	inboxesWire := "private-tenant." + testTenantUUID + ".inboxes"
@@ -210,10 +260,21 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		ws.EventInternalNoteCreated:  {convWire},
 		ws.EventTyping:               {convWire},
 		ws.EventAvailabilityUpdated:  {inboxesWire},
+		ws.EventAttachmentUpdated:    {inboxesWire, convWire},
 	}
 
-	forbiddenKeys := []string{"id", "tenant_id", "inbox_id", "conversation_id", "contact_id", "sender_agent_id", "assigned_agent_id", "agent_id", "user_id", "encrypted_config", "webhook_secret"}
-	forbiddenFields := []string{"ID", "TenantID", "InboxID", "ConversationID", "ContactID", "SenderAgentID", "AssignedAgentID", "AgentID", "UserID", "EncryptedConfig", "WebhookSecret"}
+	forbiddenKeys := map[string]bool{
+		"id": true, "tenant_id": true, "inbox_id": true, "conversation_id": true,
+		"contact_id": true, "sender_agent_id": true, "assigned_agent_id": true,
+		"agent_id": true, "user_id": true, "attachment_id": true, "message_id": true,
+		"storage_path": true, "storage_disk": true, "last_error": true,
+		"encrypted_config": true, "access_token": true, "app_secret": true, "webhook_secret": true,
+	}
+	forbiddenFields := []string{
+		"ID", "TenantID", "InboxID", "ConversationID", "ContactID", "SenderAgentID",
+		"AssignedAgentID", "AgentID", "UserID", "AttachmentID", "MessageID",
+		"StoragePath", "StorageDisk", "LastError", "EncryptedConfig", "AccessToken", "AppSecret", "WebhookSecret",
+	}
 
 	for _, b := range recorded {
 		typ := reflect.TypeOf(b.Event)
@@ -233,18 +294,83 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		}
 
 		raw := string(b.Data)
-		if strings.Contains(raw, secretConfig) || strings.Contains(raw, webhookSecret) {
-			t.Fatalf("%s leaked inbox secret in payload: %s", typ.Name(), raw)
+		for _, secret := range []string{secretConfig, webhookSecret, accessToken, appSecret, storagePath, rawLastError} {
+			if strings.Contains(raw, secret) {
+				t.Fatalf("%s leaked sensitive value %q in payload: %s", typ.Name(), secret, raw)
+			}
 		}
 
 		payload := b.Payload()
-		for _, key := range forbiddenKeys {
-			if _, exists := payload[key]; exists {
-				t.Fatalf("%s payload must not contain key %q: %s", typ.Name(), key, raw)
-			}
-		}
+		assertNoForbiddenBroadcastKeys(t, typ.Name(), payload, forbiddenKeys, raw)
 		if payload["tenant_uuid"] != testTenantUUID {
 			t.Fatalf("%s payload missing tenant_uuid=%q: %s", typ.Name(), testTenantUUID, raw)
+		}
+	}
+
+	msgReceivedPayload := broadcasts.Named(ws.EventMessageReceived)[0].Payload()
+	if msgReceivedPayload["interaction_type"] != models.ConversationInteractionTypeDirectMessage {
+		t.Fatalf("message.received interaction_type = %v", msgReceivedPayload["interaction_type"])
+	}
+	if _, ok := msgReceivedPayload["messaging_window_expires_at"].(string); !ok {
+		t.Fatalf("message.received missing messaging_window_expires_at: %#v", msgReceivedPayload)
+	}
+	atts, ok := msgReceivedPayload["attachments"].([]any)
+	if !ok || len(atts) != 1 {
+		t.Fatalf("message.received attachments = %#v, want 1 item", msgReceivedPayload["attachments"])
+	}
+	attMap := atts[0].(map[string]any)
+	if attMap["uuid"] != attModel.UUID || attMap["original_filename"] != "voice.ogg" || attMap["status"] != models.AttachmentStatusReady {
+		t.Fatalf("unexpected attachment metadata in message.received: %#v", attMap)
+	}
+
+	if err := ws.PublishMessageReceived(ctx, conversation.MessageReceived{
+		TenantUUID:       testTenantUUID,
+		InboxUUID:        testInboxUUID,
+		ConversationUUID: testConversationUUID,
+		MessageUUID:      testMessageUUID,
+		Channel:          models.InboxChannelWhatsApp,
+		Direction:        models.MessageDirectionInbound,
+		SenderType:       models.MessageSenderTypeContact,
+		Body:             "Invalid",
+		InteractionType:  "invalid_type",
+		CreatedAt:        now,
+	}); err == nil {
+		t.Fatal("expected PublishMessageReceived with invalid interaction_type to fail")
+	}
+	if err := ws.PublishMessageSent(ctx, conversation.MessageSent{
+		TenantUUID:       testTenantUUID,
+		InboxUUID:        testInboxUUID,
+		ConversationUUID: testConversationUUID,
+		MessageUUID:      testMessageUUID,
+		Channel:          models.InboxChannelWhatsApp,
+		Direction:        models.MessageDirectionOutbound,
+		SenderType:       models.MessageSenderTypeAgent,
+		DeliveryStatus:   models.MessageDeliveryStatusSent,
+		Body:             "Invalid attachment",
+		Attachments: []conversation.Attachment{{
+			UUID:   "bad.uuid",
+			Status: models.AttachmentStatusReady,
+		}},
+		CreatedAt: now,
+	}); err == nil {
+		t.Fatal("expected PublishMessageSent with invalid attachment uuid to fail")
+	}
+}
+
+func assertNoForbiddenBroadcastKeys(t *testing.T, eventName string, value any, forbiddenKeys map[string]bool, raw string) {
+	t.Helper()
+
+	switch v := value.(type) {
+	case map[string]any:
+		for k, item := range v {
+			if forbiddenKeys[k] {
+				t.Fatalf("%s payload must not contain key %q: %s", eventName, k, raw)
+			}
+			assertNoForbiddenBroadcastKeys(t, eventName, item, forbiddenKeys, raw)
+		}
+	case []any:
+		for _, item := range v {
+			assertNoForbiddenBroadcastKeys(t, eventName, item, forbiddenKeys, raw)
 		}
 	}
 }
@@ -509,6 +635,18 @@ func TestTransactionalBroadcastsRequireCommit(t *testing.T) {
 				DeliveryStatus:   models.MessageDeliveryStatusSent,
 				Body:             "Hello",
 				CreatedAt:        now,
+			}),
+			"PublishAttachmentUpdated": ws.PublishAttachmentUpdated(txCtx, conversation.AttachmentUpdated{
+				TenantUUID:       testTenantUUID,
+				InboxUUID:        testInboxUUID,
+				ConversationUUID: testConversationUUID,
+				MessageUUID:      testMessageUUID,
+				AttachmentUUID:   "77777777-7777-4777-8777-777777777777",
+				OriginalFilename: "voice.ogg",
+				MimeType:         "application/ogg",
+				SizeBytes:        2048,
+				Status:           models.AttachmentStatusReady,
+				UpdatedAt:        now,
 			}),
 		} {
 			if !errors.Is(txErr, ws.ErrUncommittedTransaction) {

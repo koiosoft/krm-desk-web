@@ -1,4 +1,4 @@
-import { AlertCircle, Loader2, Lock, Send, ShieldAlert } from 'lucide-react';
+import { AlertCircle, Loader2, Lock, Paperclip, Send, ShieldAlert, X } from 'lucide-react';
 import {
     useCallback,
     useEffect,
@@ -24,6 +24,8 @@ export interface MessageComposerProps {
     defaultMode?: ComposerMode;
     disabled?: boolean;
     disabledReason?: string;
+    outboundDisabled?: boolean;
+    outboundDisabledReason?: string;
     placeholder?: string;
     onMessageCreated?: (message: Message) => void;
     className?: string;
@@ -52,10 +54,8 @@ function buildConversationTypingUrl(conversationUuid: string): string {
     return `/conversations/${encodeURIComponent(conversationUuid)}/typing`;
 }
 
-function buildJsonRequestHeaders(): Record<string, string> {
-    const headers = readCsrfHeaders({
-        'Content-Type': 'application/json',
-    });
+function buildMultipartRequestHeaders(): Record<string, string> {
+    const headers = readCsrfHeaders();
 
     const socketId = getRealtimeSocketId();
     if (typeof socketId === 'string' && socketId.trim().length > 0) {
@@ -63,6 +63,27 @@ function buildJsonRequestHeaders(): Record<string, string> {
     }
 
     return headers;
+}
+
+function buildJsonRequestHeaders(): Record<string, string> {
+    return {
+        ...buildMultipartRequestHeaders(),
+        'Content-Type': 'application/json',
+    };
+}
+
+function formatAttachmentSize(sizeBytes: number): string {
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+        return '0 B';
+    }
+    if (sizeBytes < 1024) {
+        return `${sizeBytes} B`;
+    }
+    const kib = sizeBytes / 1024;
+    if (kib < 1024) {
+        return `${kib.toFixed(1)} KB`;
+    }
+    return `${(kib / 1024).toFixed(1)} MB`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -107,6 +128,11 @@ function extractValidationErrorMessage(payload: unknown): string {
 
     const errors = payload.errors;
     if (isRecord(errors)) {
+        const attachmentError = readFirstString(errors.attachment) ?? readFirstString(errors.attachments);
+        if (attachmentError) {
+            return attachmentError;
+        }
+
         const bodyError = readFirstString(errors.body);
         if (bodyError) {
             return bodyError;
@@ -158,23 +184,38 @@ export function MessageComposer({
     defaultMode = 'outbound',
     disabled = false,
     disabledReason,
+    outboundDisabled = false,
+    outboundDisabledReason,
     placeholder,
     onMessageCreated,
     className,
 }: MessageComposerProps) {
     const textareaId = useId();
+    const fileInputId = useId();
     const errorId = useId();
 
-    const [mode, setMode] = useState<ComposerMode>(defaultMode);
+    const [mode, setMode] = useState<ComposerMode>(outboundDisabled ? 'internal_note' : defaultMode);
     const [draft, setDraft] = useState('');
+    const [selectedFile, setSelectedFile] = useState<File | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState<ComposerError | null>(null);
 
+    const fileInputRef = useRef<HTMLInputElement | null>(null);
     const activeConversationRef = useRef(conversationUuid);
     const isTypingActiveRef = useRef(false);
     const lastTypingSentAtRef = useRef(0);
     const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const typingDisabledRef = useRef(false);
+
+    const isOutboundBlocked = mode === 'outbound' && outboundDisabled;
+    const isCompositionBlocked = disabled || isOutboundBlocked;
+
+    const clearSelectedFile = useCallback(() => {
+        setSelectedFile(null);
+        if (fileInputRef.current) {
+            fileInputRef.current.value = '';
+        }
+    }, []);
 
     const clearTypingIdleTimer = useCallback(() => {
         if (typingIdleTimerRef.current !== null) {
@@ -231,11 +272,19 @@ export function MessageComposer({
         activeConversationRef.current = conversationUuid;
         typingDisabledRef.current = false;
         setError(null);
+        clearSelectedFile();
+        setMode(outboundDisabled ? 'internal_note' : defaultMode);
 
         return () => {
             stopTypingNotification(conversationUuid, { keepalive: true });
         };
-    }, [conversationUuid, stopTypingNotification]);
+    }, [conversationUuid, clearSelectedFile, stopTypingNotification]);
+
+    useEffect(() => {
+        if (outboundDisabled && mode === 'outbound') {
+            setMode('internal_note');
+        }
+    }, [outboundDisabled, mode]);
 
     const scheduleTypingStop = useCallback(
         (targetConversationUuid: string) => {
@@ -256,11 +305,11 @@ export function MessageComposer({
         const nextValue = event.target.value;
         setDraft(nextValue);
 
-        if (error?.kind === 'validation' && nextValue.trim().length > 0) {
+        if (error?.kind === 'validation' && (nextValue.trim().length > 0 || selectedFile !== null)) {
             setError(null);
         }
 
-        if (disabled || isSubmitting || !conversationUuid) {
+        if (isCompositionBlocked || isSubmitting || !conversationUuid) {
             return;
         }
 
@@ -279,16 +328,45 @@ export function MessageComposer({
         scheduleTypingStop(conversationUuid);
     };
 
+    const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
+        const files = event.target.files;
+        if (!files || files.length === 0) {
+            return;
+        }
+
+        if (files.length > 1) {
+            setError({
+                kind: 'validation',
+                message: 'At most one attachment file may be uploaded per message.',
+            });
+            if (fileInputRef.current) {
+                fileInputRef.current.value = '';
+            }
+            return;
+        }
+
+        setSelectedFile(files[0]);
+        if (error?.kind === 'validation') {
+            setError(null);
+        }
+    };
+
     const submitMessage = async () => {
-        if (disabled || isSubmitting || !conversationUuid) {
+        if (isCompositionBlocked || isSubmitting || !conversationUuid) {
+            return;
+        }
+
+        const targetMode = mode;
+        if (targetMode === 'outbound' && outboundDisabled) {
             return;
         }
 
         const trimmedBody = draft.trim();
-        if (trimmedBody.length === 0) {
+        const fileToUpload = selectedFile;
+        if (trimmedBody.length === 0 && fileToUpload === null) {
             setError({
                 kind: 'validation',
-                message: 'Please enter a message before sending.',
+                message: 'Please enter a message or attach a file before sending.',
             });
             return;
         }
@@ -298,21 +376,35 @@ export function MessageComposer({
         }
 
         const targetConversationUuid = conversationUuid;
-        const targetMode = mode;
 
         setIsSubmitting(true);
         setError(null);
 
         try {
-            const response = await fetch(buildConversationMessagesUrl(targetConversationUuid), {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: buildJsonRequestHeaders(),
-                body: JSON.stringify({
-                    direction: targetMode,
-                    body: trimmedBody,
-                }),
-            });
+            let response: Response;
+            if (fileToUpload !== null) {
+                const formData = new FormData();
+                formData.append('direction', targetMode);
+                formData.append('body', trimmedBody);
+                formData.append('attachment', fileToUpload);
+
+                response = await fetch(buildConversationMessagesUrl(targetConversationUuid), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: buildMultipartRequestHeaders(),
+                    body: formData,
+                });
+            } else {
+                response = await fetch(buildConversationMessagesUrl(targetConversationUuid), {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: buildJsonRequestHeaders(),
+                    body: JSON.stringify({
+                        direction: targetMode,
+                        body: trimmedBody,
+                    }),
+                });
+            }
 
             if (activeConversationRef.current !== targetConversationUuid) {
                 return;
@@ -337,6 +429,14 @@ export function MessageComposer({
                 return;
             }
 
+            if (response.status === 413) {
+                setError({
+                    kind: 'validation',
+                    message: extractErrorMessage(payload, 'The attachment exceeds the maximum allowed file size.'),
+                });
+                return;
+            }
+
             if (response.status === 422) {
                 setError({
                     kind: 'validation',
@@ -357,6 +457,7 @@ export function MessageComposer({
             }
 
             setDraft('');
+            clearSelectedFile();
             setError(null);
             stopTypingNotification(targetConversationUuid);
 
@@ -397,6 +498,7 @@ export function MessageComposer({
         (isInternalNote
             ? 'Write an internal note for teammates (never sent to the customer)...'
             : 'Write a reply to the contact...');
+    const canSubmit = !isCompositionBlocked && !isSubmitting && (draft.trim().length > 0 || selectedFile !== null);
 
     return (
         <section
@@ -416,7 +518,8 @@ export function MessageComposer({
                             size="sm"
                             variant={mode === 'outbound' ? 'default' : 'outline'}
                             aria-pressed={mode === 'outbound'}
-                            disabled={disabled || isSubmitting}
+                            disabled={disabled || isSubmitting || outboundDisabled}
+                            title={outboundDisabled ? outboundDisabledReason : undefined}
                             onClick={() => setMode('outbound')}
                         >
                             <Send className="size-3.5" aria-hidden="true" />
@@ -472,7 +575,7 @@ export function MessageComposer({
                         onChange={handleDraftChange}
                         onKeyDown={handleKeyDown}
                         placeholder={resolvedPlaceholder}
-                        disabled={disabled || isSubmitting}
+                        disabled={isCompositionBlocked || isSubmitting}
                         aria-invalid={error !== null}
                         aria-describedby={error ? errorId : undefined}
                         rows={3}
@@ -480,20 +583,72 @@ export function MessageComposer({
                     />
                 </div>
 
+                <div className="flex flex-wrap items-center gap-2">
+                    <Label htmlFor={fileInputId} className="sr-only">
+                        Attach optional file
+                    </Label>
+                    <input
+                        ref={fileInputRef}
+                        id={fileInputId}
+                        name="attachment"
+                        type="file"
+                        disabled={isCompositionBlocked || isSubmitting}
+                        onChange={handleFileChange}
+                        className="sr-only"
+                    />
+                    <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={isCompositionBlocked || isSubmitting}
+                        onClick={() => fileInputRef.current?.click()}
+                        className="gap-1.5"
+                    >
+                        <Paperclip className="size-3.5" aria-hidden="true" />
+                        <span>{selectedFile ? 'Replace attachment' : 'Attach file'}</span>
+                    </Button>
+
+                    {selectedFile ? (
+                        <div
+                            data-selected-attachment={selectedFile.name}
+                            className="inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-muted/60 px-2.5 py-1 text-xs text-foreground"
+                        >
+                            <span className="truncate font-medium">{selectedFile.name}</span>
+                            <span className="shrink-0 text-muted-foreground">
+                                {formatAttachmentSize(selectedFile.size)}
+                            </span>
+                            <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                aria-label="Remove selected attachment"
+                                disabled={isSubmitting}
+                                onClick={clearSelectedFile}
+                            >
+                                <X className="size-3" aria-hidden="true" />
+                            </Button>
+                        </div>
+                    ) : (
+                        <span className="text-xs text-muted-foreground">Optional single file attachment</span>
+                    )}
+                </div>
+
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-xs text-muted-foreground">
                         {disabled && disabledReason
                             ? disabledReason
-                            : isInternalNote
-                              ? 'Notes stay private to active tenant agents. Press Ctrl/⌘ + Enter to save.'
-                              : 'Sent through the conversation channel. Press Ctrl/⌘ + Enter to send.'}
+                            : outboundDisabled && outboundDisabledReason
+                              ? outboundDisabledReason
+                              : isInternalNote
+                                ? 'Notes stay private to active tenant agents. Press Ctrl/⌘ + Enter to save.'
+                                : 'Sent through the conversation channel. Press Ctrl/⌘ + Enter to send.'}
                     </p>
 
                     <Button
                         type="submit"
                         size="sm"
                         variant={isInternalNote ? 'secondary' : 'default'}
-                        disabled={disabled || isSubmitting || draft.trim().length === 0}
+                        disabled={!canSubmit}
                     >
                         {isSubmitting ? (
                             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />

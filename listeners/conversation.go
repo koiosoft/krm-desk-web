@@ -25,3 +25,7 @@ func HandleMessageSent(context.Context, conversation.MessageSent) error {
 func HandleConversationUpdated(context.Context, conversation.ConversationUpdated) error {
 	return nil
 }
+
+func HandleAttachmentUpdated(context.Context, conversation.AttachmentUpdated) error {
+	return nil
+}

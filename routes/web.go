@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	"app/handlers/attachment"
 	authhandlers "app/handlers/auth"
 	"app/handlers/conversations"
 	"app/handlers/dashboard"
@@ -33,6 +34,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 
 	route.Middleware(auth.Authenticate{}, middleware.TenantContextTx{}).Group(func(route *routing.Router) {
 		route.Get("/dashboard", dashboard.Show).Name("dashboard")
+		route.Get("/attachments/{uuid}", attachment.Show).Name("attachments.show").Where("uuid", routing.UUID)
 		route.Get("/conversations", conversations.Index).Name("conversations.index")
 		route.Post("/conversations", conversations.Store).Name("conversations.store")
 		route.Get("/conversations/{uuid}", conversations.Show).Name("conversations.show").Where("uuid", routing.UUID)

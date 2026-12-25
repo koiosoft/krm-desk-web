@@ -24,6 +24,7 @@ const (
 	EventInternalNoteCreated  = "internal_note.created"
 	EventTyping               = "conversation.typing"
 	EventAvailabilityUpdated  = "availability.updated"
+	EventAttachmentUpdated    = "attachment.updated"
 )
 
 // ErrUncommittedTransaction is returned when a transactional broadcast helper
@@ -103,16 +104,18 @@ func NewInboxUpdated(tenantUUID string, in models.Inbox, action string, updatedA
 // ConversationCreated is the safe Reverb payload for newly created
 // conversations.
 type ConversationCreated struct {
-	TenantUUID       string    `json:"tenant_uuid"`
-	InboxUUID        string    `json:"inbox_uuid"`
-	ConversationUUID string    `json:"conversation_uuid"`
-	ContactUUID      string    `json:"contact_uuid,omitempty"`
-	Channel          string    `json:"channel"`
-	Status           string    `json:"status"`
-	Subject          *string   `json:"subject,omitempty"`
-	AgentUUID        string    `json:"agent_uuid,omitempty"`
-	AgentKind        string    `json:"agent_kind,omitempty"`
-	CreatedAt        time.Time `json:"created_at"`
+	TenantUUID               string     `json:"tenant_uuid"`
+	InboxUUID                string     `json:"inbox_uuid"`
+	ConversationUUID         string     `json:"conversation_uuid"`
+	ContactUUID              string     `json:"contact_uuid,omitempty"`
+	Channel                  string     `json:"channel"`
+	Status                   string     `json:"status"`
+	InteractionType          string     `json:"interaction_type,omitempty"`
+	MessagingWindowExpiresAt *time.Time `json:"messaging_window_expires_at,omitempty"`
+	Subject                  *string    `json:"subject,omitempty"`
+	AgentUUID                string     `json:"agent_uuid,omitempty"`
+	AgentKind                string     `json:"agent_kind,omitempty"`
+	CreatedAt                time.Time  `json:"created_at"`
 }
 
 func (e ConversationCreated) BroadcastOn() []broadcast.Channel {
@@ -126,17 +129,19 @@ func (e ConversationCreated) BroadcastAs() string {
 // ConversationUpdated is the safe Reverb payload for conversation state or
 // attribute changes.
 type ConversationUpdated struct {
-	TenantUUID       string    `json:"tenant_uuid"`
-	InboxUUID        string    `json:"inbox_uuid"`
-	ConversationUUID string    `json:"conversation_uuid"`
-	ContactUUID      string    `json:"contact_uuid,omitempty"`
-	Status           string    `json:"status"`
-	PreviousStatus   string    `json:"previous_status,omitempty"`
-	Subject          *string   `json:"subject,omitempty"`
-	AgentUUID        string    `json:"agent_uuid,omitempty"`
-	AgentKind        string    `json:"agent_kind,omitempty"`
-	UpdatedFields    []string  `json:"updated_fields,omitempty"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	TenantUUID               string     `json:"tenant_uuid"`
+	InboxUUID                string     `json:"inbox_uuid"`
+	ConversationUUID         string     `json:"conversation_uuid"`
+	ContactUUID              string     `json:"contact_uuid,omitempty"`
+	Status                   string     `json:"status"`
+	PreviousStatus           string     `json:"previous_status,omitempty"`
+	InteractionType          string     `json:"interaction_type,omitempty"`
+	MessagingWindowExpiresAt *time.Time `json:"messaging_window_expires_at,omitempty"`
+	Subject                  *string    `json:"subject,omitempty"`
+	AgentUUID                string     `json:"agent_uuid,omitempty"`
+	AgentKind                string     `json:"agent_kind,omitempty"`
+	UpdatedFields            []string   `json:"updated_fields,omitempty"`
+	UpdatedAt                time.Time  `json:"updated_at"`
 }
 
 func (e ConversationUpdated) BroadcastOn() []broadcast.Channel {
@@ -170,17 +175,20 @@ func (e ConversationAssigned) BroadcastAs() string {
 
 // MessageReceived is the safe Reverb payload for inbound conversation messages.
 type MessageReceived struct {
-	TenantUUID        string    `json:"tenant_uuid"`
-	InboxUUID         string    `json:"inbox_uuid"`
-	ConversationUUID  string    `json:"conversation_uuid"`
-	ContactUUID       string    `json:"contact_uuid,omitempty"`
-	MessageUUID       string    `json:"message_uuid"`
-	Channel           string    `json:"channel"`
-	Direction         string    `json:"direction"`
-	SenderType        string    `json:"sender_type"`
-	Body              string    `json:"body"`
-	ExternalMessageID *string   `json:"external_message_id,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	TenantUUID               string                    `json:"tenant_uuid"`
+	InboxUUID                string                    `json:"inbox_uuid"`
+	ConversationUUID         string                    `json:"conversation_uuid"`
+	ContactUUID              string                    `json:"contact_uuid,omitempty"`
+	MessageUUID              string                    `json:"message_uuid"`
+	Channel                  string                    `json:"channel"`
+	Direction                string                    `json:"direction"`
+	SenderType               string                    `json:"sender_type"`
+	Body                     string                    `json:"body"`
+	ExternalMessageID        *string                   `json:"external_message_id,omitempty"`
+	InteractionType          string                    `json:"interaction_type,omitempty"`
+	MessagingWindowExpiresAt *time.Time                `json:"messaging_window_expires_at,omitempty"`
+	Attachments              []conversation.Attachment `json:"attachments,omitempty"`
+	CreatedAt                time.Time                 `json:"created_at"`
 }
 
 func (e MessageReceived) BroadcastOn() []broadcast.Channel {
@@ -195,20 +203,23 @@ func (e MessageReceived) BroadcastAs() string {
 // notes. Internal notes route exclusively to the internal agent-facing
 // conversation channel and never through ChannelDriver.Send.
 type MessageSent struct {
-	TenantUUID        string    `json:"tenant_uuid"`
-	InboxUUID         string    `json:"inbox_uuid"`
-	ConversationUUID  string    `json:"conversation_uuid"`
-	ContactUUID       string    `json:"contact_uuid,omitempty"`
-	MessageUUID       string    `json:"message_uuid"`
-	Channel           string    `json:"channel"`
-	Direction         string    `json:"direction"`
-	SenderType        string    `json:"sender_type"`
-	AgentUUID         string    `json:"agent_uuid,omitempty"`
-	AgentKind         string    `json:"agent_kind,omitempty"`
-	DeliveryStatus    string    `json:"delivery_status"`
-	Body              string    `json:"body"`
-	ExternalMessageID *string   `json:"external_message_id,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	TenantUUID               string                    `json:"tenant_uuid"`
+	InboxUUID                string                    `json:"inbox_uuid"`
+	ConversationUUID         string                    `json:"conversation_uuid"`
+	ContactUUID              string                    `json:"contact_uuid,omitempty"`
+	MessageUUID              string                    `json:"message_uuid"`
+	Channel                  string                    `json:"channel"`
+	Direction                string                    `json:"direction"`
+	SenderType               string                    `json:"sender_type"`
+	AgentUUID                string                    `json:"agent_uuid,omitempty"`
+	AgentKind                string                    `json:"agent_kind,omitempty"`
+	DeliveryStatus           string                    `json:"delivery_status"`
+	Body                     string                    `json:"body"`
+	ExternalMessageID        *string                   `json:"external_message_id,omitempty"`
+	InteractionType          string                    `json:"interaction_type,omitempty"`
+	MessagingWindowExpiresAt *time.Time                `json:"messaging_window_expires_at,omitempty"`
+	Attachments              []conversation.Attachment `json:"attachments,omitempty"`
+	CreatedAt                time.Time                 `json:"created_at"`
 }
 
 func (e MessageSent) BroadcastOn() []broadcast.Channel {
@@ -226,16 +237,17 @@ func (e MessageSent) BroadcastAs() string {
 // InternalNote is the safe Reverb payload for agent-only internal notes,
 // published exclusively on the internal agent-facing conversation channel.
 type InternalNote struct {
-	TenantUUID       string    `json:"tenant_uuid"`
-	InboxUUID        string    `json:"inbox_uuid,omitempty"`
-	ConversationUUID string    `json:"conversation_uuid"`
-	MessageUUID      string    `json:"message_uuid"`
-	Direction        string    `json:"direction"`
-	SenderType       string    `json:"sender_type"`
-	AgentUUID        string    `json:"agent_uuid,omitempty"`
-	AgentKind        string    `json:"agent_kind,omitempty"`
-	Body             string    `json:"body"`
-	CreatedAt        time.Time `json:"created_at"`
+	TenantUUID       string                    `json:"tenant_uuid"`
+	InboxUUID        string                    `json:"inbox_uuid,omitempty"`
+	ConversationUUID string                    `json:"conversation_uuid"`
+	MessageUUID      string                    `json:"message_uuid"`
+	Direction        string                    `json:"direction"`
+	SenderType       string                    `json:"sender_type"`
+	AgentUUID        string                    `json:"agent_uuid,omitempty"`
+	AgentKind        string                    `json:"agent_kind,omitempty"`
+	Body             string                    `json:"body"`
+	Attachments      []conversation.Attachment `json:"attachments,omitempty"`
+	CreatedAt        time.Time                 `json:"created_at"`
 }
 
 func (e InternalNote) BroadcastOn() []broadcast.Channel {
@@ -247,8 +259,13 @@ func (e InternalNote) BroadcastAs() string {
 }
 
 // NewInternalNote constructs an InternalNote payload from models without
-// exposing internal IDs.
-func NewInternalNote(tenantUUID, conversationUUID, inboxUUID string, msg models.Message, agent *models.Agent) InternalNote {
+// exposing internal IDs, storage paths, or raw last_error values.
+func NewInternalNote(
+	tenantUUID, conversationUUID, inboxUUID string,
+	msg models.Message,
+	agent *models.Agent,
+	attachments ...models.Attachment,
+) InternalNote {
 	senderType := msg.SenderType
 	if senderType == "" {
 		senderType = models.MessageSenderTypeAgent
@@ -262,6 +279,7 @@ func NewInternalNote(tenantUUID, conversationUUID, inboxUUID string, msg models.
 		Direction:        models.MessageDirectionInternalNote,
 		SenderType:       senderType,
 		Body:             msg.Body,
+		Attachments:      conversation.NewAttachments(attachments),
 		CreatedAt:        msg.CreatedAt,
 	}
 	if agent != nil && agent.UUID != "" {
@@ -315,6 +333,30 @@ func (e AvailabilityUpdated) BroadcastAs() string {
 	return EventAvailabilityUpdated
 }
 
+// AttachmentUpdated is the safe Reverb payload for attachment readiness or
+// failure updates. It omits internal IDs, storage paths, and raw last_error.
+type AttachmentUpdated struct {
+	TenantUUID       string    `json:"tenant_uuid"`
+	InboxUUID        string    `json:"inbox_uuid"`
+	ConversationUUID string    `json:"conversation_uuid"`
+	MessageUUID      string    `json:"message_uuid"`
+	AttachmentUUID   string    `json:"attachment_uuid"`
+	OriginalFilename string    `json:"original_filename"`
+	MimeType         string    `json:"mime_type"`
+	SizeBytes        int64     `json:"size_bytes"`
+	ExternalMediaID  *string   `json:"external_media_id,omitempty"`
+	Status           string    `json:"status"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+func (e AttachmentUpdated) BroadcastOn() []broadcast.Channel {
+	return conversationAndInboxChannels(e.TenantUUID, e.ConversationUUID)
+}
+
+func (e AttachmentUpdated) BroadcastAs() string {
+	return EventAttachmentUpdated
+}
+
 // NewAvailabilityUpdated constructs an AvailabilityUpdated payload from a
 // tenant membership and optional agent row without exposing user_id or agent_id.
 func NewAvailabilityUpdated(tenantUUID string, member models.TenantUser, agent *models.Agent, updatedAt time.Time) AvailabilityUpdated {
@@ -362,18 +404,23 @@ func PublishConversationCreated(ctx context.Context, ev conversation.Conversatio
 	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
 		return err
 	}
+	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
+		return err
+	}
 
 	return broadcast.From(ctx).Event(ctx, ConversationCreated{
-		TenantUUID:       ev.TenantUUID,
-		InboxUUID:        ev.InboxUUID,
-		ConversationUUID: ev.ConversationUUID,
-		ContactUUID:      ev.ContactUUID,
-		Channel:          ev.Channel,
-		Status:           ev.Status,
-		Subject:          ev.Subject,
-		AgentUUID:        ev.AgentUUID,
-		AgentKind:        ev.AgentKind,
-		CreatedAt:        ev.CreatedAt,
+		TenantUUID:               ev.TenantUUID,
+		InboxUUID:                ev.InboxUUID,
+		ConversationUUID:         ev.ConversationUUID,
+		ContactUUID:              ev.ContactUUID,
+		Channel:                  ev.Channel,
+		Status:                   ev.Status,
+		InteractionType:          ev.InteractionType,
+		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
+		Subject:                  ev.Subject,
+		AgentUUID:                ev.AgentUUID,
+		AgentKind:                ev.AgentKind,
+		CreatedAt:                ev.CreatedAt,
 	})
 }
 
@@ -391,19 +438,24 @@ func PublishConversationUpdated(ctx context.Context, ev conversation.Conversatio
 	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
 		return err
 	}
+	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
+		return err
+	}
 
 	return broadcast.From(ctx).Event(ctx, ConversationUpdated{
-		TenantUUID:       ev.TenantUUID,
-		InboxUUID:        ev.InboxUUID,
-		ConversationUUID: ev.ConversationUUID,
-		ContactUUID:      ev.ContactUUID,
-		Status:           ev.Status,
-		PreviousStatus:   ev.PreviousStatus,
-		Subject:          ev.Subject,
-		AgentUUID:        ev.AgentUUID,
-		AgentKind:        ev.AgentKind,
-		UpdatedFields:    ev.UpdatedFields,
-		UpdatedAt:        ev.UpdatedAt,
+		TenantUUID:               ev.TenantUUID,
+		InboxUUID:                ev.InboxUUID,
+		ConversationUUID:         ev.ConversationUUID,
+		ContactUUID:              ev.ContactUUID,
+		Status:                   ev.Status,
+		PreviousStatus:           ev.PreviousStatus,
+		InteractionType:          ev.InteractionType,
+		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
+		Subject:                  ev.Subject,
+		AgentUUID:                ev.AgentUUID,
+		AgentKind:                ev.AgentKind,
+		UpdatedFields:            ev.UpdatedFields,
+		UpdatedAt:                ev.UpdatedAt,
 	})
 }
 
@@ -456,19 +508,29 @@ func PublishMessageReceived(ctx context.Context, ev conversation.MessageReceived
 	if ev.Direction == models.MessageDirectionInternalNote {
 		return errors.New("ws: internal notes cannot be published as message.received")
 	}
+	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
+		return err
+	}
+	attachments, err := sanitizeAndValidateAttachments(ev.Attachments)
+	if err != nil {
+		return err
+	}
 
 	return broadcast.From(ctx).Event(ctx, MessageReceived{
-		TenantUUID:        ev.TenantUUID,
-		InboxUUID:         ev.InboxUUID,
-		ConversationUUID:  ev.ConversationUUID,
-		ContactUUID:       ev.ContactUUID,
-		MessageUUID:       ev.MessageUUID,
-		Channel:           ev.Channel,
-		Direction:         ev.Direction,
-		SenderType:        ev.SenderType,
-		Body:              ev.Body,
-		ExternalMessageID: ev.ExternalMessageID,
-		CreatedAt:         ev.CreatedAt,
+		TenantUUID:               ev.TenantUUID,
+		InboxUUID:                ev.InboxUUID,
+		ConversationUUID:         ev.ConversationUUID,
+		ContactUUID:              ev.ContactUUID,
+		MessageUUID:              ev.MessageUUID,
+		Channel:                  ev.Channel,
+		Direction:                ev.Direction,
+		SenderType:               ev.SenderType,
+		Body:                     ev.Body,
+		ExternalMessageID:        ev.ExternalMessageID,
+		InteractionType:          ev.InteractionType,
+		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
+		Attachments:              attachments,
+		CreatedAt:                ev.CreatedAt,
 	})
 }
 
@@ -494,22 +556,32 @@ func PublishMessageSent(ctx context.Context, ev conversation.MessageSent) error 
 	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
 		return err
 	}
+	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
+		return err
+	}
+	attachments, err := sanitizeAndValidateAttachments(ev.Attachments)
+	if err != nil {
+		return err
+	}
 
 	return broadcast.From(ctx).Event(ctx, MessageSent{
-		TenantUUID:        ev.TenantUUID,
-		InboxUUID:         ev.InboxUUID,
-		ConversationUUID:  ev.ConversationUUID,
-		ContactUUID:       ev.ContactUUID,
-		MessageUUID:       ev.MessageUUID,
-		Channel:           ev.Channel,
-		Direction:         ev.Direction,
-		SenderType:        ev.SenderType,
-		AgentUUID:         ev.AgentUUID,
-		AgentKind:         ev.AgentKind,
-		DeliveryStatus:    ev.DeliveryStatus,
-		Body:              ev.Body,
-		ExternalMessageID: ev.ExternalMessageID,
-		CreatedAt:         ev.CreatedAt,
+		TenantUUID:               ev.TenantUUID,
+		InboxUUID:                ev.InboxUUID,
+		ConversationUUID:         ev.ConversationUUID,
+		ContactUUID:              ev.ContactUUID,
+		MessageUUID:              ev.MessageUUID,
+		Channel:                  ev.Channel,
+		Direction:                ev.Direction,
+		SenderType:               ev.SenderType,
+		AgentUUID:                ev.AgentUUID,
+		AgentKind:                ev.AgentKind,
+		DeliveryStatus:           ev.DeliveryStatus,
+		Body:                     ev.Body,
+		ExternalMessageID:        ev.ExternalMessageID,
+		InteractionType:          ev.InteractionType,
+		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
+		Attachments:              attachments,
+		CreatedAt:                ev.CreatedAt,
 	})
 }
 
@@ -541,6 +613,11 @@ func PublishInternalNote(ctx context.Context, ev InternalNote) error {
 	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
 		return err
 	}
+	attachments, err := sanitizeAndValidateAttachments(ev.Attachments)
+	if err != nil {
+		return err
+	}
+	ev.Attachments = attachments
 
 	return broadcast.From(ctx).Event(ctx, ev)
 }
@@ -599,6 +676,96 @@ func PublishAvailabilityUpdated(ctx context.Context, ev AvailabilityUpdated) err
 	}
 
 	return broadcast.From(ctx).Event(ctx, ev)
+}
+
+// PublishAttachmentUpdated queues an attachment status update broadcast after COMMIT.
+func PublishAttachmentUpdated(ctx context.Context, ev conversation.AttachmentUpdated) error {
+	if err := requireCommitted(ctx); err != nil {
+		return err
+	}
+	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
+		return err
+	}
+	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
+		return err
+	}
+	if err := validateChannelSegment("message_uuid", ev.MessageUUID); err != nil {
+		return err
+	}
+	if err := validateChannelSegment("attachment_uuid", ev.AttachmentUUID); err != nil {
+		return err
+	}
+	if !conversation.IsValidAttachmentStatus(ev.Status) {
+		return fmt.Errorf("ws: invalid attachment.updated status %q", ev.Status)
+	}
+
+	return broadcast.From(ctx).Event(ctx, AttachmentUpdated{
+		TenantUUID:       ev.TenantUUID,
+		InboxUUID:        ev.InboxUUID,
+		ConversationUUID: ev.ConversationUUID,
+		MessageUUID:      ev.MessageUUID,
+		AttachmentUUID:   ev.AttachmentUUID,
+		OriginalFilename: ev.OriginalFilename,
+		MimeType:         ev.MimeType,
+		SizeBytes:        ev.SizeBytes,
+		ExternalMediaID:  ev.ExternalMediaID,
+		Status:           ev.Status,
+		UpdatedAt:        ev.UpdatedAt,
+	})
+}
+
+func validateOptionalInteractionType(interactionType string) error {
+	if interactionType == "" {
+		return nil
+	}
+	if !conversation.IsValidInteractionType(interactionType) {
+		return fmt.Errorf("ws: invalid interaction_type %q", interactionType)
+	}
+
+	return nil
+}
+
+func sanitizeAndValidateAttachments(atts []conversation.Attachment) ([]conversation.Attachment, error) {
+	if len(atts) == 0 {
+		return nil, nil
+	}
+
+	out := make([]conversation.Attachment, 0, len(atts))
+	for _, att := range atts {
+		if err := validateChannelSegment("attachment_uuid", att.UUID); err != nil {
+			return nil, err
+		}
+		if !conversation.IsValidAttachmentStatus(att.Status) {
+			return nil, fmt.Errorf("ws: invalid attachment status %q", att.Status)
+		}
+
+		var extMediaID *string
+		if att.ExternalMediaID != nil {
+			val := *att.ExternalMediaID
+			extMediaID = &val
+		}
+
+		out = append(out, conversation.Attachment{
+			UUID:             att.UUID,
+			OriginalFilename: att.OriginalFilename,
+			MimeType:         att.MimeType,
+			SizeBytes:        att.SizeBytes,
+			ExternalMediaID:  extMediaID,
+			Status:           att.Status,
+			CreatedAt:        att.CreatedAt,
+			UpdatedAt:        att.UpdatedAt,
+		})
+	}
+
+	return out, nil
+}
+
+func cloneTimePtr(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	cloned := *t
+	return &cloned
 }
 
 func requireCommitted(ctx context.Context) error {

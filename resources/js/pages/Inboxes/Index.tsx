@@ -51,6 +51,12 @@ interface InboxFormState {
     from_address: string;
     from_name_template: string;
     reply_to_address: string;
+    phone_number_id: string;
+    waba_id: string;
+    api_version: string;
+    access_token: string;
+    verify_token: string;
+    app_secret: string;
     config: string;
 }
 
@@ -80,6 +86,12 @@ const INITIAL_FORM_STATE: InboxFormState = {
     from_address: '',
     from_name_template: '',
     reply_to_address: '',
+    phone_number_id: '',
+    waba_id: '',
+    api_version: '',
+    access_token: '',
+    verify_token: '',
+    app_secret: '',
     config: '',
 };
 
@@ -124,12 +136,108 @@ function getUncapturedErrors(errors: Record<string, string | undefined>): string
         'from_address',
         'from_name_template',
         'reply_to_address',
+        'phone_number_id',
+        'waba_id',
+        'api_version',
+        'access_token',
+        'verify_token',
+        'app_secret',
         'config',
     ]);
 
     return Object.entries(errors)
         .filter(([key, value]) => !knownFields.has(key) && typeof value === 'string' && value.length > 0)
         .map(([, value]) => value as string);
+}
+
+function getInboxWebhookUrl(inbox: Inbox, tenantUuid?: string): string {
+    if (inbox.channel === 'whatsapp' && tenantUuid) {
+        return `/webhooks/whatsapp/${tenantUuid}/${inbox.uuid}`;
+    }
+
+    return inbox.webhook_url;
+}
+
+function buildWhatsAppCreateConfig(data: InboxFormState): Record<string, string> {
+    const config: Record<string, string> = {
+        phone_number_id: data.phone_number_id.trim(),
+        access_token: data.access_token.trim(),
+        verify_token: data.verify_token.trim(),
+    };
+
+    const wabaId = data.waba_id.trim();
+    if (wabaId.length > 0) {
+        config.waba_id = wabaId;
+    }
+
+    const apiVersion = data.api_version.trim();
+    if (apiVersion.length > 0) {
+        config.api_version = apiVersion;
+    }
+
+    const appSecret = data.app_secret.trim();
+    if (appSecret.length > 0) {
+        config.app_secret = appSecret;
+    }
+
+    return config;
+}
+
+function buildWhatsAppUpdateConfig(data: InboxFormState): Record<string, string> {
+    const config: Record<string, string> = {
+        phone_number_id: data.phone_number_id.trim(),
+        waba_id: data.waba_id.trim(),
+        api_version: data.api_version.trim(),
+    };
+
+    const accessToken = data.access_token.trim();
+    if (accessToken.length > 0) {
+        config.access_token = accessToken;
+    }
+
+    const verifyToken = data.verify_token.trim();
+    if (verifyToken.length > 0) {
+        config.verify_token = verifyToken;
+    }
+
+    const appSecret = data.app_secret.trim();
+    if (appSecret.length > 0) {
+        config.app_secret = appSecret;
+    }
+
+    return config;
+}
+
+function hasWhatsAppConfigChanges(data: InboxFormState, existing?: Inbox['whatsapp_config']): boolean {
+    if (
+        data.phone_number_id.trim() !== (existing?.phone_number_id ?? '') ||
+        data.waba_id.trim() !== (existing?.waba_id ?? '') ||
+        data.api_version.trim() !== (existing?.api_version ?? '')
+    ) {
+        return true;
+    }
+
+    return (
+        data.access_token.trim().length > 0 || data.verify_token.trim().length > 0 || data.app_secret.trim().length > 0
+    );
+}
+
+function SecretPresenceBadge({ configured, optional = false }: { configured: boolean; optional?: boolean }) {
+    if (configured) {
+        return (
+            <Badge variant="outline" className="gap-1 text-[11px] font-normal">
+                <ShieldCheck className="size-3 text-primary" aria-hidden="true" />
+                <span>Configured</span>
+            </Badge>
+        );
+    }
+
+    return (
+        <Badge variant="secondary" className="gap-1 text-[11px] font-normal">
+            <EyeOff className="size-3 text-muted-foreground" aria-hidden="true" />
+            <span>{optional ? 'Optional · Not set' : 'Not set'}</span>
+        </Badge>
+    );
 }
 
 function trimToNull(value: string): string | null {
@@ -228,6 +336,12 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
             from_address: inbox.from_address ?? '',
             from_name_template: inbox.from_name_template ?? '',
             reply_to_address: inbox.reply_to_address ?? '',
+            phone_number_id: inbox.whatsapp_config?.phone_number_id ?? '',
+            waba_id: inbox.whatsapp_config?.waba_id ?? '',
+            api_version: inbox.whatsapp_config?.api_version ?? '',
+            access_token: '',
+            verify_token: '',
+            app_secret: '',
             config: '',
         });
     }
@@ -236,10 +350,12 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
         event.preventDefault();
         form.clearErrors();
 
-        const shouldSendConfig = isEditing ? replaceConfig : form.data.config.trim().length > 0;
+        const isWhatsAppChannel = form.data.channel === 'whatsapp';
+        const shouldSendRawConfig =
+            !isWhatsAppChannel && (isEditing ? replaceConfig : form.data.config.trim().length > 0);
         let parsedConfig: Record<string, unknown> | undefined;
 
-        if (shouldSendConfig) {
+        if (shouldSendRawConfig) {
             const parsed = parseConfigJsonObject(form.data.config);
             if (!parsed.ok) {
                 form.setError('config', parsed.error);
@@ -262,8 +378,14 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                 updatePayload.reply_to_address = trimToNull(form.data.reply_to_address);
             }
 
-            // Omit config completely when the user is not replacing it so existing encrypted_config is preserved.
-            if (replaceConfig && parsedConfig !== undefined) {
+            if (isWhatsAppChannel) {
+                const switchedToWhatsApp = activeEditingInbox.channel !== 'whatsapp';
+                if (switchedToWhatsApp || hasWhatsAppConfigChanges(form.data, activeEditingInbox.whatsapp_config)) {
+                    // Omit blank secrets so existing encrypted WhatsApp secrets are preserved on edit.
+                    updatePayload.config = buildWhatsAppUpdateConfig(form.data);
+                }
+            } else if (replaceConfig && parsedConfig !== undefined) {
+                // Omit config completely when the user is not replacing it so existing encrypted_config is preserved.
                 updatePayload.config = parsedConfig;
             }
 
@@ -290,7 +412,9 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
             createPayload.reply_to_address = trimToNull(form.data.reply_to_address);
         }
 
-        if (parsedConfig !== undefined) {
+        if (isWhatsAppChannel) {
+            createPayload.config = buildWhatsAppCreateConfig(form.data);
+        } else if (parsedConfig !== undefined) {
             createPayload.config = parsedConfig;
         }
 
@@ -373,6 +497,12 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
     const fromAddressError = getFieldError(form.errors, 'from_address');
     const fromNameTemplateError = getFieldError(form.errors, 'from_name_template');
     const replyToAddressError = getFieldError(form.errors, 'reply_to_address');
+    const phoneNumberIdError = getFieldError(form.errors, 'phone_number_id');
+    const wabaIdError = getFieldError(form.errors, 'waba_id');
+    const apiVersionError = getFieldError(form.errors, 'api_version');
+    const accessTokenError = getFieldError(form.errors, 'access_token');
+    const verifyTokenError = getFieldError(form.errors, 'verify_token');
+    const appSecretError = getFieldError(form.errors, 'app_secret');
     const configError = getFieldError(form.errors, 'config');
     const uncapturedErrors = getUncapturedErrors(form.errors);
 
@@ -533,6 +663,7 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                         ) : (
                             inboxes.map((inbox) => {
                                 const ChannelIcon = CHANNEL_ICONS[inbox.channel] ?? InboxIcon;
+                                const webhookUrl = getInboxWebhookUrl(inbox, activeTenant?.uuid);
                                 const isBeingEdited = activeEditingInbox?.uuid === inbox.uuid;
                                 const isRowBusy = busyAction?.uuid === inbox.uuid;
                                 const isToggling = isRowBusy && busyAction?.action === 'toggle';
@@ -599,7 +730,7 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                                     <Input
                                                         id={`webhook-url-${inbox.uuid}`}
                                                         readOnly
-                                                        value={inbox.webhook_url}
+                                                        value={webhookUrl}
                                                         className="bg-muted/40 font-mono text-xs"
                                                     />
                                                     <Button
@@ -608,7 +739,7 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                                         size="sm"
                                                         aria-label={`Copy webhook URL for ${inbox.name}`}
                                                         onClick={() =>
-                                                            void handleCopy(`webhook-${inbox.uuid}`, inbox.webhook_url)
+                                                            void handleCopy(`webhook-${inbox.uuid}`, webhookUrl)
                                                         }
                                                         className="shrink-0 gap-1.5"
                                                     >
@@ -652,6 +783,63 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                                         </dd>
                                                     </div>
                                                 </dl>
+                                            ) : null}
+
+                                            {inbox.channel === 'whatsapp' ? (
+                                                <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+                                                    <dl className="grid gap-3 sm:grid-cols-3">
+                                                        <div className="flex flex-col gap-0.5">
+                                                            <dt className="font-medium text-muted-foreground">
+                                                                Phone Number ID
+                                                            </dt>
+                                                            <dd className="truncate font-mono text-foreground">
+                                                                {inbox.whatsapp_config?.phone_number_id || 'Not set'}
+                                                            </dd>
+                                                        </div>
+                                                        <div className="flex flex-col gap-0.5">
+                                                            <dt className="font-medium text-muted-foreground">
+                                                                WABA ID
+                                                            </dt>
+                                                            <dd className="truncate font-mono text-foreground">
+                                                                {inbox.whatsapp_config?.waba_id || 'Not set'}
+                                                            </dd>
+                                                        </div>
+                                                        <div className="flex flex-col gap-0.5">
+                                                            <dt className="font-medium text-muted-foreground">
+                                                                API Version
+                                                            </dt>
+                                                            <dd className="truncate font-mono text-foreground">
+                                                                {inbox.whatsapp_config?.api_version || 'v21.0'}
+                                                            </dd>
+                                                        </div>
+                                                    </dl>
+
+                                                    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2">
+                                                        <span className="font-medium text-muted-foreground">
+                                                            Access token:
+                                                        </span>
+                                                        <SecretPresenceBadge
+                                                            configured={Boolean(
+                                                                inbox.whatsapp_config?.has_access_token,
+                                                            )}
+                                                        />
+                                                        <span className="font-medium text-muted-foreground">
+                                                            Verify token:
+                                                        </span>
+                                                        <SecretPresenceBadge
+                                                            configured={Boolean(
+                                                                inbox.whatsapp_config?.has_verify_token,
+                                                            )}
+                                                        />
+                                                        <span className="font-medium text-muted-foreground">
+                                                            App secret:
+                                                        </span>
+                                                        <SecretPresenceBadge
+                                                            configured={Boolean(inbox.whatsapp_config?.has_app_secret)}
+                                                            optional
+                                                        />
+                                                    </div>
+                                                </div>
                                             ) : null}
 
                                             {confirmingRotateUuid === inbox.uuid ? (
@@ -804,7 +992,7 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                         </CardTitle>
                                         <CardDescription>
                                             {isEditing
-                                                ? 'Update inbox metadata and email settings. Encrypted configuration is kept intact unless replaced.'
+                                                ? 'Update inbox metadata and channel settings. Encrypted configuration and stored secrets are kept intact unless replaced.'
                                                 : 'Configure a new channel inbox. A webhook secret will be generated and shown once.'}
                                         </CardDescription>
                                     </div>
@@ -861,9 +1049,21 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                                 id="inbox-channel"
                                                 name="channel"
                                                 value={form.data.channel}
-                                                onChange={(e) =>
-                                                    form.setData('channel', e.target.value as InboxChannel)
-                                                }
+                                                onChange={(e) => {
+                                                    form.clearErrors(
+                                                        'channel',
+                                                        'from_address',
+                                                        'reply_to_address',
+                                                        'phone_number_id',
+                                                        'waba_id',
+                                                        'api_version',
+                                                        'access_token',
+                                                        'verify_token',
+                                                        'app_secret',
+                                                        'config',
+                                                    );
+                                                    form.setData('channel', e.target.value as InboxChannel);
+                                                }}
                                                 aria-invalid={Boolean(channelError)}
                                                 aria-describedby={channelError ? 'inbox-channel-error' : undefined}
                                                 className={SELECT_CLASS_NAME}
@@ -979,51 +1179,303 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                         </div>
                                     ) : null}
 
-                                    <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
-                                        {isEditing ? (
-                                            <div className="flex items-center gap-2">
-                                                <input
-                                                    id="inbox-replace-config"
-                                                    type="checkbox"
-                                                    checked={replaceConfig}
-                                                    onChange={(e) => {
-                                                        setReplaceConfig(e.target.checked);
-                                                        if (!e.target.checked) {
-                                                            form.clearErrors('config');
-                                                        }
-                                                    }}
-                                                    className="size-4 rounded border-input accent-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                                                />
-                                                <Label htmlFor="inbox-replace-config" className="text-xs font-medium">
-                                                    Replace encrypted channel configuration
-                                                </Label>
-                                            </div>
-                                        ) : null}
-
-                                        {!isEditing || replaceConfig ? (
-                                            <div className="flex flex-col gap-1.5">
-                                                <Label htmlFor="inbox-config">Channel configuration (JSON)</Label>
-                                                <textarea
-                                                    id="inbox-config"
-                                                    name="config"
-                                                    value={form.data.config}
-                                                    onChange={(e) => form.setData('config', e.target.value)}
-                                                    aria-invalid={Boolean(configError)}
-                                                    aria-describedby={configError ? 'inbox-config-error' : undefined}
-                                                    placeholder='{"smtp_host": "smtp.example.com"}'
-                                                    className={TEXTAREA_CLASS_NAME}
-                                                />
-                                                <p className="text-xs text-muted-foreground">
-                                                    Encrypted at rest with APP_KEY and never returned after saving.
+                                    {form.data.channel === 'whatsapp' ? (
+                                        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3">
+                                            <div className="flex flex-col gap-1">
+                                                <p className="text-xs font-medium text-foreground">
+                                                    WhatsApp Cloud API settings
                                                 </p>
-                                                <FieldError id="inbox-config-error" message={configError} />
+                                                <p className="text-xs text-muted-foreground">
+                                                    Existing secrets remain hidden. Leave a secret field blank on edit
+                                                    to preserve its stored encrypted value.
+                                                </p>
                                             </div>
-                                        ) : (
-                                            <p className="text-xs text-muted-foreground">
-                                                Existing encrypted channel configuration is preserved when omitted.
-                                            </p>
-                                        )}
-                                    </div>
+
+                                            {isEditing && activeEditingInbox ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <Label
+                                                        htmlFor="inbox-wa-webhook-url"
+                                                        className="text-xs text-muted-foreground"
+                                                    >
+                                                        WhatsApp webhook URL (read-only)
+                                                    </Label>
+                                                    <div className="flex items-center gap-2">
+                                                        <Input
+                                                            id="inbox-wa-webhook-url"
+                                                            readOnly
+                                                            value={
+                                                                activeTenant?.uuid
+                                                                    ? `/webhooks/whatsapp/${activeTenant.uuid}/${activeEditingInbox.uuid}`
+                                                                    : activeEditingInbox.webhook_url
+                                                            }
+                                                            className="bg-background font-mono text-xs"
+                                                        />
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            aria-label="Copy WhatsApp webhook URL"
+                                                            onClick={() =>
+                                                                void handleCopy(
+                                                                    'form-wa-webhook',
+                                                                    activeTenant?.uuid
+                                                                        ? `/webhooks/whatsapp/${activeTenant.uuid}/${activeEditingInbox.uuid}`
+                                                                        : activeEditingInbox.webhook_url,
+                                                                )
+                                                            }
+                                                            className="shrink-0 gap-1.5"
+                                                        >
+                                                            {copiedKey === 'form-wa-webhook' ? (
+                                                                <>
+                                                                    <Check className="size-3.5" aria-hidden="true" />
+                                                                    <span>Copied</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Copy className="size-3.5" aria-hidden="true" />
+                                                                    <span>Copy</span>
+                                                                </>
+                                                            )}
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <p className="rounded-md border border-border bg-background px-2.5 py-2 font-mono text-[11px] text-muted-foreground">
+                                                    Webhook URL:{' '}
+                                                    {`/webhooks/whatsapp/${activeTenant?.uuid ?? '{tenant_uuid}'}/{inbox_uuid}`}
+                                                </p>
+                                            )}
+
+                                            <div className="flex flex-col gap-1.5">
+                                                <Label htmlFor="inbox-wa-phone-number-id">Phone Number ID</Label>
+                                                <Input
+                                                    id="inbox-wa-phone-number-id"
+                                                    name="phone_number_id"
+                                                    type="text"
+                                                    required
+                                                    maxLength={255}
+                                                    value={form.data.phone_number_id}
+                                                    onChange={(e) => form.setData('phone_number_id', e.target.value)}
+                                                    aria-invalid={Boolean(phoneNumberIdError)}
+                                                    aria-describedby={
+                                                        phoneNumberIdError
+                                                            ? 'inbox-wa-phone-number-id-error'
+                                                            : undefined
+                                                    }
+                                                    placeholder="109876543210"
+                                                    className="font-mono text-xs"
+                                                />
+                                                <FieldError
+                                                    id="inbox-wa-phone-number-id-error"
+                                                    message={phoneNumberIdError}
+                                                />
+                                            </div>
+
+                                            <div className="grid gap-3 sm:grid-cols-2">
+                                                <div className="flex flex-col gap-1.5">
+                                                    <Label htmlFor="inbox-wa-waba-id">WABA ID (optional)</Label>
+                                                    <Input
+                                                        id="inbox-wa-waba-id"
+                                                        name="waba_id"
+                                                        type="text"
+                                                        maxLength={255}
+                                                        value={form.data.waba_id}
+                                                        onChange={(e) => form.setData('waba_id', e.target.value)}
+                                                        aria-invalid={Boolean(wabaIdError)}
+                                                        aria-describedby={
+                                                            wabaIdError ? 'inbox-wa-waba-id-error' : undefined
+                                                        }
+                                                        placeholder="209876543210"
+                                                        className="font-mono text-xs"
+                                                    />
+                                                    <FieldError id="inbox-wa-waba-id-error" message={wabaIdError} />
+                                                </div>
+
+                                                <div className="flex flex-col gap-1.5">
+                                                    <Label htmlFor="inbox-wa-api-version">API Version</Label>
+                                                    <Input
+                                                        id="inbox-wa-api-version"
+                                                        name="api_version"
+                                                        type="text"
+                                                        maxLength={32}
+                                                        value={form.data.api_version}
+                                                        onChange={(e) => form.setData('api_version', e.target.value)}
+                                                        aria-invalid={Boolean(apiVersionError)}
+                                                        aria-describedby={
+                                                            apiVersionError ? 'inbox-wa-api-version-error' : undefined
+                                                        }
+                                                        placeholder="v21.0"
+                                                        className="font-mono text-xs"
+                                                    />
+                                                    <FieldError
+                                                        id="inbox-wa-api-version-error"
+                                                        message={apiVersionError}
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div className="flex flex-col gap-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <Label htmlFor="inbox-wa-access-token">Access Token</Label>
+                                                    {isEditing && activeEditingInbox?.channel === 'whatsapp' ? (
+                                                        <SecretPresenceBadge
+                                                            configured={Boolean(
+                                                                activeEditingInbox.whatsapp_config?.has_access_token,
+                                                            )}
+                                                        />
+                                                    ) : null}
+                                                </div>
+                                                <Input
+                                                    id="inbox-wa-access-token"
+                                                    name="access_token"
+                                                    type="password"
+                                                    autoComplete="off"
+                                                    required={!isEditing || activeEditingInbox?.channel !== 'whatsapp'}
+                                                    maxLength={4096}
+                                                    value={form.data.access_token}
+                                                    onChange={(e) => form.setData('access_token', e.target.value)}
+                                                    aria-invalid={Boolean(accessTokenError)}
+                                                    aria-describedby={
+                                                        accessTokenError ? 'inbox-wa-access-token-error' : undefined
+                                                    }
+                                                    placeholder={
+                                                        isEditing &&
+                                                        activeEditingInbox?.whatsapp_config?.has_access_token
+                                                            ? 'Leave blank to keep stored access token'
+                                                            : 'EAA...'
+                                                    }
+                                                    className="font-mono text-xs"
+                                                />
+                                                <FieldError
+                                                    id="inbox-wa-access-token-error"
+                                                    message={accessTokenError}
+                                                />
+                                            </div>
+
+                                            <div className="flex flex-col gap-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <Label htmlFor="inbox-wa-verify-token">Verify Token</Label>
+                                                    {isEditing && activeEditingInbox?.channel === 'whatsapp' ? (
+                                                        <SecretPresenceBadge
+                                                            configured={Boolean(
+                                                                activeEditingInbox.whatsapp_config?.has_verify_token,
+                                                            )}
+                                                        />
+                                                    ) : null}
+                                                </div>
+                                                <Input
+                                                    id="inbox-wa-verify-token"
+                                                    name="verify_token"
+                                                    type="password"
+                                                    autoComplete="off"
+                                                    required={!isEditing || activeEditingInbox?.channel !== 'whatsapp'}
+                                                    maxLength={512}
+                                                    value={form.data.verify_token}
+                                                    onChange={(e) => form.setData('verify_token', e.target.value)}
+                                                    aria-invalid={Boolean(verifyTokenError)}
+                                                    aria-describedby={
+                                                        verifyTokenError ? 'inbox-wa-verify-token-error' : undefined
+                                                    }
+                                                    placeholder={
+                                                        isEditing &&
+                                                        activeEditingInbox?.whatsapp_config?.has_verify_token
+                                                            ? 'Leave blank to keep stored verify token'
+                                                            : 'Enter webhook verify token'
+                                                    }
+                                                    className="font-mono text-xs"
+                                                />
+                                                <FieldError
+                                                    id="inbox-wa-verify-token-error"
+                                                    message={verifyTokenError}
+                                                />
+                                            </div>
+
+                                            <div className="flex flex-col gap-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <Label htmlFor="inbox-wa-app-secret">App Secret (optional)</Label>
+                                                    {isEditing && activeEditingInbox?.channel === 'whatsapp' ? (
+                                                        <SecretPresenceBadge
+                                                            configured={Boolean(
+                                                                activeEditingInbox.whatsapp_config?.has_app_secret,
+                                                            )}
+                                                            optional
+                                                        />
+                                                    ) : null}
+                                                </div>
+                                                <Input
+                                                    id="inbox-wa-app-secret"
+                                                    name="app_secret"
+                                                    type="password"
+                                                    autoComplete="off"
+                                                    maxLength={512}
+                                                    value={form.data.app_secret}
+                                                    onChange={(e) => form.setData('app_secret', e.target.value)}
+                                                    aria-invalid={Boolean(appSecretError)}
+                                                    aria-describedby={
+                                                        appSecretError ? 'inbox-wa-app-secret-error' : undefined
+                                                    }
+                                                    placeholder={
+                                                        isEditing && activeEditingInbox?.whatsapp_config?.has_app_secret
+                                                            ? 'Leave blank to keep stored app secret'
+                                                            : 'Optional Meta X-Hub-Signature-256 secret'
+                                                    }
+                                                    className="font-mono text-xs"
+                                                />
+                                                <FieldError id="inbox-wa-app-secret-error" message={appSecretError} />
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/30 p-3">
+                                            {isEditing ? (
+                                                <div className="flex items-center gap-2">
+                                                    <input
+                                                        id="inbox-replace-config"
+                                                        type="checkbox"
+                                                        checked={replaceConfig}
+                                                        onChange={(e) => {
+                                                            setReplaceConfig(e.target.checked);
+                                                            if (!e.target.checked) {
+                                                                form.clearErrors('config');
+                                                            }
+                                                        }}
+                                                        className="size-4 rounded border-input accent-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                                                    />
+                                                    <Label
+                                                        htmlFor="inbox-replace-config"
+                                                        className="text-xs font-medium"
+                                                    >
+                                                        Replace encrypted channel configuration
+                                                    </Label>
+                                                </div>
+                                            ) : null}
+
+                                            {!isEditing || replaceConfig ? (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <Label htmlFor="inbox-config">Channel configuration (JSON)</Label>
+                                                    <textarea
+                                                        id="inbox-config"
+                                                        name="config"
+                                                        value={form.data.config}
+                                                        onChange={(e) => form.setData('config', e.target.value)}
+                                                        aria-invalid={Boolean(configError)}
+                                                        aria-describedby={
+                                                            configError ? 'inbox-config-error' : undefined
+                                                        }
+                                                        placeholder='{"smtp_host": "smtp.example.com"}'
+                                                        className={TEXTAREA_CLASS_NAME}
+                                                    />
+                                                    <p className="text-xs text-muted-foreground">
+                                                        Encrypted at rest with APP_KEY and never returned after saving.
+                                                    </p>
+                                                    <FieldError id="inbox-config-error" message={configError} />
+                                                </div>
+                                            ) : (
+                                                <p className="text-xs text-muted-foreground">
+                                                    Existing encrypted channel configuration is preserved when omitted.
+                                                </p>
+                                            )}
+                                        </div>
+                                    )}
 
                                     <div className="flex items-center justify-end gap-2 pt-1">
                                         {isEditing ? (

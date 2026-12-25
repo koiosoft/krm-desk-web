@@ -40,12 +40,27 @@ func (unknownChannelError) Error() string   { return "unsupported inbox channel"
 func (unknownChannelError) StatusCode() int { return http.StatusUnprocessableEntity }
 func (unknownChannelError) Permanent() bool { return true }
 
+// OutboundAttachment carries a persisted or in-memory attachment associated
+// with an outbound message for delivery by a ChannelDriver.
+type OutboundAttachment struct {
+	UUID             string
+	OriginalFilename string
+	MimeType         string
+	SizeBytes        int64
+	StorageDisk      string
+	StoragePath      string
+	Status           string
+	Data             []byte
+}
+
 // OutboundMessage carries the tenant-scoped records passed from an outgoing
 // delivery job to a ChannelDriver.
 type OutboundMessage struct {
 	Inbox        models.Inbox
 	Conversation models.Conversation
 	Message      models.Message
+	Contact      models.Contact
+	Attachments  []OutboundAttachment
 }
 
 // SendResult describes the outcome of handing an outbound message to a driver.
@@ -71,11 +86,15 @@ type Registry struct {
 
 var defaultRegistry = NewRegistry()
 
-// NewRegistry constructs a Registry pre-populated with safe stub drivers for
-// every required channel.
+// NewRegistry constructs a Registry pre-populated with the real WhatsApp
+// Cloud API driver and safe stub drivers for the remaining required channels.
 func NewRegistry() *Registry {
 	drivers := make(map[string]ChannelDriver, len(requiredChannels))
 	for _, channel := range requiredChannels {
+		if channel == ChannelWhatsApp {
+			drivers[channel] = NewWhatsAppDriver()
+			continue
+		}
 		drivers[channel] = stubDriver{channel: channel}
 	}
 

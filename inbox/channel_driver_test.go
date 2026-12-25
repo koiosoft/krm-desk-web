@@ -52,13 +52,25 @@ func TestDefaultRegistryRegistersExactRequiredChannels(t *testing.T) {
 		if driver.Channel() != ch {
 			t.Fatalf("driver.Channel() = %q, want %q", driver.Channel(), ch)
 		}
+		if ch == ChannelWhatsApp {
+			if _, ok := driver.(*WhatsAppDriver); !ok {
+				t.Fatalf("Driver(%q) = %T, want *WhatsAppDriver", ch, driver)
+			}
+		}
 	}
 }
 
 func TestStubDriversSupportOutboundContractWithoutExternalDeliveryClaims(t *testing.T) {
 	ctx := context.Background()
 
-	for _, ch := range SupportedChannels() {
+	stubChannels := []string{
+		ChannelEmail,
+		ChannelLivechat,
+		ChannelMeta,
+		ChannelMercadoLibre,
+	}
+
+	for _, ch := range stubChannels {
 		t.Run(ch, func(t *testing.T) {
 			driver, err := Driver(ch)
 			if err != nil {

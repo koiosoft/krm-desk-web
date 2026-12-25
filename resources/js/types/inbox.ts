@@ -3,6 +3,19 @@ export const INBOX_CHANNELS = ['email', 'livechat', 'whatsapp', 'meta', 'mercado
 export type InboxChannel = (typeof INBOX_CHANNELS)[number];
 
 /**
+ * Safe public WhatsApp configuration serialized by Inertia handlers.
+ * Excludes access_token, verify_token, app_secret, and encrypted_config.
+ */
+export interface WhatsAppConfig {
+    phone_number_id: string;
+    waba_id: string;
+    api_version: string;
+    has_access_token: boolean;
+    has_verify_token: boolean;
+    has_app_secret: boolean;
+}
+
+/**
  * Safe public inbox payload serialized by Inertia handlers.
  * Excludes encrypted_config, webhook_secret, and internal numeric IDs.
  */
@@ -17,6 +30,7 @@ export interface Inbox {
     is_active: boolean;
     has_secret: boolean;
     readonly webhook_url: string;
+    whatsapp_config?: WhatsAppConfig | null;
     created_at: string;
     updated_at: string;
 }

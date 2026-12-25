@@ -17,4 +17,7 @@ var All = []db.Migration{
 	{Name: "2024_01_01_000080_create_inboxes_table", Run: createInboxesTable},
 	{Name: "2024_01_01_000090_create_conversations_table", Run: createConversationsTable},
 	{Name: "2024_01_01_000100_create_messages_table", Run: createMessagesTable},
+	{Name: "2024_01_01_000110_extend_conversations_for_external_messaging", Run: extendConversationsForExternalMessaging},
+	{Name: "2024_01_01_000120_create_attachments_table", Run: createAttachmentsTable},
+	{Name: "2024_01_01_000130_create_webhook_routing_indexes", Run: createWebhookRoutingIndexes},
 }

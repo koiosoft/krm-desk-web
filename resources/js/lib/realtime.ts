@@ -1,16 +1,19 @@
 import Echo, { type ConnectionStatus } from 'laravel-echo';
 import Pusher from 'pusher-js';
 
-import type {
-    AvailabilityUpdatedEvent,
-    ConversationAssignedEvent,
-    ConversationCreatedEvent,
-    ConversationTypingEvent,
-    ConversationUpdatedEvent,
-    InboxUpdatedEvent,
-    InternalNoteEvent,
-    MessageReceivedEvent,
-    MessageSentEvent,
+import {
+    ATTACHMENT_STATUSES,
+    type AttachmentStatus,
+    type AttachmentUpdatedEvent,
+    type AvailabilityUpdatedEvent,
+    type ConversationAssignedEvent,
+    type ConversationCreatedEvent,
+    type ConversationTypingEvent,
+    type ConversationUpdatedEvent,
+    type InboxUpdatedEvent,
+    type InternalNoteEvent,
+    type MessageReceivedEvent,
+    type MessageSentEvent,
 } from '@/types';
 
 export type { AvailabilityUpdatedEvent, InboxUpdatedEvent } from '@/types';
@@ -31,6 +34,7 @@ export const REALTIME_EVENTS = {
     messageReceived: '.message.received',
     messageSent: '.message.sent',
     internalNoteCreated: '.internal_note.created',
+    attachmentUpdated: '.attachment.updated',
     conversationTyping: '.conversation.typing',
     availabilityUpdated: '.availability.updated',
 } as const;
@@ -67,6 +71,7 @@ export interface ConversationRealtimeHandlers {
     onMessageSent?: (event: MessageSentEvent) => void;
     onDeliveryStatusUpdated?: (event: DeliveryStatusEvent) => void;
     onInternalNoteCreated?: (event: InternalNoteEvent) => void;
+    onAttachmentUpdated?: (event: AttachmentUpdatedEvent) => void;
     onTyping?: (event: ConversationTypingEvent) => void;
     onSubscribed?: () => void;
     onError?: (error: unknown) => void;
@@ -531,6 +536,23 @@ function isTypingForConversation(
     );
 }
 
+function isAttachmentStatus(value: unknown): value is AttachmentStatus {
+    return typeof value === 'string' && ATTACHMENT_STATUSES.some((status) => status === value);
+}
+
+function isAttachmentUpdatedForConversation(
+    payload: unknown,
+    tenantUuid: string,
+    conversationUuid: string,
+): payload is AttachmentUpdatedEvent {
+    return (
+        matchesConversationPayload(payload, tenantUuid, conversationUuid) &&
+        hasNonEmptyString(payload, 'message_uuid') &&
+        hasNonEmptyString(payload, 'attachment_uuid') &&
+        isAttachmentStatus(payload.status)
+    );
+}
+
 /**
  * Retains the tenant inbox subscription across thread navigation without attaching listeners.
  * Automatically cleans up any subscriptions belonging to other tenants.
@@ -723,6 +745,14 @@ export function subscribeConversation(
         (payload): payload is InternalNoteEvent =>
             isMessageEventForTenant<InternalNoteEvent>(payload, normalizedTenant, normalizedConversation),
         handlers.onInternalNoteCreated,
+        cleanups,
+    );
+    bindChannelEvent(
+        channel,
+        REALTIME_EVENTS.attachmentUpdated,
+        (payload): payload is AttachmentUpdatedEvent =>
+            isAttachmentUpdatedForConversation(payload, normalizedTenant, normalizedConversation),
+        handlers.onAttachmentUpdated,
         cleanups,
     );
     bindChannelEvent(

@@ -1,8 +1,14 @@
 package models
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 
+	"go.laravel.com/crypt"
 	"go.laravel.com/model"
 )
 
@@ -16,11 +22,22 @@ const (
 	InboxCategoryGeneral = "general"
 )
 
+// WhatsAppConfigResponse exposes non-secret WhatsApp configuration identifiers
+// and boolean presence flags without ever exposing secrets.
+type WhatsAppConfigResponse struct {
+	PhoneNumberID  string `json:"phone_number_id"`
+	WABAID         string `json:"waba_id"`
+	APIVersion     string `json:"api_version"`
+	HasAccessToken bool   `json:"has_access_token"`
+	HasVerifyToken bool   `json:"has_verify_token"`
+	HasAppSecret   bool   `json:"has_app_secret"`
+}
+
 type Inbox struct {
 	model.Model
 
-	ID               int64      `json:"id" db:"id"`
-	TenantID         int64      `json:"tenant_id" db:"tenant_id"`
+	ID               int64      `json:"-" db:"id"`
+	TenantID         int64      `json:"-" db:"tenant_id"`
 	UUID             string     `json:"uuid" db:"uuid"`
 	Name             string     `json:"name" db:"name"`
 	Channel          string     `json:"channel" db:"channel"`
@@ -34,6 +51,8 @@ type Inbox struct {
 	IsActive         bool       `json:"is_active" db:"is_active,default"`
 	CreatedAt        time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at" db:"updated_at"`
+
+	WhatsAppConfig *WhatsAppConfigResponse `json:"whatsapp_config,omitzero" db:"-"`
 }
 
 func (Inbox) TableName() string {
@@ -42,4 +61,119 @@ func (Inbox) TableName() string {
 
 func (Inbox) RouteKeyName() string {
 	return "uuid"
+}
+
+// HasSecret reports whether the inbox has an encrypted webhook_secret configured.
+func (i Inbox) HasSecret() bool {
+	return strings.TrimSpace(i.WebhookSecret) != ""
+}
+
+// SafeWhatsAppConfig decrypts EncryptedConfig via go.laravel.com/crypt (with
+// APP_KEY and APP_PREVIOUS_KEYS support) for whatsapp inboxes and returns a
+// restricted summary containing only public identifiers and boolean secret flags.
+func (i Inbox) SafeWhatsAppConfig(ctx context.Context) (*WhatsAppConfigResponse, error) {
+	if ctx == nil {
+		return nil, errors.New("models: context is required")
+	}
+	if i.Channel != InboxChannelWhatsApp {
+		return nil, nil
+	}
+	if strings.TrimSpace(i.EncryptedConfig) == "" {
+		return &WhatsAppConfigResponse{}, nil
+	}
+
+	cfg, err := crypt.Decrypt[encryptedWhatsAppConfig](ctx, i.EncryptedConfig)
+	if err != nil {
+		return nil, fmt.Errorf("models: decrypt whatsapp config: %w", err)
+	}
+
+	return &WhatsAppConfigResponse{
+		PhoneNumberID:  strings.TrimSpace(cfg.PhoneNumberID),
+		WABAID:         strings.TrimSpace(cfg.WABAID),
+		APIVersion:     strings.TrimSpace(cfg.APIVersion),
+		HasAccessToken: strings.TrimSpace(cfg.AccessToken) != "",
+		HasVerifyToken: strings.TrimSpace(cfg.VerifyToken) != "",
+		HasAppSecret:   strings.TrimSpace(cfg.AppSecret) != "",
+	}, nil
+}
+
+// WithSafeWhatsAppConfig returns a copy of i with WhatsAppConfig populated
+// from EncryptedConfig when Channel is whatsapp.
+func (i Inbox) WithSafeWhatsAppConfig(ctx context.Context) (Inbox, error) {
+	if ctx == nil {
+		return Inbox{}, errors.New("models: context is required")
+	}
+	if i.Channel != InboxChannelWhatsApp {
+		i.WhatsAppConfig = nil
+		return i, nil
+	}
+
+	waCfg, err := i.SafeWhatsAppConfig(ctx)
+	if err != nil {
+		return Inbox{}, err
+	}
+
+	i.WhatsAppConfig = waCfg
+
+	return i, nil
+}
+
+// MarshalJSON serializes only public snake_case inbox fields without internal
+// IDs, encrypted_config, webhook_secret, or plaintext WhatsApp secrets.
+func (i Inbox) MarshalJSON() ([]byte, error) {
+	var waCfg *WhatsAppConfigResponse
+	if i.Channel == InboxChannelWhatsApp && i.WhatsAppConfig != nil {
+		copied := WhatsAppConfigResponse{
+			PhoneNumberID:  strings.TrimSpace(i.WhatsAppConfig.PhoneNumberID),
+			WABAID:         strings.TrimSpace(i.WhatsAppConfig.WABAID),
+			APIVersion:     strings.TrimSpace(i.WhatsAppConfig.APIVersion),
+			HasAccessToken: i.WhatsAppConfig.HasAccessToken,
+			HasVerifyToken: i.WhatsAppConfig.HasVerifyToken,
+			HasAppSecret:   i.WhatsAppConfig.HasAppSecret,
+		}
+		waCfg = &copied
+	}
+
+	payload := safeInboxResponse{
+		UUID:             i.UUID,
+		Name:             i.Name,
+		Channel:          i.Channel,
+		Category:         i.Category,
+		FromAddress:      i.FromAddress,
+		FromNameTemplate: i.FromNameTemplate,
+		ReplyToAddress:   i.ReplyToAddress,
+		DeletedAt:        i.DeletedAt,
+		IsActive:         i.IsActive,
+		HasSecret:        i.HasSecret(),
+		WhatsAppConfig:   waCfg,
+		CreatedAt:        i.CreatedAt,
+		UpdatedAt:        i.UpdatedAt,
+	}
+
+	return json.Marshal(payload)
+}
+
+type encryptedWhatsAppConfig struct {
+	PhoneNumberID string `json:"phone_number_id"`
+	AccessToken   string `json:"access_token"`
+	VerifyToken   string `json:"verify_token"`
+	WABAID        string `json:"waba_id"`
+	APIVersion    string `json:"api_version"`
+	AppSecret     string `json:"app_secret"`
+}
+
+type safeInboxResponse struct {
+	UUID             string                  `json:"uuid"`
+	Name             string                  `json:"name"`
+	Channel          string                  `json:"channel"`
+	Category         string                  `json:"category"`
+	FromAddress      *string                 `json:"from_address"`
+	FromNameTemplate *string                 `json:"from_name_template"`
+	ReplyToAddress   *string                 `json:"reply_to_address"`
+	DeletedAt        *time.Time              `json:"deleted_at"`
+	IsActive         bool                    `json:"is_active"`
+	HasSecret        bool                    `json:"has_secret"`
+	WhatsAppConfig   *WhatsAppConfigResponse `json:"whatsapp_config,omitzero"`
+	CreatedAt        time.Time               `json:"created_at"`
+	UpdatedAt        time.Time               `json:"updated_at"`
 }

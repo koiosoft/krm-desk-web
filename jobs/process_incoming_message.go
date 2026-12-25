@@ -2,8 +2,11 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,9 +23,12 @@ import (
 	"app/ws"
 )
 
+const whatsAppMessagingWindowDuration = 24 * time.Hour
+
 // ProcessIncomingMessageJob persists an inbound message inside a tenant-only
-// RLS transaction, updates conversation state, and dispatches MessageReceived
-// and Reverb broadcasts after COMMIT.
+// RLS transaction, updates conversation state, atomically records pending
+// inbound media attachments, and dispatches downstream jobs and broadcasts
+// after COMMIT.
 type ProcessIncomingMessageJob struct {
 	TenantID          int64                 `json:"tenant_id"`
 	TenantUUID        string                `json:"tenant_uuid"`
@@ -37,6 +43,7 @@ type ProcessIncomingMessageJob struct {
 	ExternalMessageID *string               `json:"external_message_id,omitempty"`
 	Subject           *string               `json:"subject,omitempty"`
 	Body              string                `json:"body"`
+	EventTime         *time.Time            `json:"event_time,omitempty"`
 	ChannelMetadata   map[string]any        `json:"channel_metadata,omitempty"`
 }
 
@@ -48,6 +55,15 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 	extThreadID := normalizeOptionalString(j.ExternalThreadID)
 	extMessageID := normalizeOptionalString(j.ExternalMessageID)
 	subject := normalizeOptionalString(j.Subject)
+	attachment, hasAttachment := parseInboundAttachment(j.ChannelMetadata)
+
+	body := j.Body
+	if strings.TrimSpace(body) == "" {
+		if !hasAttachment {
+			return queue.Fail(errors.New("process incoming message: body is required"))
+		}
+		body = ""
+	}
 
 	if j.TenantID <= 0 {
 		return queue.Fail(errors.New("process incoming message: tenant_id must be positive"))
@@ -58,20 +74,26 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 	if j.InboxID <= 0 && inboxUUID == "" {
 		return queue.Fail(errors.New("process incoming message: inbox_id or inbox_uuid is required"))
 	}
-	if strings.TrimSpace(j.Body) == "" {
-		return queue.Fail(errors.New("process incoming message: body is required"))
-	}
 
-	callerInTx := db.InTransaction(ctx)
-	var (
-		inserted bool
-		received conversation.MessageReceived
-	)
-
-	err := (services.TenantContext{}).WithTenantOnlyTx(ctx, j.TenantID, func(txCtx context.Context) error {
+	return (services.TenantContext{}).WithTenantOnlyTx(ctx, j.TenantID, func(txCtx context.Context) error {
 		inbox, err := resolveTenantInbox(txCtx, j.TenantID, j.InboxID, inboxUUID)
 		if err != nil {
 			return err
+		}
+
+		isWhatsAppAttachment := hasAttachment && inbox.Channel == models.InboxChannelWhatsApp
+		if strings.TrimSpace(body) == "" && !isWhatsAppAttachment {
+			return queue.Fail(errors.New("process incoming message: body is required"))
+		}
+
+		if extMessageID != nil {
+			exists, err := lockAndCheckInboundMessageExists(txCtx, j.TenantID, inbox.ID, *extMessageID)
+			if err != nil {
+				return err
+			}
+			if exists {
+				return nil
+			}
 		}
 
 		conv, contact, err := j.resolveConversationAndContact(txCtx, inbox, convUUID, contactUUID, extThreadID, subject)
@@ -80,7 +102,9 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 		}
 
 		now := date.Now(txCtx)
-		msgUUID, createdAt, created, err := j.insertInboundMessage(txCtx, conv.ID, extMessageID, now)
+		eventTime := resolveInboundEventTime(j, now)
+
+		msgID, msgUUID, createdAt, created, err := j.insertInboundMessage(txCtx, conv.ID, body, extMessageID, now)
 		if err != nil {
 			return err
 		}
@@ -88,45 +112,77 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			return nil
 		}
 
-		updates := db.Values{"last_message_at": &now}
-		if conv.Status == models.ConversationStatusAbandoned {
-			updates["status"] = models.ConversationStatusOpen
-		}
-		if err := model.Update(txCtx, &conv, updates); err != nil {
-			return fmt.Errorf("process incoming message: update conversation: %w", err)
+		var (
+			downloadJob *DownloadWhatsAppMediaJob
+			createdAtt  *models.Attachment
+		)
+		if isWhatsAppAttachment {
+			extMediaID := attachment.ExternalMediaID
+			att := models.Attachment{
+				TenantID:         j.TenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   conv.ID,
+				MessageID:        msgID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "",
+				OriginalFilename: attachment.Filename,
+				MimeType:         attachment.MimeType,
+				SizeBytes:        0,
+				ExternalMediaID:  &extMediaID,
+				Status:           models.AttachmentStatusPending,
+			}
+			if err := model.Create(txCtx, &att); err != nil {
+				return fmt.Errorf("process incoming message: create attachment: %w", err)
+			}
+			createdAtt = &att
+
+			downloadJob = &DownloadWhatsAppMediaJob{
+				TenantID:        j.TenantID,
+				TenantUUID:      tenantUUID,
+				AttachmentID:    att.ID,
+				AttachmentUUID:  att.UUID,
+				InboxID:         inbox.ID,
+				InboxUUID:       inbox.UUID,
+				ConversationID:  conv.ID,
+				MessageID:       msgID,
+				ExternalMediaID: extMediaID,
+			}
 		}
 
-		received = conversation.MessageReceived{
-			TenantUUID:        tenantUUID,
-			ConversationUUID:  conv.UUID,
-			InboxUUID:         inbox.UUID,
-			ContactUUID:       contact.UUID,
-			MessageUUID:       msgUUID,
-			Channel:           inbox.Channel,
-			Direction:         models.MessageDirectionInbound,
-			SenderType:        models.MessageSenderTypeContact,
-			Body:              j.Body,
-			ExternalMessageID: extMessageID,
-			CreatedAt:         createdAt,
-		}
-		inserted = true
-
-		if callerInTx {
-			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-				return publishMessageReceived(afterCtx, received)
-			})
+		interactionType, messagingWindowExpiresAt, err := updateConversationOnInbound(txCtx, j.TenantID, conv, inbox, extThreadID, eventTime, now)
+		if err != nil {
+			return err
 		}
 
-		return nil
+		received := conversation.MessageReceived{
+			TenantUUID:               tenantUUID,
+			ConversationUUID:         conv.UUID,
+			InboxUUID:                inbox.UUID,
+			ContactUUID:              contact.UUID,
+			MessageUUID:              msgUUID,
+			Channel:                  inbox.Channel,
+			Direction:                models.MessageDirectionInbound,
+			SenderType:               models.MessageSenderTypeContact,
+			Body:                     body,
+			ExternalMessageID:        extMessageID,
+			InteractionType:          interactionType,
+			MessagingWindowExpiresAt: messagingWindowExpiresAt,
+			CreatedAt:                createdAt,
+		}
+		if createdAtt != nil {
+			received.Attachments = []conversation.Attachment{conversation.NewAttachment(*createdAtt)}
+		}
+
+		return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
+			if downloadJob != nil {
+				if _, dispatchErr := queue.Dispatch(afterCtx, *downloadJob); dispatchErr != nil {
+					return dispatchErr
+				}
+			}
+
+			return publishMessageReceived(afterCtx, received)
+		})
 	})
-	if err != nil {
-		return err
-	}
-	if !inserted || callerInTx {
-		return nil
-	}
-
-	return publishMessageReceived(ctx, received)
 }
 
 func (j ProcessIncomingMessageJob) resolveConversationAndContact(
@@ -159,7 +215,7 @@ func (j ProcessIncomingMessageJob) resolveConversationAndContact(
 		return models.Conversation{}, models.Contact{}, err
 	}
 
-	conv, found, err := findReopenableConversation(ctx, j.TenantID, inbox.ID, contact.ID, extThreadID)
+	conv, found, err := findReopenableConversation(ctx, j.TenantID, inbox, contact.ID, extThreadID)
 	if err != nil {
 		return models.Conversation{}, models.Contact{}, err
 	}
@@ -173,6 +229,7 @@ func (j ProcessIncomingMessageJob) resolveConversationAndContact(
 		InboxID:          inbox.ID,
 		ContactID:        contact.ID,
 		Status:           models.ConversationStatusOpen,
+		InteractionType:  defaultInteractionTypeForChannel(inbox.Channel),
 		Subject:          subject,
 		ExternalThreadID: extThreadID,
 		ChannelMetadata:  db.NewJSON(map[string]any{}),
@@ -229,9 +286,10 @@ func (j ProcessIncomingMessageJob) resolveOrCreateContact(ctx context.Context, c
 func (j ProcessIncomingMessageJob) insertInboundMessage(
 	ctx context.Context,
 	conversationID int64,
+	body string,
 	extMessageID *string,
 	now time.Time,
-) (string, time.Time, bool, error) {
+) (int64, string, time.Time, bool, error) {
 	msgUUID := str.UUID7()
 	metadata := j.ChannelMetadata
 	if metadata == nil {
@@ -260,7 +318,7 @@ func (j ProcessIncomingMessageJob) insertInboundMessage(
 			conversationID,
 			models.MessageDirectionInbound,
 			models.MessageSenderTypeContact,
-			j.Body,
+			body,
 			models.MessageDeliveryStatusSent,
 			*extMessageID,
 			db.NewJSON(metadata),
@@ -269,12 +327,12 @@ func (j ProcessIncomingMessageJob) insertInboundMessage(
 		)
 		if err != nil {
 			if db.IsNotFound(err) {
-				return "", time.Time{}, false, nil
+				return 0, "", time.Time{}, false, nil
 			}
-			return "", time.Time{}, false, fmt.Errorf("process incoming message: insert message: %w", err)
+			return 0, "", time.Time{}, false, fmt.Errorf("process incoming message: insert message: %w", err)
 		}
 
-		return inserted.UUID, inserted.CreatedAt, true, nil
+		return inserted.ID, inserted.UUID, inserted.CreatedAt, true, nil
 	}
 
 	msg := models.Message{
@@ -284,15 +342,97 @@ func (j ProcessIncomingMessageJob) insertInboundMessage(
 		Direction:       models.MessageDirectionInbound,
 		SenderType:      models.MessageSenderTypeContact,
 		SenderAgentID:   nil,
-		Body:            j.Body,
+		Body:            body,
 		DeliveryStatus:  models.MessageDeliveryStatusSent,
 		ChannelMetadata: db.NewJSON(metadata),
 	}
 	if err := model.Create(ctx, &msg); err != nil {
-		return "", time.Time{}, false, fmt.Errorf("process incoming message: create message: %w", err)
+		return 0, "", time.Time{}, false, fmt.Errorf("process incoming message: create message: %w", err)
 	}
 
-	return msg.UUID, msg.CreatedAt, true, nil
+	return msg.ID, msg.UUID, msg.CreatedAt, true, nil
+}
+
+// lockAndCheckInboundMessageExists serializes concurrent deliveries for the same
+// external message within a tenant/inbox and checks whether it was already persisted
+// across any conversation status (including resolved).
+func lockAndCheckInboundMessageExists(ctx context.Context, tenantID, inboxID int64, extMessageID string) (bool, error) {
+	lockKey := fmt.Sprintf("%d:%d:%s", tenantID, inboxID, extMessageID)
+	if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))", lockKey); err != nil {
+		return false, fmt.Errorf("process incoming message: acquire dedup lock: %w", err)
+	}
+
+	exists, err := db.SelectOne[bool](ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM messages m
+			INNER JOIN conversations c
+			        ON c.id = m.conversation_id
+			       AND c.tenant_id = m.tenant_id
+			WHERE m.tenant_id = ?
+			  AND c.inbox_id = ?
+			  AND m.external_message_id = ?
+		)
+	`, tenantID, inboxID, extMessageID)
+	if err != nil {
+		return false, fmt.Errorf("process incoming message: check existing external message: %w", err)
+	}
+
+	return exists, nil
+}
+
+func updateConversationOnInbound(
+	ctx context.Context,
+	tenantID int64,
+	conv models.Conversation,
+	inbox models.Inbox,
+	extThreadID *string,
+	eventTime time.Time,
+	now time.Time,
+) (string, *time.Time, error) {
+	if inbox.Channel != models.InboxChannelWhatsApp {
+		updates := db.Values{"last_message_at": &now}
+		if conv.Status == models.ConversationStatusAbandoned {
+			updates["status"] = models.ConversationStatusOpen
+		}
+		if err := model.Update(ctx, &conv, updates); err != nil {
+			return "", nil, fmt.Errorf("process incoming message: update conversation: %w", err)
+		}
+		return conv.InteractionType, conv.MessagingWindowExpiresAt, nil
+	}
+
+	var state struct {
+		InteractionType          string     `db:"interaction_type"`
+		MessagingWindowExpiresAt *time.Time `db:"messaging_window_expires_at"`
+	}
+	windowExpiresAt := eventTime.Add(whatsAppMessagingWindowDuration)
+	if err := db.SelectOneInto(ctx, &state, `
+		UPDATE conversations
+		SET last_message_at = ?,
+		    updated_at = ?,
+		    status = CASE WHEN status = ? THEN ? ELSE status END,
+		    interaction_type = ?,
+		    external_thread_id = COALESCE(external_thread_id, CAST(? AS TEXT)),
+		    messaging_window_expires_at = GREATEST(COALESCE(messaging_window_expires_at, ?), ?)
+		WHERE tenant_id = ?
+		  AND id = ?
+		RETURNING interaction_type, messaging_window_expires_at
+	`,
+		now,
+		now,
+		models.ConversationStatusAbandoned,
+		models.ConversationStatusOpen,
+		models.ConversationInteractionTypeDirectMessage,
+		extThreadID,
+		windowExpiresAt,
+		windowExpiresAt,
+		tenantID,
+		conv.ID,
+	); err != nil {
+		return "", nil, fmt.Errorf("process incoming message: update conversation: %w", err)
+	}
+
+	return state.InteractionType, state.MessagingWindowExpiresAt, nil
 }
 
 func resolveTenantInbox(ctx context.Context, tenantID, inboxID int64, inboxUUID string) (models.Inbox, error) {
@@ -359,27 +499,179 @@ func resolveTenantConversation(ctx context.Context, tenantID, conversationID int
 
 func findReopenableConversation(
 	ctx context.Context,
-	tenantID, inboxID, contactID int64,
+	tenantID int64,
+	inbox models.Inbox,
+	contactID int64,
 	extThreadID *string,
 ) (models.Conversation, bool, error) {
-	q := model.Query[models.Conversation]().
-		WhereEq("tenant_id", tenantID).
-		WhereEq("inbox_id", inboxID).
-		WhereEq("contact_id", contactID).
-		WhereIn("status", []string{models.ConversationStatusOpen, models.ConversationStatusAbandoned})
+	baseQuery := func() *model.Builder[models.Conversation] {
+		return model.Query[models.Conversation]().
+			WhereEq("tenant_id", tenantID).
+			WhereEq("inbox_id", inbox.ID).
+			WhereEq("contact_id", contactID).
+			WhereIn("status", []string{models.ConversationStatusOpen, models.ConversationStatusAbandoned})
+	}
+
+	q := baseQuery()
 	if extThreadID != nil {
 		q = q.WhereEq("external_thread_id", *extThreadID)
 	}
 
 	conv, err := q.OrderByDesc("id").First(ctx)
-	if err != nil {
-		if db.IsNotFound(err) {
-			return models.Conversation{}, false, nil
-		}
+	if err == nil {
+		return conv, true, nil
+	}
+	if !db.IsNotFound(err) {
 		return models.Conversation{}, false, fmt.Errorf("process incoming message: find conversation: %w", err)
 	}
 
-	return conv, true, nil
+	if extThreadID != nil && inbox.Channel == models.InboxChannelWhatsApp {
+		fallback, fallbackErr := baseQuery().
+			WhereNull("external_thread_id").
+			OrderByDesc("id").
+			First(ctx)
+		if fallbackErr == nil {
+			return fallback, true, nil
+		}
+		if !db.IsNotFound(fallbackErr) {
+			return models.Conversation{}, false, fmt.Errorf("process incoming message: find conversation: %w", fallbackErr)
+		}
+	}
+
+	return models.Conversation{}, false, nil
+}
+
+func defaultInteractionTypeForChannel(channel string) string {
+	switch channel {
+	case models.InboxChannelEmail:
+		return models.ConversationInteractionTypeEmail
+	case models.InboxChannelLivechat:
+		return models.ConversationInteractionTypeLivechat
+	default:
+		return models.ConversationInteractionTypeDirectMessage
+	}
+}
+
+type inboundAttachment struct {
+	ExternalMediaID string
+	MimeType        string
+	Filename        string
+}
+
+func parseInboundAttachment(metadata map[string]any) (inboundAttachment, bool) {
+	if len(metadata) == 0 {
+		return inboundAttachment{}, false
+	}
+
+	mediaID := stringFromMetadata(metadata, "whatsapp_media_id")
+	if mediaID == "" {
+		return inboundAttachment{}, false
+	}
+
+	msgType := strings.ToLower(stringFromMetadata(metadata, "message_type"))
+	switch msgType {
+	case "", "image", "audio", "video", "document":
+	default:
+		return inboundAttachment{}, false
+	}
+
+	mimeType := normalizeAttachmentMimeType(stringFromMetadata(metadata, "whatsapp_media_mime_type"))
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	filename := services.SanitizeAttachmentFilename(stringFromMetadata(metadata, "whatsapp_media_filename"))
+
+	return inboundAttachment{
+		ExternalMediaID: mediaID,
+		MimeType:        mimeType,
+		Filename:        filename,
+	}, true
+}
+
+func stringFromMetadata(metadata map[string]any, key string) string {
+	raw, ok := metadata[key]
+	if !ok || raw == nil {
+		return ""
+	}
+
+	val, ok := raw.(string)
+	if !ok {
+		return ""
+	}
+
+	return strings.TrimSpace(val)
+}
+
+func normalizeAttachmentMimeType(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+
+	if mediaType, _, err := mime.ParseMediaType(trimmed); err == nil {
+		return strings.ToLower(strings.TrimSpace(mediaType))
+	}
+
+	if semi := strings.IndexByte(trimmed, ';'); semi >= 0 {
+		trimmed = trimmed[:semi]
+	}
+
+	return strings.ToLower(strings.TrimSpace(trimmed))
+}
+
+func resolveInboundEventTime(j ProcessIncomingMessageJob, fallback time.Time) time.Time {
+	if j.EventTime != nil && !j.EventTime.IsZero() {
+		return j.EventTime.UTC()
+	}
+
+	if len(j.ChannelMetadata) > 0 {
+		if raw, ok := j.ChannelMetadata["timestamp"]; ok && raw != nil {
+			if parsed, ok := parseMetadataTimestamp(raw); ok {
+				return parsed
+			}
+		}
+	}
+
+	return fallback.UTC()
+}
+
+func parseMetadataTimestamp(raw any) (time.Time, bool) {
+	switch v := raw.(type) {
+	case time.Time:
+		if !v.IsZero() {
+			return v.UTC(), true
+		}
+	case int64:
+		if v > 0 {
+			return time.Unix(v, 0).UTC(), true
+		}
+	case int:
+		if v > 0 {
+			return time.Unix(int64(v), 0).UTC(), true
+		}
+	case float64:
+		if v > 0 {
+			return time.Unix(int64(v), 0).UTC(), true
+		}
+	case json.Number:
+		if sec, err := v.Int64(); err == nil && sec > 0 {
+			return time.Unix(sec, 0).UTC(), true
+		}
+	case string:
+		trimmed := strings.TrimSpace(v)
+		if trimmed == "" {
+			return time.Time{}, false
+		}
+		if sec, err := strconv.ParseInt(trimmed, 10, 64); err == nil && sec > 0 {
+			return time.Unix(sec, 0).UTC(), true
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, trimmed); err == nil && !parsed.IsZero() {
+			return parsed.UTC(), true
+		}
+	}
+
+	return time.Time{}, false
 }
 
 func publishMessageReceived(ctx context.Context, received conversation.MessageReceived) error {

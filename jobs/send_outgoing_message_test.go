@@ -1,9 +1,13 @@
 package jobs_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"strings"
@@ -17,6 +21,7 @@ import (
 	"go.laravel.com/broadcasttest"
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/db/postgres"
 	"go.laravel.com/eventtest"
@@ -122,12 +127,19 @@ func seedOutgoingJobFixture(t *testing.T, ctx context.Context, slug, channel str
 			return err
 		}
 
+		var windowExpiresAt *time.Time
+		if channel == models.InboxChannelWhatsApp {
+			exp := date.Now(txCtx).Add(24 * time.Hour)
+			windowExpiresAt = &exp
+		}
+
 		conv = models.Conversation{
-			TenantID:  tenantRow.ID,
-			UUID:      fmt.Sprintf("70000000-0000-4000-8000-%012d", tenantRow.ID),
-			InboxID:   inb.ID,
-			ContactID: contact.ID,
-			Status:    models.ConversationStatusOpen,
+			TenantID:                 tenantRow.ID,
+			UUID:                     fmt.Sprintf("70000000-0000-4000-8000-%012d", tenantRow.ID),
+			InboxID:                  inb.ID,
+			ContactID:                contact.ID,
+			Status:                   models.ConversationStatusOpen,
+			MessagingWindowExpiresAt: windowExpiresAt,
 		}
 		return model.Create(txCtx, &conv)
 	}); err != nil {
@@ -696,4 +708,573 @@ func createJobsIsolatedDatabase(t *testing.T, adminURL string) string {
 	})
 
 	return isolatedURL
+}
+
+func TestSendOutgoingMessageJobWithRealWhatsAppDriverSendsTextAndSingleAttachment(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_KEY": appKey,
+	}))
+	ctx := client.Context()
+
+	cfg := inbox.Config{
+		"phone_number_id": "44556677",
+		"access_token":    "EAA-job-access-token-123",
+		"verify_token":    "job-verify-token-456",
+		"api_version":     "v21.0",
+		"app_secret":      "job-app-secret-789",
+	}
+	fix, _ := seedOutgoingJobFixture(t, ctx, "wa-job-ok", models.InboxChannelWhatsApp, cfg)
+	phone := "5215551112233"
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &fix.contact, db.Values{"phone": phone})
+	}); err != nil {
+		t.Fatalf("update contact phone: %v", err)
+	}
+
+	storage, err := services.NewLocalMediaStorage(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewLocalMediaStorage error = %v", err)
+	}
+	pngBytes := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x33}, 48)...)
+	attUUID := "91000000-0000-4000-8000-000000000001"
+	storagePath := fmt.Sprintf("tenants/%d/conversations/%d/%s.png", fix.tenantID, fix.conv.ID, attUUID)
+	if err := storage.Save(ctx, storagePath, bytes.NewReader(pngBytes)); err != nil {
+		t.Fatalf("storage.Save error = %v", err)
+	}
+
+	var calls []string
+	var seq atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v21.0/44556677/media":
+			_, _ = w.Write([]byte(`{"id":"wa-uploaded-media-888"}`))
+		case "/v21.0/44556677/messages":
+			idx := seq.Add(1)
+			_, _ = fmt.Fprintf(w, `{"messaging_product":"whatsapp","messages":[{"id":"wamid.real.%d"}]}`, idx)
+		default:
+			t.Fatalf("unexpected WhatsApp request: %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	reg := inbox.NewRegistry()
+	if err := reg.Register(inbox.NewWhatsAppDriver(
+		inbox.WithWhatsAppHTTPClient(server.Client()),
+		inbox.WithWhatsAppBaseURL(server.URL),
+		inbox.WithWhatsAppMediaStorage(storage),
+	)); err != nil {
+		t.Fatalf("register WhatsAppDriver: %v", err)
+	}
+	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	textMsg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Hello via WhatsApp")
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fix.tenantID,
+		TenantUUID: fix.tenantUUID,
+		MessageID:  textMsg.ID,
+	}).AssertSucceeded()
+
+	attMsg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Receipt photo")
+	var attRow models.Attachment
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		attRow = models.Attachment{
+			TenantID:         fix.tenantID,
+			UUID:             attUUID,
+			ConversationID:   fix.conv.ID,
+			MessageID:        attMsg.ID,
+			StorageDisk:      models.AttachmentStorageDiskLocal,
+			StoragePath:      storagePath,
+			OriginalFilename: "receipt.png",
+			MimeType:         "image/png",
+			SizeBytes:        int64(len(pngBytes)),
+			Status:           models.AttachmentStatusReady,
+		}
+		return model.Create(txCtx, &attRow)
+	}); err != nil {
+		t.Fatalf("create attachment row: %v", err)
+	}
+
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fix.tenantID,
+		TenantUUID: fix.tenantUUID,
+		MessageID:  attMsg.ID,
+	}).AssertSucceeded()
+
+	wantCalls := []string{
+		"POST /v21.0/44556677/messages",
+		"POST /v21.0/44556677/media",
+		"POST /v21.0/44556677/messages",
+	}
+	if strings.Join(calls, ",") != strings.Join(wantCalls, ",") {
+		t.Fatalf("calls = %v, want %v", calls, wantCalls)
+	}
+
+	var updatedText, updatedAttMsg models.Message
+	var updatedAtt models.Attachment
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		updatedText, err = model.Query[models.Message]().WhereEq("id", textMsg.ID).First(txCtx)
+		if err != nil {
+			return err
+		}
+		updatedAttMsg, err = model.Query[models.Message]().WhereEq("id", attMsg.ID).First(txCtx)
+		if err != nil {
+			return err
+		}
+		updatedAtt, err = model.Query[models.Attachment]().WhereEq("id", attRow.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload persisted rows: %v", err)
+	}
+
+	if updatedText.DeliveryStatus != models.MessageDeliveryStatusSent || updatedText.ExternalMessageID == nil || *updatedText.ExternalMessageID != "wamid.real.1" {
+		t.Fatalf("unexpected text message result: status=%q wamid=%v", updatedText.DeliveryStatus, updatedText.ExternalMessageID)
+	}
+	if updatedAttMsg.DeliveryStatus != models.MessageDeliveryStatusSent || updatedAttMsg.ExternalMessageID == nil || *updatedAttMsg.ExternalMessageID != "wamid.real.2" {
+		t.Fatalf("unexpected attachment message result: status=%q wamid=%v", updatedAttMsg.DeliveryStatus, updatedAttMsg.ExternalMessageID)
+	}
+	if updatedAtt.ExternalMediaID == nil || *updatedAtt.ExternalMediaID != "wa-uploaded-media-888" {
+		t.Fatalf("attachment external_media_id = %v, want wa-uploaded-media-888", updatedAtt.ExternalMediaID)
+	}
+
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](2)
+	dispatched.AssertDispatched(func(ev conversation.MessageSent) bool {
+		return ev.MessageUUID == attMsg.UUID &&
+			ev.InteractionType == fix.conv.InteractionType &&
+			ev.MessagingWindowExpiresAt != nil &&
+			len(ev.Attachments) == 1 &&
+			ev.Attachments[0].UUID == attUUID &&
+			ev.Attachments[0].OriginalFilename == "receipt.png" &&
+			ev.Attachments[0].MimeType == "image/png" &&
+			ev.Attachments[0].ExternalMediaID != nil &&
+			*ev.Attachments[0].ExternalMediaID == "wa-uploaded-media-888" &&
+			ev.Attachments[0].Status == models.AttachmentStatusReady
+	})
+
+	broadcasts.AssertBroadcastedTimes[ws.MessageSent](2)
+	broadcasts.AssertBroadcasted(func(ev ws.MessageSent, b broadcasttest.Broadcast) bool {
+		if ev.MessageUUID != attMsg.UUID {
+			return false
+		}
+		raw := string(b.Data)
+		if strings.Contains(raw, storagePath) {
+			t.Fatalf("ws.MessageSent leaked storage_path: %s", raw)
+		}
+		return b.Queued &&
+			ev.InteractionType == fix.conv.InteractionType &&
+			ev.MessagingWindowExpiresAt != nil &&
+			len(ev.Attachments) == 1 &&
+			ev.Attachments[0].UUID == attUUID &&
+			ev.Attachments[0].ExternalMediaID != nil &&
+			*ev.Attachments[0].ExternalMediaID == "wa-uploaded-media-888"
+	})
+}
+
+func TestSendOutgoingMessageJobWithRealWhatsAppDriverSanitizesCredentialsInLastError(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_KEY": appKey,
+	}))
+	ctx := client.Context()
+
+	const (
+		accessToken = "EAA-job-leak-access-token-111"
+		verifyToken = "job-leak-verify-token-222"
+		appSecret   = "job-leak-app-secret-333"
+	)
+
+	cfg := inbox.Config{
+		"phone_number_id": "11223344",
+		"access_token":    accessToken,
+		"verify_token":    verifyToken,
+		"app_secret":      appSecret,
+	}
+	fix, webhookSecret := seedOutgoingJobFixture(t, ctx, "wa-job-fail", models.InboxChannelWhatsApp, cfg)
+	phone := "5215553334444"
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &fix.contact, db.Values{"phone": phone})
+	}); err != nil {
+		t.Fatalf("update contact phone: %v", err)
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]any{
+				"message": "Auth failed access_token=" + accessToken + " app_secret=" + appSecret + " webhook_secret=" + webhookSecret,
+				"type":    "OAuthException",
+				"code":    190,
+			},
+		})
+	}))
+	defer server.Close()
+
+	reg := inbox.NewRegistry()
+	if err := reg.Register(inbox.NewWhatsAppDriver(
+		inbox.WithWhatsAppHTTPClient(server.Client()),
+		inbox.WithWhatsAppBaseURL(server.URL),
+	)); err != nil {
+		t.Fatalf("register WhatsAppDriver: %v", err)
+	}
+	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+	msg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Should fail safely")
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fix.tenantID,
+		TenantUUID: fix.tenantUUID,
+		MessageID:  msg.ID,
+	}).AssertFailed()
+
+	var updated models.Message
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		updated, err = model.Query[models.Message]().WhereEq("id", msg.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload failed message: %v", err)
+	}
+
+	if updated.DeliveryStatus != models.MessageDeliveryStatusFailed {
+		t.Fatalf("delivery_status = %q, want failed", updated.DeliveryStatus)
+	}
+	if updated.ExternalMessageID != nil {
+		t.Fatalf("external_message_id = %v, want nil", *updated.ExternalMessageID)
+	}
+	if updated.LastError == nil || *updated.LastError == "" {
+		t.Fatal("expected sanitized last_error to be populated")
+	}
+
+	for _, secret := range []string{
+		accessToken,
+		verifyToken,
+		appSecret,
+		webhookSecret,
+		fix.inbox.EncryptedConfig,
+		fix.inbox.WebhookSecret,
+	} {
+		if strings.Contains(*updated.LastError, secret) {
+			t.Fatalf("last_error leaked secret %q: %q", secret, *updated.LastError)
+		}
+	}
+	if !strings.Contains(*updated.LastError, "OAuthException") {
+		t.Fatalf("expected non-secret diagnostic details preserved in last_error, got %q", *updated.LastError)
+	}
+}
+
+func TestSendOutgoingMessageJobWhatsApp24HourWindowValidation(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	fixWA, _ := seedOutgoingJobFixture(t, ctx, "wa-window", models.InboxChannelWhatsApp, nil)
+	fixEmail, _ := seedOutgoingJobFixture(t, ctx, "email-window", models.InboxChannelEmail, nil)
+
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	reg := inbox.NewRegistry()
+	var driverCalls int
+	for _, ch := range []string{models.InboxChannelWhatsApp, models.InboxChannelEmail} {
+		channel := ch
+		if err := reg.Register(stubTestDriver{
+			channel: channel,
+			sendFn: func(_ context.Context, _ inbox.OutboundMessage) (inbox.SendResult, error) {
+				driverCalls++
+				extID := "ext-" + channel
+				return inbox.SendResult{Channel: channel, ExternalMessageID: &extID}, nil
+			},
+		}); err != nil {
+			t.Fatalf("register driver %s: %v", channel, err)
+		}
+	}
+	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+	setWindow := func(tenantID, convID int64, expiresAt *time.Time) {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, tenantID, func(txCtx context.Context) error {
+			_, err := db.Table("conversations").
+				WhereEq("tenant_id", tenantID).
+				WhereEq("id", convID).
+				Update(txCtx, db.Values{"messaging_window_expires_at": expiresAt})
+			return err
+		}); err != nil {
+			t.Fatalf("update messaging_window_expires_at: %v", err)
+		}
+	}
+
+	now := date.Now(ctx)
+	past := now.Add(-time.Minute)
+	exact := now
+	future := now.Add(time.Minute)
+
+	for _, tc := range []struct {
+		name      string
+		expiresAt *time.Time
+	}{
+		{name: "past", expiresAt: &past},
+		{name: "exact_boundary", expiresAt: &exact},
+		{name: "missing_nil", expiresAt: nil},
+	} {
+		setWindow(fixWA.tenantID, fixWA.conv.ID, tc.expiresAt)
+		msg := createOutboundMessage(t, ctx, fixWA, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fixWA.agent.ID, "Blocked "+tc.name)
+
+		client.Attempt(jobs.SendOutgoingMessageJob{
+			TenantID:   fixWA.tenantID,
+			TenantUUID: fixWA.tenantUUID,
+			MessageID:  msg.ID,
+		}).AssertFailed()
+
+		var updated models.Message
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fixWA.tenantID, func(txCtx context.Context) error {
+			var err error
+			updated, err = model.Query[models.Message]().WhereEq("id", msg.ID).First(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("%s: reload message: %v", tc.name, err)
+		}
+
+		if updated.DeliveryStatus != models.MessageDeliveryStatusFailed {
+			t.Fatalf("%s: delivery_status = %q, want failed", tc.name, updated.DeliveryStatus)
+		}
+		if updated.Attempts != 1 {
+			t.Fatalf("%s: attempts = %d, want 1", tc.name, updated.Attempts)
+		}
+		if updated.LastError == nil || *updated.LastError != "WhatsApp 24-hour messaging window has expired" {
+			t.Fatalf("%s: last_error = %v, want %q", tc.name, updated.LastError, "WhatsApp 24-hour messaging window has expired")
+		}
+	}
+
+	if driverCalls != 0 {
+		t.Fatalf("expected 0 driver calls when WhatsApp window expired, got %d", driverCalls)
+	}
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
+	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
+
+	// Internal notes are allowed on a WhatsApp conversation with an expired window and
+	// are never mutated or failed by SendOutgoingMessageJob.
+	setWindow(fixWA.tenantID, fixWA.conv.ID, &past)
+	var note models.Message
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fixWA.tenantID, func(txCtx context.Context) error {
+		note = models.Message{
+			TenantID:       fixWA.tenantID,
+			UUID:           "92000000-0000-4000-8000-000000000001",
+			ConversationID: fixWA.conv.ID,
+			Direction:      models.MessageDirectionInternalNote,
+			SenderType:     models.MessageSenderTypeAgent,
+			SenderAgentID:  &fixWA.agent.ID,
+			Body:           "Note during expired window",
+			DeliveryStatus: models.MessageDeliveryStatusSent,
+		}
+		return model.Create(txCtx, &note)
+	}); err != nil {
+		t.Fatalf("create internal note: %v", err)
+	}
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fixWA.tenantID,
+		TenantUUID: fixWA.tenantUUID,
+		MessageID:  note.ID,
+	}).AssertFailed()
+	var reloadedNote models.Message
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fixWA.tenantID, func(txCtx context.Context) error {
+		var err error
+		reloadedNote, err = model.Query[models.Message]().WhereEq("id", note.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload internal note: %v", err)
+	}
+	if reloadedNote.DeliveryStatus != models.MessageDeliveryStatusSent || reloadedNote.LastError != nil {
+		t.Fatalf("internal_note unexpectedly mutated: status=%q last_error=%v", reloadedNote.DeliveryStatus, reloadedNote.LastError)
+	}
+
+	// Non-WhatsApp channels are unaffected by WhatsApp 24-hour window validation.
+	setWindow(fixEmail.tenantID, fixEmail.conv.ID, &past)
+	emailMsg := createOutboundMessage(t, ctx, fixEmail, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fixEmail.agent.ID, "Email reply")
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fixEmail.tenantID,
+		TenantUUID: fixEmail.tenantUUID,
+		MessageID:  emailMsg.ID,
+	}).AssertSucceeded()
+	if driverCalls != 1 {
+		t.Fatalf("expected email driver call = 1, got %d", driverCalls)
+	}
+
+	// Active WhatsApp window succeeds.
+	setWindow(fixWA.tenantID, fixWA.conv.ID, &future)
+	openMsg := createOutboundMessage(t, ctx, fixWA, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fixWA.agent.ID, "Within window")
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fixWA.tenantID,
+		TenantUUID: fixWA.tenantUUID,
+		MessageID:  openMsg.ID,
+	}).AssertSucceeded()
+	if driverCalls != 2 {
+		t.Fatalf("expected WhatsApp driver call = 2, got %d", driverCalls)
+	}
+
+	// Outer transaction rollback suppresses AfterCommit events on expired window failures.
+	setWindow(fixWA.tenantID, fixWA.conv.ID, &past)
+	rollbackMsg := createOutboundMessage(t, ctx, fixWA, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fixWA.agent.ID, "Rollback expired")
+	err := db.Transaction(ctx, func(txCtx context.Context) error {
+		_ = (jobs.SendOutgoingMessageJob{
+			TenantID:   fixWA.tenantID,
+			TenantUUID: fixWA.tenantUUID,
+			MessageID:  rollbackMsg.ID,
+		}).Handle(txCtx)
+		return errors.New("abort outer tx")
+	})
+	if err == nil {
+		t.Fatal("expected outer transaction abort error")
+	}
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](5)
+	broadcasts.AssertBroadcastedTimes[ws.MessageSent](5)
+}
+
+func TestSendOutgoingMessageJobSanitizesInternalIdentifiersAndRejectsUnreadyAttachment(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_KEY": appKey,
+	}))
+	ctx := client.Context()
+
+	const (
+		accessToken = "EAA-internal-leak-token-555"
+		appSecret   = "app-secret-internal-666"
+	)
+	cfg := inbox.Config{
+		"phone_number_id": "99887766",
+		"access_token":    accessToken,
+		"app_secret":      appSecret,
+	}
+	fix, webhookSecret := seedOutgoingJobFixture(t, ctx, "wa-internal-id", models.InboxChannelWhatsApp, cfg)
+	phone := "5215557778899"
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &fix.contact, db.Values{"phone": phone})
+	}); err != nil {
+		t.Fatalf("update contact phone: %v", err)
+	}
+
+	// Non-ready attachment fails cleanly without hitting WhatsApp Cloud API endpoints.
+	var httpCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+
+	reg := inbox.NewRegistry()
+	if err := reg.Register(inbox.NewWhatsAppDriver(
+		inbox.WithWhatsAppHTTPClient(server.Client()),
+		inbox.WithWhatsAppBaseURL(server.URL),
+	)); err != nil {
+		t.Fatalf("register WhatsAppDriver: %v", err)
+	}
+	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+	pendingAttMsg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Unready media")
+	storagePath := fmt.Sprintf("tenants/%d/conversations/%d/93000000-0000-4000-8000-000000000001.png", fix.tenantID, fix.conv.ID)
+	var attRow models.Attachment
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		attRow = models.Attachment{
+			TenantID:         fix.tenantID,
+			UUID:             "93000000-0000-4000-8000-000000000001",
+			ConversationID:   fix.conv.ID,
+			MessageID:        pendingAttMsg.ID,
+			StorageDisk:      models.AttachmentStorageDiskLocal,
+			StoragePath:      storagePath,
+			OriginalFilename: "pending.png",
+			MimeType:         "image/png",
+			SizeBytes:        128,
+			Status:           models.AttachmentStatusPending,
+		}
+		return model.Create(txCtx, &attRow)
+	}); err != nil {
+		t.Fatalf("create pending attachment: %v", err)
+	}
+
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fix.tenantID,
+		TenantUUID: fix.tenantUUID,
+		MessageID:  pendingAttMsg.ID,
+	}).AssertFailed()
+	if httpCalls.Load() != 0 {
+		t.Fatalf("expected 0 HTTP calls for non-ready attachment, got %d", httpCalls.Load())
+	}
+
+	// Internal identifiers and storage paths in driver errors must be redacted.
+	stubReg := inbox.NewRegistry()
+	if err := stubReg.Register(stubTestDriver{
+		channel: models.InboxChannelWhatsApp,
+		sendFn: func(_ context.Context, _ inbox.OutboundMessage) (inbox.SendResult, error) {
+			return inbox.SendResult{}, fmt.Errorf(
+				"delivery error tenant_id=%d inbox_id=%d conversation_id=%d message_id=%d contact_id=%d attachment_id=%d custom_path=custom/private/path/secret-file.png "+
+					`{"tenant_id":%d,"storage_path":%q,"access_token":%q,"app_secret":%q,"webhook_secret":%q,"encrypted_config":%q}`,
+				fix.tenantID, fix.inbox.ID, fix.conv.ID, pendingAttMsg.ID, fix.contact.ID, attRow.ID,
+				fix.tenantID, storagePath, accessToken, appSecret, webhookSecret, fix.inbox.EncryptedConfig,
+			)
+		},
+	}); err != nil {
+		t.Fatalf("register stub driver: %v", err)
+	}
+	t.Cleanup(jobs.WithChannelDriverRegistry(stubReg))
+
+	leakMsg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Check redaction")
+	leakStoragePath := "custom/private/path/secret-file.png"
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		leakAtt := models.Attachment{
+			TenantID:         fix.tenantID,
+			UUID:             "93000000-0000-4000-8000-000000000002",
+			ConversationID:   fix.conv.ID,
+			MessageID:        leakMsg.ID,
+			StorageDisk:      models.AttachmentStorageDiskLocal,
+			StoragePath:      leakStoragePath,
+			OriginalFilename: "leak.png",
+			MimeType:         "image/png",
+			SizeBytes:        64,
+			Status:           models.AttachmentStatusReady,
+		}
+		return model.Create(txCtx, &leakAtt)
+	}); err != nil {
+		t.Fatalf("create leak attachment: %v", err)
+	}
+	client.Attempt(jobs.SendOutgoingMessageJob{
+		TenantID:   fix.tenantID,
+		TenantUUID: fix.tenantUUID,
+		MessageID:  leakMsg.ID,
+	}).AssertFailed()
+
+	var updated models.Message
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		updated, err = model.Query[models.Message]().WhereEq("id", leakMsg.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload failed message: %v", err)
+	}
+	if updated.LastError == nil || *updated.LastError == "" {
+		t.Fatal("expected sanitized last_error")
+	}
+
+	for _, forbidden := range []string{
+		accessToken,
+		appSecret,
+		webhookSecret,
+		fix.inbox.EncryptedConfig,
+		storagePath,
+		leakStoragePath,
+		fmt.Sprintf("tenant_id=%d", fix.tenantID),
+		fmt.Sprintf("inbox_id=%d", fix.inbox.ID),
+		fmt.Sprintf("conversation_id=%d", fix.conv.ID),
+		fmt.Sprintf("message_id=%d", pendingAttMsg.ID),
+		fmt.Sprintf("contact_id=%d", fix.contact.ID),
+		fmt.Sprintf("attachment_id=%d", attRow.ID),
+		fmt.Sprintf(`"tenant_id":%d`, fix.tenantID),
+	} {
+		if strings.Contains(*updated.LastError, forbidden) {
+			t.Fatalf("last_error leaked %q: %q", forbidden, *updated.LastError)
+		}
+	}
 }

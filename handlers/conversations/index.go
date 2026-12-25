@@ -98,33 +98,49 @@ type AgentProp struct {
 
 // ConversationProp represents a sanitized conversation list item.
 type ConversationProp struct {
-	UUID             string                `json:"uuid"`
-	Status           string                `json:"status"`
-	Subject          *string               `json:"subject"`
-	ExternalThreadID *string               `json:"external_thread_id"`
-	ChannelMetadata  map[string]any        `json:"channel_metadata"`
-	LastMessageAt    *time.Time            `json:"last_message_at"`
-	CreatedAt        time.Time             `json:"created_at"`
-	UpdatedAt        time.Time             `json:"updated_at"`
-	Inbox            ConversationInboxProp `json:"inbox"`
-	Contact          ContactProp           `json:"contact"`
-	AssignedAgent    *AgentProp            `json:"assigned_agent"`
+	UUID                     string                `json:"uuid"`
+	Status                   string                `json:"status"`
+	InteractionType          string                `json:"interaction_type"`
+	MessagingWindowExpiresAt *string               `json:"messaging_window_expires_at"`
+	Subject                  *string               `json:"subject"`
+	ExternalThreadID         *string               `json:"external_thread_id"`
+	ChannelMetadata          map[string]any        `json:"channel_metadata"`
+	LastMessageAt            *time.Time            `json:"last_message_at"`
+	CreatedAt                time.Time             `json:"created_at"`
+	UpdatedAt                time.Time             `json:"updated_at"`
+	Inbox                    ConversationInboxProp `json:"inbox"`
+	Contact                  ContactProp           `json:"contact"`
+	AssignedAgent            *AgentProp            `json:"assigned_agent"`
+}
+
+// AttachmentProp represents a sanitized message attachment summary without
+// internal IDs, storage paths, or unsafe last_error values.
+type AttachmentProp struct {
+	UUID             string    `json:"uuid"`
+	OriginalFilename string    `json:"original_filename"`
+	MimeType         string    `json:"mime_type"`
+	SizeBytes        int64     `json:"size_bytes"`
+	ExternalMediaID  *string   `json:"external_media_id"`
+	Status           string    `json:"status"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 // MessageProp represents a sanitized message within a selected conversation.
 type MessageProp struct {
-	UUID              string         `json:"uuid"`
-	Direction         string         `json:"direction"`
-	SenderType        string         `json:"sender_type"`
-	SenderAgent       *AgentProp     `json:"sender_agent"`
-	Body              string         `json:"body"`
-	DeliveryStatus    string         `json:"delivery_status"`
-	ExternalMessageID *string        `json:"external_message_id"`
-	ChannelMetadata   map[string]any `json:"channel_metadata"`
-	Attempts          int64          `json:"attempts"`
-	LastError         *string        `json:"last_error"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
+	UUID              string           `json:"uuid"`
+	Direction         string           `json:"direction"`
+	SenderType        string           `json:"sender_type"`
+	SenderAgent       *AgentProp       `json:"sender_agent"`
+	Body              string           `json:"body"`
+	DeliveryStatus    string           `json:"delivery_status"`
+	ExternalMessageID *string          `json:"external_message_id"`
+	ChannelMetadata   map[string]any   `json:"channel_metadata"`
+	Attempts          int64            `json:"attempts"`
+	LastError         *string          `json:"last_error"`
+	Attachments       []AttachmentProp `json:"attachments"`
+	CreatedAt         time.Time        `json:"created_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
 }
 
 // ConversationDetailProp represents the selected conversation and its ordered messages.
@@ -144,30 +160,32 @@ type tenantRow struct {
 }
 
 type conversationRow struct {
-	ID                int64                   `db:"id"`
-	UUID              string                  `db:"uuid"`
-	Status            string                  `db:"status"`
-	Subject           *string                 `db:"subject"`
-	ExternalThreadID  *string                 `db:"external_thread_id"`
-	ChannelMetadata   db.JSON[map[string]any] `db:"channel_metadata"`
-	LastMessageAt     *time.Time              `db:"last_message_at"`
-	CreatedAt         time.Time               `db:"created_at"`
-	UpdatedAt         time.Time               `db:"updated_at"`
-	InboxUUID         string                  `db:"inbox_uuid"`
-	InboxName         string                  `db:"inbox_name"`
-	InboxChannel      string                  `db:"inbox_channel"`
-	InboxCategory     string                  `db:"inbox_category"`
-	InboxIsActive     bool                    `db:"inbox_is_active"`
-	InboxDeletedAt    *time.Time              `db:"inbox_deleted_at"`
-	ContactUUID       string                  `db:"contact_uuid"`
-	ContactName       string                  `db:"contact_name"`
-	ContactEmail      *string                 `db:"contact_email"`
-	ContactPhone      *string                 `db:"contact_phone"`
-	ContactExternalID *string                 `db:"contact_external_id"`
-	AgentUUID         *string                 `db:"agent_uuid"`
-	AgentKind         *string                 `db:"agent_kind"`
-	AgentDisplayName  *string                 `db:"agent_display_name"`
-	AgentIsActive     *bool                   `db:"agent_is_active"`
+	ID                       int64                   `db:"id"`
+	UUID                     string                  `db:"uuid"`
+	Status                   string                  `db:"status"`
+	InteractionType          string                  `db:"interaction_type"`
+	MessagingWindowExpiresAt *time.Time              `db:"messaging_window_expires_at"`
+	Subject                  *string                 `db:"subject"`
+	ExternalThreadID         *string                 `db:"external_thread_id"`
+	ChannelMetadata          db.JSON[map[string]any] `db:"channel_metadata"`
+	LastMessageAt            *time.Time              `db:"last_message_at"`
+	CreatedAt                time.Time               `db:"created_at"`
+	UpdatedAt                time.Time               `db:"updated_at"`
+	InboxUUID                string                  `db:"inbox_uuid"`
+	InboxName                string                  `db:"inbox_name"`
+	InboxChannel             string                  `db:"inbox_channel"`
+	InboxCategory            string                  `db:"inbox_category"`
+	InboxIsActive            bool                    `db:"inbox_is_active"`
+	InboxDeletedAt           *time.Time              `db:"inbox_deleted_at"`
+	ContactUUID              string                  `db:"contact_uuid"`
+	ContactName              string                  `db:"contact_name"`
+	ContactEmail             *string                 `db:"contact_email"`
+	ContactPhone             *string                 `db:"contact_phone"`
+	ContactExternalID        *string                 `db:"contact_external_id"`
+	AgentUUID                *string                 `db:"agent_uuid"`
+	AgentKind                *string                 `db:"agent_kind"`
+	AgentDisplayName         *string                 `db:"agent_display_name"`
+	AgentIsActive            *bool                   `db:"agent_is_active"`
 }
 
 type inboxRow struct {
@@ -195,6 +213,7 @@ type contactRow struct {
 }
 
 type messageRow struct {
+	ID                int64                   `db:"id"`
 	UUID              string                  `db:"uuid"`
 	Direction         string                  `db:"direction"`
 	SenderType        string                  `db:"sender_type"`
@@ -210,6 +229,18 @@ type messageRow struct {
 	AgentKind         *string                 `db:"agent_kind"`
 	AgentDisplayName  *string                 `db:"agent_display_name"`
 	AgentIsActive     *bool                   `db:"agent_is_active"`
+}
+
+type attachmentRow struct {
+	MessageID        int64     `db:"message_id"`
+	UUID             string    `db:"uuid"`
+	OriginalFilename string    `db:"original_filename"`
+	MimeType         string    `db:"mime_type"`
+	SizeBytes        int64     `db:"size_bytes"`
+	ExternalMediaID  *string   `db:"external_media_id"`
+	Status           string    `db:"status"`
+	CreatedAt        time.Time `db:"created_at"`
+	UpdatedAt        time.Time `db:"updated_at"`
 }
 
 // Index handles GET /conversations and renders Conversations/Index with
@@ -418,6 +449,8 @@ func baseConversationQuery(tenantID int64) *db.Query {
 			"c.id",
 			"c.uuid",
 			"c.status",
+			"c.interaction_type",
+			"c.messaging_window_expires_at",
 			"c.subject",
 			"c.external_thread_id",
 			"c.channel_metadata",
@@ -584,6 +617,7 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 	msgRows, err := db.Table("messages AS m").
 		LeftJoin("agents AS sa", "sa.id", "=", "m.sender_agent_id").
 		Select(
+			"m.id",
 			"m.uuid",
 			"m.direction",
 			"m.sender_type",
@@ -609,8 +643,54 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 		return ConversationDetailProp{}, err
 	}
 
+	msgIDs := make([]int64, 0, len(msgRows))
+	for _, msg := range msgRows {
+		msgIDs = append(msgIDs, msg.ID)
+	}
+
+	attachmentsByMessageID := make(map[int64][]AttachmentProp, len(msgIDs))
+	if len(msgIDs) > 0 {
+		attRows, attErr := db.Table("attachments").
+			Select(
+				"message_id",
+				"uuid",
+				"original_filename",
+				"mime_type",
+				"size_bytes",
+				"external_media_id",
+				"status",
+				"created_at",
+				"updated_at",
+			).
+			WhereEq("tenant_id", tenantID).
+			WhereIn("message_id", msgIDs).
+			OrderBy("id").
+			Get[attachmentRow](ctx)
+		if attErr != nil {
+			return ConversationDetailProp{}, attErr
+		}
+
+		for _, att := range attRows {
+			attachmentsByMessageID[att.MessageID] = append(attachmentsByMessageID[att.MessageID], AttachmentProp{
+				UUID:             att.UUID,
+				OriginalFilename: att.OriginalFilename,
+				MimeType:         att.MimeType,
+				SizeBytes:        att.SizeBytes,
+				ExternalMediaID:  att.ExternalMediaID,
+				Status:           att.Status,
+				CreatedAt:        att.CreatedAt,
+				UpdatedAt:        att.UpdatedAt,
+			})
+		}
+	}
+
 	messages := make([]MessageProp, 0, len(msgRows))
 	for _, msg := range msgRows {
+		attachments := attachmentsByMessageID[msg.ID]
+		if attachments == nil {
+			attachments = []AttachmentProp{}
+		}
+
 		messages = append(messages, MessageProp{
 			UUID:              msg.UUID,
 			Direction:         msg.Direction,
@@ -622,6 +702,7 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 			ChannelMetadata:   normalizeMetadata(msg.ChannelMetadata.V),
 			Attempts:          msg.Attempts,
 			LastError:         msg.LastError,
+			Attachments:       attachments,
 			CreatedAt:         msg.CreatedAt,
 			UpdatedAt:         msg.UpdatedAt,
 		})
@@ -634,15 +715,23 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 }
 
 func mapConversationRow(row conversationRow) ConversationProp {
+	var messagingWindowExpiresAt *string
+	if row.MessagingWindowExpiresAt != nil {
+		formatted := row.MessagingWindowExpiresAt.UTC().Format(time.RFC3339)
+		messagingWindowExpiresAt = &formatted
+	}
+
 	return ConversationProp{
-		UUID:             row.UUID,
-		Status:           row.Status,
-		Subject:          row.Subject,
-		ExternalThreadID: row.ExternalThreadID,
-		ChannelMetadata:  normalizeMetadata(row.ChannelMetadata.V),
-		LastMessageAt:    row.LastMessageAt,
-		CreatedAt:        row.CreatedAt,
-		UpdatedAt:        row.UpdatedAt,
+		UUID:                     row.UUID,
+		Status:                   row.Status,
+		InteractionType:          row.InteractionType,
+		MessagingWindowExpiresAt: messagingWindowExpiresAt,
+		Subject:                  row.Subject,
+		ExternalThreadID:         row.ExternalThreadID,
+		ChannelMetadata:          normalizeMetadata(row.ChannelMetadata.V),
+		LastMessageAt:            row.LastMessageAt,
+		CreatedAt:                row.CreatedAt,
+		UpdatedAt:                row.UpdatedAt,
 		Inbox: ConversationInboxProp{
 			UUID:      row.InboxUUID,
 			Name:      row.InboxName,

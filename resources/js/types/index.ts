@@ -1,11 +1,16 @@
 export type { Agent, AgentKind, AvailabilityUpdatedEvent } from './agent';
 export {
+    ATTACHMENT_STATUSES,
+    CONVERSATION_INTERACTION_TYPES,
     CONVERSATION_STATUSES,
     MESSAGE_DELIVERY_STATUSES,
     MESSAGE_DIRECTIONS,
     MESSAGE_SENDER_TYPES,
 } from './conversation';
 export type {
+    Attachment,
+    AttachmentStatus,
+    AttachmentUpdatedEvent,
     Contact,
     Conversation,
     ConversationAssignedEvent,
@@ -13,6 +18,7 @@ export type {
     ConversationDetail,
     ConversationFilters,
     ConversationInbox,
+    ConversationInteractionType,
     ConversationStatus,
     ConversationTypingEvent,
     ConversationUpdatedEvent,

@@ -9,4 +9,5 @@ var All = []laravel.Listener{
 	laravel.Listen(HandleMessageReceived),
 	laravel.Listen(HandleMessageSent),
 	laravel.Listen(HandleConversationUpdated),
+	laravel.Listen(HandleAttachmentUpdated),
 }

@@ -197,10 +197,10 @@ func TestInboxesStoreCreatesEncryptedInboxAndFlashesSecretOnceWith303(t *testing
 		t.Fatalf("verify persisted inbox: %v", err)
 	}
 
-	// Non-email channel with omitted config and category succeeds with 303.
+	// Non-email/non-whatsapp channel with omitted config and category succeeds with 303.
 	authed.PostJSON("/inboxes", map[string]any{
-		"name":    "WhatsApp Main",
-		"channel": "whatsapp",
+		"name":    "Livechat Main",
+		"channel": "livechat",
 	}).AssertStatus(http.StatusSeeOther)
 
 	// Email channel with blank optional addresses normalizes to null and succeeds with 303.
@@ -893,4 +893,497 @@ func TestInboxesToggleSoftDeleteAndRotateSecret(t *testing.T) {
 	authed.Post("/inboxes/"+targetInbox.UUID+"/toggle", nil).AssertStatus(http.StatusNotFound)
 	authed.Post("/inboxes/"+targetInbox.UUID+"/rotate-secret", nil).AssertStatus(http.StatusNotFound)
 	authed.Delete("/inboxes/" + targetInbox.UUID).AssertStatus(http.StatusNotFound)
+}
+
+func assertSafeWhatsAppConfigMap(t *testing.T, item map[string]any, wantPhoneID, wantWABAID, wantAPIVersion string, wantAccess, wantVerify, wantAppSecret bool) {
+	t.Helper()
+
+	waObj, ok := item["whatsapp_config"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected whatsapp_config object on inbox %v, got %T (%#v)", item["uuid"], item["whatsapp_config"], item["whatsapp_config"])
+	}
+
+	allowedKeys := map[string]bool{
+		"phone_number_id":  true,
+		"waba_id":          true,
+		"api_version":      true,
+		"has_access_token": true,
+		"has_verify_token": true,
+		"has_app_secret":   true,
+	}
+	for k := range waObj {
+		if !allowedKeys[k] {
+			t.Fatalf("unexpected field %q exposed in whatsapp_config: %#v", k, waObj)
+		}
+	}
+	if len(waObj) != len(allowedKeys) {
+		t.Fatalf("expected %d keys in whatsapp_config, got %d: %#v", len(allowedKeys), len(waObj), waObj)
+	}
+	if waObj["phone_number_id"] != wantPhoneID ||
+		waObj["waba_id"] != wantWABAID ||
+		waObj["api_version"] != wantAPIVersion ||
+		waObj["has_access_token"] != wantAccess ||
+		waObj["has_verify_token"] != wantVerify ||
+		waObj["has_app_secret"] != wantAppSecret {
+		t.Fatalf("whatsapp_config mismatch = %#v, want phone_number_id=%q waba_id=%q api_version=%q has_access_token=%v has_verify_token=%v has_app_secret=%v",
+			waObj, wantPhoneID, wantWABAID, wantAPIVersion, wantAccess, wantVerify, wantAppSecret)
+	}
+}
+
+func TestInboxesStoreWhatsAppValidationAndEncryptedConfig(t *testing.T) {
+	client := newInboxesTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "WA Store Admin", "wa-store-admin@example.test")
+	otherUser := seedDashboardUser(t, client, "WA Foreign Admin", "wa-foreign-admin@example.test")
+	tenant := seedDashboardTenant(t, ctx, "WA Tenant", "wa-store-t", "#0f172a", "#38bdf8", nil, true)
+	otherTenant := seedDashboardTenant(t, ctx, "WA Other", "wa-other-t", "#111111", "#222222", nil, true)
+	seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, otherTenant.ID, otherUser.ID, "admin", "online", nil)
+
+	grantInboxRuntimePrivileges(t, ctx)
+
+	authed := client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	invalidCases := []struct {
+		name      string
+		payload   map[string]any
+		wantField string
+	}{
+		{
+			name: "omitted config",
+			payload: map[string]any{
+				"name":    "WA Missing Config",
+				"channel": "whatsapp",
+			},
+			wantField: "phone_number_id",
+		},
+		{
+			name: "missing phone_number_id",
+			payload: map[string]any{
+				"name":    "WA Missing Phone",
+				"channel": "whatsapp",
+				"config": map[string]any{
+					"phone_number_id": "   ",
+					"access_token":    "EAA-tok",
+					"verify_token":    "ver-tok",
+				},
+			},
+			wantField: "phone_number_id",
+		},
+		{
+			name: "missing access_token",
+			payload: map[string]any{
+				"name":    "WA Missing Access",
+				"channel": "whatsapp",
+				"config": map[string]any{
+					"phone_number_id": "1001",
+					"verify_token":    "ver-tok",
+				},
+			},
+			wantField: "access_token",
+		},
+		{
+			name: "missing verify_token",
+			payload: map[string]any{
+				"name":    "WA Missing Verify",
+				"channel": "whatsapp",
+				"config": map[string]any{
+					"phone_number_id": "1001",
+					"access_token":    "EAA-tok",
+					"verify_token":    "",
+				},
+			},
+			wantField: "verify_token",
+		},
+		{
+			name: "invalid api_version",
+			payload: map[string]any{
+				"name":    "WA Bad Version",
+				"channel": "whatsapp",
+				"config": map[string]any{
+					"phone_number_id": "1001",
+					"access_token":    "EAA-tok",
+					"verify_token":    "ver-tok",
+					"api_version":     "v21.0/../../me",
+				},
+			},
+			wantField: "api_version",
+		},
+		{
+			name: "non-string phone_number_id",
+			payload: map[string]any{
+				"name":    "WA Non String",
+				"channel": "whatsapp",
+				"config": map[string]any{
+					"phone_number_id": 12345,
+					"access_token":    "EAA-tok",
+					"verify_token":    "ver-tok",
+				},
+			},
+			wantField: "phone_number_id",
+		},
+	}
+
+	for _, ic := range invalidCases {
+		t.Run(ic.name, func(t *testing.T) {
+			authed.PostJSON("/inboxes", ic.payload).
+				AssertStatus(http.StatusUnprocessableEntity).
+				AssertInvalid(ic.wantField)
+		})
+	}
+
+	// Ensure zero rows were created on validation failures.
+	var tc services.TenantContext
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		rows, err := model.Query[models.Inbox]().Get(txCtx)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 0 {
+			return fmt.Errorf("expected 0 rows after 422 failures, got %d", len(rows))
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify zero rows: %v", err)
+	}
+
+	// Create full WhatsApp inbox with optional waba_id, api_version, app_secret.
+	res := authed.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		PostJSON("/inboxes", map[string]any{
+			"name":     "  Support WhatsApp  ",
+			"channel":  "whatsapp",
+			"category": "support",
+			"config": map[string]any{
+				"phone_number_id": " 10987654321 ",
+				"access_token":    " EAA-super-secret-access-token ",
+				"verify_token":    " super-secret-verify-token ",
+				"waba_id":         " 2233445566 ",
+				"api_version":     " v22.0 ",
+				"app_secret":      " super-secret-app-secret ",
+			},
+		})
+	res.AssertStatus(http.StatusSeeOther)
+
+	// Create minimal WhatsApp inbox without optional waba_id/app_secret/api_version (defaults to v21.0).
+	authed.PostJSON("/inboxes", map[string]any{
+		"name":    "Minimal WhatsApp",
+		"channel": "whatsapp",
+		"config": map[string]any{
+			"phone_number_id": "555666777",
+			"access_token":    "EAA-minimal-access",
+			"verify_token":    "minimal-verify",
+		},
+	}).AssertStatus(http.StatusSeeOther)
+
+	// Verify DB rows persist encrypted config & encrypted webhook secret under tenant RLS.
+	var firstUUID string
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		rows, err := model.Query[models.Inbox]().OrderBy("id").Get(txCtx)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 2 {
+			return fmt.Errorf("expected 2 whatsapp inboxes, got %d", len(rows))
+		}
+
+		full := rows[0]
+		firstUUID = full.UUID
+		for _, plain := range []string{"EAA-super-secret-access-token", "super-secret-verify-token", "super-secret-app-secret"} {
+			if strings.Contains(full.EncryptedConfig, plain) {
+				return fmt.Errorf("encrypted_config leaked plaintext %q", plain)
+			}
+		}
+		decFull, err := inbox.DecryptWhatsAppConfig(txCtx, full.EncryptedConfig)
+		if err != nil {
+			return err
+		}
+		if decFull.PhoneNumberID != "10987654321" ||
+			decFull.AccessToken != "EAA-super-secret-access-token" ||
+			decFull.VerifyToken != "super-secret-verify-token" ||
+			decFull.WABAID != "2233445566" ||
+			decFull.APIVersion != "v22.0" ||
+			decFull.AppSecret != "super-secret-app-secret" {
+			return fmt.Errorf("unexpected decrypted full WhatsAppConfig: %+v", decFull)
+		}
+
+		minimal := rows[1]
+		decMin, err := inbox.DecryptWhatsAppConfig(txCtx, minimal.EncryptedConfig)
+		if err != nil {
+			return err
+		}
+		if decMin.PhoneNumberID != "555666777" || decMin.APIVersion != "v21.0" || decMin.AppSecret != "" || decMin.WABAID != "" {
+			return fmt.Errorf("unexpected decrypted minimal WhatsAppConfig: %+v", decMin)
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("verify persisted whatsapp inboxes: %v", err)
+	}
+
+	// Verify GET /inboxes exposes only sanitized whatsapp_config fields and never leaks plaintext secrets.
+	listRes := authed.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		Get("/inboxes").
+		AssertOK()
+
+	for _, leaked := range []string{
+		"EAA-super-secret-access-token",
+		"super-secret-verify-token",
+		"super-secret-app-secret",
+		"EAA-minimal-access",
+		"minimal-verify",
+	} {
+		if strings.Contains(listRes.Body, leaked) {
+			t.Fatalf("GET /inboxes leaked WhatsApp secret %q: %s", leaked, listRes.Body)
+		}
+	}
+
+	var payload inboxesInertiaPayload
+	if err := json.Unmarshal([]byte(listRes.Body), &payload); err != nil {
+		t.Fatalf("unmarshal Inertia payload: %v", err)
+	}
+	items, _ := payload.Props["inboxes"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 inboxes in list, got %d", len(items))
+	}
+
+	firstItem := items[0].(map[string]any)
+	secondItem := items[1].(map[string]any)
+	assertSafeWhatsAppConfigMap(t, firstItem, "10987654321", "2233445566", "v22.0", true, true, true)
+	assertSafeWhatsAppConfigMap(t, secondItem, "555666777", "", "v21.0", true, true, false)
+
+	// Tenant isolation: another tenant cannot read or update this WhatsApp inbox.
+	otherAuthed := client.WithoutRedirects().
+		ActingAs(&otherUser).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: otherTenant.ID})
+	otherList := otherAuthed.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		Get("/inboxes").
+		AssertOK()
+	if strings.Contains(otherList.Body, firstUUID) {
+		t.Fatalf("other tenant saw foreign WhatsApp inbox %s", firstUUID)
+	}
+	otherAuthed.PutJSON("/inboxes/"+firstUUID, map[string]any{
+		"config": map[string]any{"phone_number_id": "hijacked"},
+	}).AssertStatus(http.StatusNotFound)
+}
+
+func TestInboxesUpdateWhatsAppPreservesSecretsAndValidatesEffectiveConfig(t *testing.T) {
+	oldKey := crypt.GenerateKey(crypt.AES256CBC)
+	newKey := crypt.GenerateKey(crypt.AES256CBC)
+
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_KEY":           newKey,
+		"APP_PREVIOUS_KEYS": oldKey,
+	}))
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "WA Updater", "wa-update-admin@example.test")
+	otherUser := seedDashboardUser(t, client, "WA Foreign", "wa-update-foreign@example.test")
+	tenant := seedDashboardTenant(t, ctx, "WA Update Tenant", "wa-update-t", "#0f172a", "#38bdf8", nil, true)
+	otherTenant := seedDashboardTenant(t, ctx, "WA Foreign Tenant", "wa-update-other", "#111111", "#222222", nil, true)
+	seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, otherTenant.ID, otherUser.ID, "admin", "online", nil)
+
+	// Seed a WhatsApp inbox encrypted with the previous key (oldKey) to also verify APP_PREVIOUS_KEYS support.
+	oldCrypter, err := crypt.New(oldKey, crypt.AES256CBC)
+	if err != nil {
+		t.Fatalf("crypt.New(oldKey): %v", err)
+	}
+	oldEncCfg, err := oldCrypter.Encrypt(inbox.WhatsAppConfig{
+		PhoneNumberID: "111222333",
+		AccessToken:   "old-access-secret",
+		VerifyToken:   "old-verify-secret",
+		WABAID:        "waba-original",
+		APIVersion:    "v21.0",
+		AppSecret:     "old-app-secret",
+	})
+	if err != nil {
+		t.Fatalf("oldCrypter.Encrypt(config): %v", err)
+	}
+	oldEncWebhook := oldCrypter.EncryptString("plain-webhook-secret")
+
+	var (
+		waInbox    models.Inbox
+		emailInbox models.Inbox
+		tc         services.TenantContext
+	)
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		waInbox = models.Inbox{
+			TenantID:        tenant.ID,
+			UUID:            "00000000-0000-4000-8000-000000000401",
+			Name:            "WA Production",
+			Channel:         inbox.ChannelWhatsApp,
+			Category:        models.InboxCategoryGeneral,
+			EncryptedConfig: oldEncCfg,
+			WebhookSecret:   oldEncWebhook,
+		}
+		if err := model.Create(txCtx, &waInbox); err != nil {
+			return err
+		}
+
+		emailInbox = models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000000402",
+			Name:     "Email To WA",
+			Channel:  inbox.ChannelEmail,
+		}
+		_, err := inbox.Create(txCtx, &emailInbox, inbox.Config{"smtp_host": "smtp.example.test"})
+		return err
+	}); err != nil {
+		t.Fatalf("seed inboxes: %v", err)
+	}
+
+	grantInboxRuntimePrivileges(t, ctx)
+
+	authed := client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	// 1. Metadata-only PUT with omitted config preserves encrypted_config verbatim.
+	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+		"name": "WA Production Renamed",
+	}).AssertStatus(http.StatusSeeOther)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		got, err := model.Query[models.Inbox]().WhereEq("uuid", waInbox.UUID).First(txCtx)
+		if err != nil {
+			return err
+		}
+		if got.EncryptedConfig != oldEncCfg || got.WebhookSecret != oldEncWebhook {
+			return fmt.Errorf("omitted config update mutated encrypted_config or webhook_secret")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify metadata-only WA update: %v", err)
+	}
+
+	// 2. Partial PUT updating phone_number_id while submitting empty/null/whitespace secrets preserves old secrets.
+	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+		"config": map[string]any{
+			"phone_number_id": "999888777",
+			"access_token":    "",
+			"verify_token":    "   ",
+			"app_secret":      nil,
+		},
+	}).AssertStatus(http.StatusSeeOther)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		got, err := model.Query[models.Inbox]().WhereEq("uuid", waInbox.UUID).First(txCtx)
+		if err != nil {
+			return err
+		}
+		if got.WebhookSecret != oldEncWebhook {
+			return fmt.Errorf("PUT unexpectedly mutated webhook_secret")
+		}
+		dec, err := inbox.DecryptWhatsAppConfig(txCtx, got.EncryptedConfig)
+		if err != nil {
+			return err
+		}
+		if dec.PhoneNumberID != "999888777" ||
+			dec.AccessToken != "old-access-secret" ||
+			dec.VerifyToken != "old-verify-secret" ||
+			dec.AppSecret != "old-app-secret" ||
+			dec.WABAID != "waba-original" ||
+			dec.APIVersion != "v21.0" {
+			return fmt.Errorf("unexpected decrypted config after secret-preserving update: %+v", dec)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify secret-preserving partial update: %v", err)
+	}
+
+	// 3. Partial PUT rotating access_token, clearing waba_id, and updating api_version preserves verify_token & app_secret.
+	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+		"config": map[string]any{
+			"access_token": "rotated-access-secret",
+			"waba_id":      "",
+			"api_version":  "v22.0",
+		},
+	}).AssertStatus(http.StatusSeeOther)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		got, err := model.Query[models.Inbox]().WhereEq("uuid", waInbox.UUID).First(txCtx)
+		if err != nil {
+			return err
+		}
+		dec, err := inbox.DecryptWhatsAppConfig(txCtx, got.EncryptedConfig)
+		if err != nil {
+			return err
+		}
+		if dec.PhoneNumberID != "999888777" ||
+			dec.AccessToken != "rotated-access-secret" ||
+			dec.VerifyToken != "old-verify-secret" ||
+			dec.AppSecret != "old-app-secret" ||
+			dec.WABAID != "" ||
+			dec.APIVersion != "v22.0" {
+			return fmt.Errorf("unexpected decrypted config after partial rotation: %+v", dec)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify partial rotation: %v", err)
+	}
+
+	// 4. Invalid updates (blank phone_number_id, null phone_number_id, bad api_version) return 422 without mutating DB.
+	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+		"config": map[string]any{"phone_number_id": ""},
+	}).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("phone_number_id")
+
+	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+		"config": map[string]any{"phone_number_id": nil},
+	}).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("phone_number_id")
+
+	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+		"config": map[string]any{"api_version": "v21.0?bad=1"},
+	}).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("api_version")
+
+	// 5. Switching email inbox to whatsapp without valid effective config returns 422; with valid config succeeds.
+	authed.PutJSON("/inboxes/"+emailInbox.UUID, map[string]any{
+		"channel": "whatsapp",
+	}).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("phone_number_id")
+
+	authed.PutJSON("/inboxes/"+emailInbox.UUID, map[string]any{
+		"channel": "whatsapp",
+		"config": map[string]any{
+			"phone_number_id": "444555666",
+			"access_token":    "switched-access",
+			"verify_token":    "switched-verify",
+		},
+	}).AssertStatus(http.StatusSeeOther)
+
+	// 6. GET /inboxes returns only sanitized WhatsApp fields and never exposes secrets.
+	listRes := authed.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		Get("/inboxes").
+		AssertOK()
+
+	for _, leaked := range []string{"old-access-secret", "rotated-access-secret", "old-verify-secret", "old-app-secret", "switched-access", "switched-verify"} {
+		if strings.Contains(listRes.Body, leaked) {
+			t.Fatalf("GET /inboxes leaked WhatsApp secret %q: %s", leaked, listRes.Body)
+		}
+	}
+
+	var payload inboxesInertiaPayload
+	if err := json.Unmarshal([]byte(listRes.Body), &payload); err != nil {
+		t.Fatalf("unmarshal Inertia payload: %v", err)
+	}
+	items, _ := payload.Props["inboxes"].([]any)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 inboxes, got %d", len(items))
+	}
+	assertSafeWhatsAppConfigMap(t, items[0].(map[string]any), "999888777", "", "v22.0", true, true, true)
+	assertSafeWhatsAppConfigMap(t, items[1].(map[string]any), "444555666", "", "v21.0", true, true, false)
+
+	// 7. Foreign tenant PUT returns 404.
+	client.WithoutRedirects().
+		ActingAs(&otherUser).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: otherTenant.ID}).
+		PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
+			"config": map[string]any{"phone_number_id": "hijack"},
+		}).
+		AssertStatus(http.StatusNotFound)
 }

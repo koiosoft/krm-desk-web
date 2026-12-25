@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"go.laravel.com/date"
@@ -24,18 +25,25 @@ import (
 )
 
 const (
-	maxLastErrorRunes       = 500
-	defaultDeliveryErrorMsg = "channel delivery failed"
+	maxLastErrorRunes             = 500
+	defaultDeliveryErrorMsg       = "channel delivery failed"
+	whatsAppWindowExpiredErrorMsg = "WhatsApp 24-hour messaging window has expired"
 )
 
-var resolveChannelDriver = inbox.Driver
+var (
+	resolveChannelDriver     = inbox.Driver
+	errWhatsAppWindowExpired = errors.New(whatsAppWindowExpiredErrorMsg)
+)
 
 var (
-	urlUserInfoPattern = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+@)`)
-	authHeaderPattern  = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?([^\s,;]+)`)
-	bearerBasicPattern = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]+)`)
-	jsonSecretPattern  = regexp.MustCompile(`(?i)("(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key)"\s*:\s*)"[^"]*"`)
-	kvSecretPattern    = regexp.MustCompile(`(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|private[_-]?key)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,&;)}\]]+)`)
+	urlUserInfoPattern    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+@)`)
+	authHeaderPattern     = regexp.MustCompile(`(?i)(authorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?([^\s,;]+)`)
+	bearerBasicPattern    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]+)`)
+	jsonSecretPattern     = regexp.MustCompile(`(?i)("(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key)"\s*:\s*)"[^"]*"`)
+	kvSecretPattern       = regexp.MustCompile(`(?i)\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|private[_-]?key)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,&;)}\]]+)`)
+	jsonInternalIDPattern = regexp.MustCompile(`(?i)("(?:tenant_id|inbox_id|conversation_id|message_id|contact_id|agent_id|sender_agent_id|user_id|attachment_id|storage_path)"\s*:\s*)(?:"[^"]*"|-?\d+)`)
+	kvInternalIDPattern   = regexp.MustCompile(`(?i)\b((?:tenant_id|inbox_id|conversation_id|message_id|contact_id|agent_id|sender_agent_id|user_id|attachment_id|storage_path)\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,&;)}\]]+)`)
+	storagePathPattern    = regexp.MustCompile(`(?i)\btenants/\d+/conversations/\d+/[^\s"']+`)
 )
 
 // SendOutgoingMessageJob claims a pending outbound message inside a tenant-only
@@ -69,21 +77,35 @@ func (j SendOutgoingMessageJob) Handle(ctx context.Context) error {
 		return nil
 	}
 
-	driver, sendErr := resolveChannelDriver(claim.inbox.Channel)
-	var result inbox.SendResult
-	if sendErr == nil {
-		result, sendErr = driver.Send(ctx, inbox.OutboundMessage{
-			Inbox:        claim.inbox,
-			Conversation: claim.conv,
-			Message:      claim.msg,
-		})
+	var (
+		result  inbox.SendResult
+		sendErr error
+	)
+	if isWhatsAppWindowExpired(claim.inbox, claim.msg, claim.conv, claim.claimedAt) {
+		sendErr = errWhatsAppWindowExpired
+	} else {
+		var driver inbox.ChannelDriver
+		driver, sendErr = resolveChannelDriver(claim.inbox.Channel)
+		if sendErr == nil {
+			result, sendErr = driver.Send(ctx, inbox.OutboundMessage{
+				Inbox:        claim.inbox,
+				Conversation: claim.conv,
+				Message:      claim.msg,
+				Contact:      claim.contact,
+				Attachments:  buildOutboundAttachments(claim.attachments),
+			})
+		}
 	}
 
 	sent := buildMessageSentEvent(tenantUUID, claim, result, sendErr)
 
 	var sanitizedErr string
 	if sendErr != nil {
-		sanitizedErr = sanitizeDeliveryError(ctx, sendErr, claim.inbox)
+		if errors.Is(sendErr, errWhatsAppWindowExpired) {
+			sanitizedErr = whatsAppWindowExpiredErrorMsg
+		} else {
+			sanitizedErr = sanitizeDeliveryError(ctx, sendErr, claim.inbox, collectClaimRedactions(claim)...)
+		}
 	}
 
 	// If ctx was cancelled mid-send, still persist the failed status so the
@@ -123,6 +145,25 @@ func (j SendOutgoingMessageJob) Handle(ctx context.Context) error {
 			return queue.Fail(fmt.Errorf("send outgoing message: message %d is no longer processing", claim.msg.ID))
 		}
 
+		if sendErr == nil && len(claim.attachments) == 1 {
+			if mediaID, ok := result.ChannelMetadata["whatsapp_media_id"].(string); ok {
+				if trimmed := strings.TrimSpace(mediaID); trimmed != "" {
+					if _, attErr := db.Table("attachments").
+						WhereEq("tenant_id", j.TenantID).
+						WhereEq("id", claim.attachments[0].ID).
+						Update(txCtx, db.Values{
+							"external_media_id": trimmed,
+							"updated_at":        now,
+						}); attErr != nil {
+						return fmt.Errorf("send outgoing message: update attachment external_media_id: %w", attErr)
+					}
+					if len(sent.Attachments) == 1 {
+						sent.Attachments[0].UpdatedAt = now
+					}
+				}
+			}
+		}
+
 		if callerInTx {
 			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
 				return publishMessageSent(afterCtx, sent)
@@ -152,11 +193,13 @@ func (j SendOutgoingMessageJob) Handle(ctx context.Context) error {
 }
 
 type outgoingClaim struct {
-	msg     models.Message
-	conv    models.Conversation
-	inbox   models.Inbox
-	contact models.Contact
-	agent   *models.Agent
+	msg         models.Message
+	conv        models.Conversation
+	inbox       models.Inbox
+	contact     models.Contact
+	agent       *models.Agent
+	attachments []models.Attachment
+	claimedAt   time.Time
 }
 
 func (j SendOutgoingMessageJob) claimPendingMessage(ctx context.Context) (outgoingClaim, bool, error) {
@@ -265,12 +308,23 @@ func (j SendOutgoingMessageJob) claimPendingMessage(ctx context.Context) (outgoi
 			agent = &loadedAgent
 		}
 
+		attachments, err := model.Query[models.Attachment]().
+			WhereEq("tenant_id", j.TenantID).
+			WhereEq("message_id", msg.ID).
+			OrderBy("id").
+			Get(txCtx)
+		if err != nil {
+			return fmt.Errorf("send outgoing message: load attachments: %w", err)
+		}
+
 		result = outgoingClaim{
-			msg:     msg,
-			conv:    conv,
-			inbox:   inb,
-			contact: contact,
-			agent:   agent,
+			msg:         msg,
+			conv:        conv,
+			inbox:       inb,
+			contact:     contact,
+			agent:       agent,
+			attachments: attachments,
+			claimedAt:   now,
 		}
 		claimed = true
 		return nil
@@ -288,18 +342,30 @@ func buildMessageSentEvent(
 	result inbox.SendResult,
 	sendErr error,
 ) conversation.MessageSent {
+	attachments := conversation.NewAttachments(claim.attachments)
+	if sendErr == nil && len(attachments) == 1 {
+		if mediaID, ok := result.ChannelMetadata["whatsapp_media_id"].(string); ok {
+			if trimmed := strings.TrimSpace(mediaID); trimmed != "" {
+				attachments[0].ExternalMediaID = &trimmed
+			}
+		}
+	}
+
 	ev := conversation.MessageSent{
-		TenantUUID:        tenantUUID,
-		ConversationUUID:  claim.conv.UUID,
-		InboxUUID:         claim.inbox.UUID,
-		ContactUUID:       claim.contact.UUID,
-		MessageUUID:       claim.msg.UUID,
-		Channel:           claim.inbox.Channel,
-		Direction:         claim.msg.Direction,
-		SenderType:        claim.msg.SenderType,
-		Body:              claim.msg.Body,
-		ExternalMessageID: claim.msg.ExternalMessageID,
-		CreatedAt:         claim.msg.CreatedAt,
+		TenantUUID:               tenantUUID,
+		ConversationUUID:         claim.conv.UUID,
+		InboxUUID:                claim.inbox.UUID,
+		ContactUUID:              claim.contact.UUID,
+		MessageUUID:              claim.msg.UUID,
+		Channel:                  claim.inbox.Channel,
+		Direction:                claim.msg.Direction,
+		SenderType:               claim.msg.SenderType,
+		Body:                     claim.msg.Body,
+		ExternalMessageID:        claim.msg.ExternalMessageID,
+		InteractionType:          claim.conv.InteractionType,
+		MessagingWindowExpiresAt: claim.conv.MessagingWindowExpiresAt,
+		Attachments:              attachments,
+		CreatedAt:                claim.msg.CreatedAt,
 	}
 	if claim.agent != nil {
 		ev.AgentUUID = claim.agent.UUID
@@ -327,6 +393,27 @@ func publishMessageSent(ctx context.Context, sent conversation.MessageSent) erro
 	return ws.PublishMessageSent(ctx, sent)
 }
 
+func buildOutboundAttachments(attachments []models.Attachment) []inbox.OutboundAttachment {
+	if len(attachments) == 0 {
+		return nil
+	}
+
+	out := make([]inbox.OutboundAttachment, 0, len(attachments))
+	for _, att := range attachments {
+		out = append(out, inbox.OutboundAttachment{
+			UUID:             att.UUID,
+			OriginalFilename: att.OriginalFilename,
+			MimeType:         att.MimeType,
+			SizeBytes:        att.SizeBytes,
+			StorageDisk:      att.StorageDisk,
+			StoragePath:      att.StoragePath,
+			Status:           att.Status,
+		})
+	}
+
+	return out
+}
+
 func mergeChannelMetadata(existing, incoming map[string]any) map[string]any {
 	merged := make(map[string]any, len(existing)+len(incoming))
 	for k, v := range existing {
@@ -339,13 +426,42 @@ func mergeChannelMetadata(existing, incoming map[string]any) map[string]any {
 	return merged
 }
 
-func sanitizeDeliveryError(ctx context.Context, err error, inb models.Inbox) string {
+func isWhatsAppWindowExpired(inb models.Inbox, msg models.Message, conv models.Conversation, now time.Time) bool {
+	if inb.Channel != models.InboxChannelWhatsApp {
+		return false
+	}
+	if msg.Direction != models.MessageDirectionOutbound {
+		return false
+	}
+	if conv.MessagingWindowExpiresAt == nil {
+		return true
+	}
+
+	return !conv.MessagingWindowExpiresAt.After(now)
+}
+
+func collectClaimRedactions(claim outgoingClaim) []string {
+	var redactions []string
+	for _, att := range claim.attachments {
+		if trimmed := strings.TrimSpace(att.StoragePath); trimmed != "" {
+			redactions = append(redactions, trimmed)
+		}
+	}
+
+	return redactions
+}
+
+func sanitizeDeliveryError(ctx context.Context, err error, inb models.Inbox, extraSecrets ...string) string {
+	return sanitizeInboxError(ctx, err, inb, defaultDeliveryErrorMsg, extraSecrets...)
+}
+
+func sanitizeInboxError(ctx context.Context, err error, inb models.Inbox, fallback string, extraSecrets ...string) string {
 	if err == nil {
 		return ""
 	}
 
 	msg := err.Error()
-	for _, secret := range collectInboxSecrets(ctx, inb) {
+	for _, secret := range collectInboxSecrets(ctx, inb, extraSecrets...) {
 		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
 	}
 
@@ -354,10 +470,13 @@ func sanitizeDeliveryError(ctx context.Context, err error, inb models.Inbox) str
 	msg = bearerBasicPattern.ReplaceAllString(msg, "${1} [REDACTED]")
 	msg = jsonSecretPattern.ReplaceAllString(msg, `${1}"[REDACTED]"`)
 	msg = kvSecretPattern.ReplaceAllString(msg, "${1}[REDACTED]")
+	msg = jsonInternalIDPattern.ReplaceAllString(msg, `${1}"[REDACTED]"`)
+	msg = kvInternalIDPattern.ReplaceAllString(msg, "${1}[REDACTED]")
+	msg = storagePathPattern.ReplaceAllString(msg, "[REDACTED]")
 
 	msg = strings.Join(strings.Fields(msg), " ")
 	if msg == "" {
-		return defaultDeliveryErrorMsg
+		return fallback
 	}
 
 	if utf8.RuneCountInString(msg) <= maxLastErrorRunes {
@@ -368,7 +487,7 @@ func sanitizeDeliveryError(ctx context.Context, err error, inb models.Inbox) str
 	return string(runes[:maxLastErrorRunes-3]) + "..."
 }
 
-func collectInboxSecrets(ctx context.Context, inb models.Inbox) []string {
+func collectInboxSecrets(ctx context.Context, inb models.Inbox, extraSecrets ...string) []string {
 	seen := map[string]struct{}{}
 	add := func(val string, minLen int) {
 		if val == "" || len(val) < minLen {
@@ -379,6 +498,11 @@ func collectInboxSecrets(ctx context.Context, inb models.Inbox) []string {
 
 	add(inb.EncryptedConfig, 6)
 	add(inb.WebhookSecret, 6)
+	for _, extra := range extraSecrets {
+		trimmed := strings.TrimSpace(extra)
+		add(extra, 4)
+		add(trimmed, 4)
+	}
 
 	if ctx != nil {
 		if inb.WebhookSecret != "" {

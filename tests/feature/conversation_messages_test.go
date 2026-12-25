@@ -3,19 +3,27 @@ package feature_test
 import (
 	"context"
 	"encoding/json/v2"
+	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com/broadcast"
 	"go.laravel.com/broadcasttest"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/webtest"
 
+	appconfig "app/config"
 	"app/conversation"
 	"app/inbox"
 	"app/jobs"
@@ -120,7 +128,7 @@ func grantMessageWritePrivileges(t *testing.T, ctx context.Context) {
 		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO krm_app",
 		"GRANT SELECT ON users, tenants, tenant_users, inboxes, contacts, agents TO krm_app",
 		"GRANT SELECT, UPDATE ON conversations TO krm_app",
-		"GRANT SELECT, INSERT ON messages TO krm_app",
+		"GRANT SELECT, INSERT ON messages, attachments TO krm_app",
 		"SET LOCAL ROLE krm_app",
 	} {
 		if _, err := db.Exec(ctx, stmt); err != nil {
@@ -549,4 +557,465 @@ func TestConversationMessagesInternalNoteCreationAndInternalChannelBroadcast(t *
 	if len(msgsProp) != 1 || msgsProp[0].(map[string]any)["uuid"] != persisted.UUID {
 		t.Fatalf("expected GET /conversations/{uuid} to include created internal note %s, got %#v", persisted.UUID, msgsProp)
 	}
+}
+
+func countFilesInDir(t *testing.T, root string) int {
+	t.Helper()
+
+	count := 0
+	err := filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !d.IsDir() {
+			count++
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk media root %s: %v", root, err)
+	}
+
+	return count
+}
+
+func assertNoSensitiveMessageOrAttachmentKeys(t *testing.T, value any, path string) {
+	t.Helper()
+
+	assertNoForbiddenSerializationKeys(t, value, path)
+
+	switch typed := value.(type) {
+	case map[string]any:
+		if _, hasCreds := typed["credentials"]; hasCreds {
+			t.Fatalf("forbidden key %q exposed at %s", "credentials", path)
+		}
+		if atts, ok := typed["attachments"].([]any); ok {
+			for idx, item := range atts {
+				assertNoSensitiveModelKeys(t, item, fmt.Sprintf("%s.attachments[%d]", path, idx))
+			}
+		}
+	}
+}
+
+func TestConversationMessagesMultipartAttachmentCreationAndValidation(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	mediaRoot := t.TempDir()
+	localStore, err := services.NewLocalMediaStorage(mediaRoot)
+	if err != nil {
+		t.Fatalf("NewLocalMediaStorage: %v", err)
+	}
+	mediaCfg := appconfig.MediaFrom(ctx)
+	mediaCfg.Disk = models.AttachmentStorageDiskLocal
+	mediaCfg.LocalRootDir = mediaRoot
+	mediaCfg.Storage = localStore
+	mediaCfg.MaxAttachmentBytes = 4096
+
+	fix := seedConversationMessageFixture(t, client, "msg-007", "multipart-agent@example.test", true, true)
+	fixNoAgent := seedConversationMessageFixture(t, client, "msg-008", "multipart-noagent@example.test", false, false)
+	fixForeign := seedConversationMessageFixture(t, client, "msg-009", "multipart-foreign@example.test", true, true)
+	grantMessageWritePrivileges(t, ctx)
+
+	queued := queuetest.New(client)
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	authedJSON := client.WithoutRedirects().
+		ActingAs(&fix.user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+		WithHeader("Accept", "application/json")
+
+	pngFile := webtest.FakeImage("attachment", "../../etc/passwd\r\nphoto.png", 4, 4)
+
+	// Non-agent user attempting to send an attachment returns 403 and writes nothing to disk.
+	client.NewBrowser().WithoutRedirects().
+		ActingAs(&fixNoAgent.user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fixNoAgent.tenant.ID}).
+		WithHeader("Accept", "application/json").
+		Upload("/conversations/"+fixNoAgent.conv.UUID+"/messages", url.Values{
+			"direction": {models.MessageDirectionOutbound},
+		}, pngFile).
+		AssertStatus(http.StatusForbidden)
+
+	// Foreign conversation returns 404 and writes nothing to disk.
+	authedJSON.Upload("/conversations/"+fixForeign.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+	}, pngFile).AssertStatus(http.StatusNotFound)
+
+	// Validation failures: empty body without attachment, >1 attachment, 0-byte, disguised HTML, disguised ELF.
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"   "},
+	}).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Two files"},
+	},
+		webtest.FakeImage("attachment", "one.png", 2, 2),
+		webtest.FakeImage("attachment", "two.png", 2, 2),
+	).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Two files plural"},
+	},
+		webtest.FakeImage("attachments", "one.png", 2, 2),
+		webtest.FakeImage("attachments", "two.png", 2, 2),
+	).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Two files mixed fields"},
+	},
+		webtest.FakeImage("attachment", "one.png", 2, 2),
+		webtest.FakeImage("attachments", "two.png", 2, 2),
+	).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+	}, webtest.File{
+		Field:   "attachment",
+		Name:    "empty.png",
+		Content: []byte{},
+	}).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Two files mixed fields"},
+	},
+		webtest.FakeImage("attachment", "one.png", 2, 2),
+		webtest.FakeImage("attachments", "two.png", 2, 2),
+	).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+	}, webtest.File{
+		Field:   "attachment",
+		Name:    "receipt.png",
+		Content: []byte("<html><script>alert(1)</script></html>"),
+	}).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Two files mixed fields"},
+	},
+		webtest.FakeImage("attachment", "one.png", 2, 2),
+		webtest.FakeImage("attachments", "two.png", 2, 2),
+	).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+	}, webtest.File{
+		Field:   "attachment",
+		Name:    "invoice.pdf",
+		Content: []byte("\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00"),
+	}).AssertStatus(http.StatusUnprocessableEntity)
+
+	// Oversized attachment exceeds MAX_ATTACHMENT_BYTES (4096) -> 413.
+	oversized := make([]byte, 4097)
+	copy(oversized, "%PDF-1.7\n")
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Two files mixed fields"},
+	},
+		webtest.FakeImage("attachment", "one.png", 2, 2),
+		webtest.FakeImage("attachments", "two.png", 2, 2),
+	).AssertStatus(http.StatusUnprocessableEntity)
+
+	authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+	}, webtest.File{
+		Field:   "attachment",
+		Name:    "huge.pdf",
+		Content: oversized,
+	}).AssertStatus(http.StatusRequestEntityTooLarge)
+
+	if files := countFilesInDir(t, mediaRoot); files != 0 {
+		t.Fatalf("expected 0 disk files after rejected uploads, got %d", files)
+	}
+	queued.AssertNothingPushed()
+
+	// Happy path 1: empty body allowed when valid attachment exists.
+	res := authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+	}, pngFile)
+	res.AssertStatus(http.StatusCreated)
+
+	var created map[string]any
+	if err := json.Unmarshal([]byte(res.Body), &created); err != nil {
+		t.Fatalf("unmarshal multipart response: %v (body=%s)", err, res.Body)
+	}
+	assertNoSensitiveMessageOrAttachmentKeys(t, created, "multipart_created_message")
+
+	if created["body"] != "" {
+		t.Fatalf("expected empty body, got %#v", created["body"])
+	}
+	if created["direction"] != models.MessageDirectionOutbound {
+		t.Fatalf("direction = %v, want outbound", created["direction"])
+	}
+	if created["delivery_status"] != models.MessageDeliveryStatusPending {
+		t.Fatalf("delivery_status = %v, want pending", created["delivery_status"])
+	}
+	atts, ok := created["attachments"].([]any)
+	if !ok || len(atts) != 1 {
+		t.Fatalf("expected 1 attachment in response, got %#v", created["attachments"])
+	}
+	attProp := atts[0].(map[string]any)
+	if attProp["status"] != models.AttachmentStatusReady {
+		t.Fatalf("attachment status = %v, want ready", attProp["status"])
+	}
+	if attProp["mime_type"] != "image/png" {
+		t.Fatalf("attachment mime_type = %v, want image/png", attProp["mime_type"])
+	}
+	origName, _ := attProp["original_filename"].(string)
+	if origName == "" || strings.ContainsAny(origName, "/\\\r\n\x00") || strings.Contains(origName, "..") {
+		t.Fatalf("unsafe original_filename %q", origName)
+	}
+	if gotSize, ok := attProp["size_bytes"].(float64); !ok || int(gotSize) != len(pngFile.Content) {
+		t.Fatalf("attachment size_bytes = %v, want %d", attProp["size_bytes"], len(pngFile.Content))
+	}
+
+	// Verify DB state and private disk file + GET /attachments/{uuid} streaming.
+	var (
+		msgs   []models.Message
+		dbAtts []models.Attachment
+		tc     services.TenantContext
+	)
+	if err := tc.WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		var qErr error
+		msgs, qErr = model.Query[models.Message]().OrderBy("id").Get(txCtx)
+		if qErr != nil {
+			return qErr
+		}
+		dbAtts, qErr = model.Query[models.Attachment]().OrderBy("id").Get(txCtx)
+		return qErr
+	}); err != nil {
+		t.Fatalf("inspect multipart message and attachment in DB: %v", err)
+	}
+
+	if len(msgs) != 1 || len(dbAtts) != 1 {
+		t.Fatalf("expected 1 message and 1 attachment in DB, got msgs=%d atts=%d", len(msgs), len(dbAtts))
+	}
+	persistedAtt := dbAtts[0]
+	if persistedAtt.UUID != attProp["uuid"] {
+		t.Fatalf("attachment uuid mismatch: db=%q resp=%v", persistedAtt.UUID, attProp["uuid"])
+	}
+	if persistedAtt.Status != models.AttachmentStatusReady {
+		t.Fatalf("db attachment status = %q, want ready", persistedAtt.Status)
+	}
+	if persistedAtt.StorageDisk != models.AttachmentStorageDiskLocal {
+		t.Fatalf("db attachment storage_disk = %q, want local", persistedAtt.StorageDisk)
+	}
+	wantPrefix := fmt.Sprintf("tenants/%d/conversations/%d/", fix.tenant.ID, fix.conv.ID)
+	if !strings.HasPrefix(persistedAtt.StoragePath, wantPrefix) || !strings.HasSuffix(persistedAtt.StoragePath, ".png") {
+		t.Fatalf("unexpected storage_path %q", persistedAtt.StoragePath)
+	}
+
+	rc, openErr := localStore.Open(ctx, persistedAtt.StoragePath)
+	if openErr != nil {
+		t.Fatalf("open stored private file %q: %v", persistedAtt.StoragePath, openErr)
+	}
+	diskBytes, readErr := io.ReadAll(rc)
+	_ = rc.Close()
+	if readErr != nil || string(diskBytes) != string(pngFile.Content) {
+		t.Fatalf("disk file mismatch (err=%v len=%d want=%d)", readErr, len(diskBytes), len(pngFile.Content))
+	}
+
+	// Streamed via private attachment endpoint.
+	streamRes := authedJSON.Get("/attachments/" + persistedAtt.UUID).AssertOK()
+	if streamRes.Body != string(pngFile.Content) {
+		t.Fatalf("streamed attachment bytes mismatch")
+	}
+
+	// Happy path 2: multipart text-only works cleanly with empty attachments slice.
+	textRes := authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"  Multipart text only  "},
+	})
+	textRes.AssertStatus(http.StatusCreated)
+	var textCreated map[string]any
+	if err := json.Unmarshal([]byte(textRes.Body), &textCreated); err != nil {
+		t.Fatalf("unmarshal text multipart response: %v", err)
+	}
+	if textCreated["body"] != "Multipart text only" {
+		t.Fatalf("text multipart body = %v, want trimmed", textCreated["body"])
+	}
+	if textAtts, ok := textCreated["attachments"].([]any); !ok || len(textAtts) != 0 {
+		t.Fatalf("expected 0 attachments for text-only multipart, got %#v", textCreated["attachments"])
+	}
+
+	queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](2)
+	dispatched.AssertNotDispatched[conversation.MessageSent]()
+	broadcasts.AssertNothingBroadcasted()
+}
+
+func TestConversationMessagesDeletesDiskFileWhenDatabaseInsertFails(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	mediaRoot := t.TempDir()
+	localStore, err := services.NewLocalMediaStorage(mediaRoot)
+	if err != nil {
+		t.Fatalf("NewLocalMediaStorage: %v", err)
+	}
+	mediaCfg := appconfig.MediaFrom(ctx)
+	mediaCfg.Disk = models.AttachmentStorageDiskLocal
+	mediaCfg.LocalRootDir = mediaRoot
+	mediaCfg.Storage = localStore
+
+	fix := seedConversationMessageFixture(t, client, "msg-010", "rollback-agent@example.test", true, true)
+	grantMessageWritePrivileges(t, ctx)
+
+	// Revoke INSERT on attachments for krm_app inside this test transaction so
+	// message creation and mediaStorage.Save succeed, then attachment INSERT fails.
+	if _, err := db.Exec(ctx, "RESET ROLE"); err != nil {
+		t.Fatalf("RESET ROLE: %v", err)
+	}
+	if _, err := db.Exec(ctx, "REVOKE INSERT ON attachments FROM krm_app"); err != nil {
+		t.Fatalf("REVOKE INSERT ON attachments: %v", err)
+	}
+	if _, err := db.Exec(ctx, "SET LOCAL ROLE krm_app"); err != nil {
+		t.Fatalf("SET LOCAL ROLE krm_app: %v", err)
+	}
+
+	queued := queuetest.New(client)
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	authedJSON := client.WithoutRedirects().
+		ActingAs(&fix.user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+		WithHeader("Accept", "application/json")
+
+	res := authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionOutbound},
+		"body":      {"Should roll back completely"},
+	}, webtest.FakeImage("attachment", "rollback.png", 3, 3))
+	res.AssertStatus(http.StatusInternalServerError)
+
+	// Disk file must have been deleted.
+	if files := countFilesInDir(t, mediaRoot); files != 0 {
+		t.Fatalf("expected 0 files remaining on disk after DB failure, got %d", files)
+	}
+
+	// Database changes (message, attachment, conversation.last_message_at) must have rolled back.
+	var (
+		msgs        []models.Message
+		atts        []models.Attachment
+		updatedConv models.Conversation
+		tc          services.TenantContext
+	)
+	if err := tc.WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		var qErr error
+		msgs, qErr = model.Query[models.Message]().Get(txCtx)
+		if qErr != nil {
+			return qErr
+		}
+		atts, qErr = model.Query[models.Attachment]().Get(txCtx)
+		if qErr != nil {
+			return qErr
+		}
+		updatedConv, qErr = model.Query[models.Conversation]().WhereEq("id", fix.conv.ID).First(txCtx)
+		return qErr
+	}); err != nil {
+		t.Fatalf("inspect rolled-back state: %v", err)
+	}
+
+	if len(msgs) != 0 || len(atts) != 0 {
+		t.Fatalf("expected 0 messages and 0 attachments after rollback, got msgs=%d atts=%d", len(msgs), len(atts))
+	}
+	if updatedConv.LastMessageAt != nil {
+		t.Fatalf("expected conversation last_message_at to remain nil after rollback, got %v", *updatedConv.LastMessageAt)
+	}
+
+	queued.AssertNothingPushed()
+	dispatched.AssertNotDispatched[conversation.MessageSent]()
+	broadcasts.AssertNothingBroadcasted()
+}
+
+func TestConversationMessagesInternalNoteWithAttachmentPermittedWhenWhatsAppWindowExpired(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	mediaRoot := t.TempDir()
+	localStore, err := services.NewLocalMediaStorage(mediaRoot)
+	if err != nil {
+		t.Fatalf("NewLocalMediaStorage: %v", err)
+	}
+	mediaCfg := appconfig.MediaFrom(ctx)
+	mediaCfg.Disk = models.AttachmentStorageDiskLocal
+	mediaCfg.LocalRootDir = mediaRoot
+	mediaCfg.Storage = localStore
+
+	fix := seedConversationMessageFixture(t, client, "msg-011", "expired-wa-note@example.test", true, true)
+	expiredAt := date.Now(ctx).Add(-48 * time.Hour)
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &fix.conv, db.Values{
+			"messaging_window_expires_at": expiredAt,
+		})
+	}); err != nil {
+		t.Fatalf("set expired messaging window: %v", err)
+	}
+
+	grantMessageWritePrivileges(t, ctx)
+
+	queued := queuetest.New(client)
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	authedJSON := client.WithoutRedirects().
+		ActingAs(&fix.user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+		WithHeader("Accept", "application/json")
+
+	pdfPayload := []byte("%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n")
+	res := authedJSON.Upload("/conversations/"+fix.conv.UUID+"/messages", url.Values{
+		"direction": {models.MessageDirectionInternalNote},
+	}, webtest.File{
+		Field:   "attachments",
+		Name:    "internal-brief.pdf",
+		Content: pdfPayload,
+	})
+	res.AssertStatus(http.StatusCreated)
+
+	var created map[string]any
+	if err := json.Unmarshal([]byte(res.Body), &created); err != nil {
+		t.Fatalf("unmarshal internal note attachment response: %v", err)
+	}
+	assertNoSensitiveMessageOrAttachmentKeys(t, created, "expired_wa_internal_note")
+
+	if created["direction"] != models.MessageDirectionInternalNote {
+		t.Fatalf("direction = %v, want internal_note", created["direction"])
+	}
+	if created["delivery_status"] != models.MessageDeliveryStatusSent {
+		t.Fatalf("delivery_status = %v, want sent", created["delivery_status"])
+	}
+	atts := created["attachments"].([]any)
+	if len(atts) != 1 || atts[0].(map[string]any)["mime_type"] != "application/pdf" {
+		t.Fatalf("unexpected attachments payload: %#v", created["attachments"])
+	}
+
+	queued.AssertNothingPushed()
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
+	dispatched.AssertDispatched(func(ev conversation.MessageSent) bool {
+		return ev.Direction == models.MessageDirectionInternalNote &&
+			ev.InteractionType == fix.conv.InteractionType &&
+			ev.MessagingWindowExpiresAt != nil &&
+			ev.MessagingWindowExpiresAt.Equal(expiredAt) &&
+			len(ev.Attachments) == 1 &&
+			ev.Attachments[0].MimeType == "application/pdf" &&
+			ev.Attachments[0].OriginalFilename == "internal-brief.pdf" &&
+			ev.Attachments[0].Status == models.AttachmentStatusReady
+	})
+	broadcasts.AssertBroadcastedTimes[ws.InternalNote](1)
+	broadcasts.AssertBroadcasted(func(ev ws.InternalNote, b broadcasttest.Broadcast) bool {
+		return b.Queued &&
+			len(b.Channels) == 1 &&
+			b.Channels[0] == broadcast.Private("tenant."+fix.tenant.UUID+".conversation."+fix.conv.UUID) &&
+			len(ev.Attachments) == 1 &&
+			ev.Attachments[0].MimeType == "application/pdf" &&
+			ev.Attachments[0].Status == models.AttachmentStatusReady
+	})
 }

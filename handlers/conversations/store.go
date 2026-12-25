@@ -159,14 +159,16 @@ func Store(r *web.Request) *web.Response {
 		}
 
 		createdEvent := conversation.ConversationCreated{
-			TenantUUID:       activeTenant.UUID,
-			ConversationUUID: conv.UUID,
-			InboxUUID:        inb.UUID,
-			ContactUUID:      contact.UUID,
-			Channel:          inb.Channel,
-			Status:           conv.Status,
-			Subject:          conv.Subject,
-			CreatedAt:        conv.CreatedAt,
+			TenantUUID:               activeTenant.UUID,
+			ConversationUUID:         conv.UUID,
+			InboxUUID:                inb.UUID,
+			ContactUUID:              contact.UUID,
+			Channel:                  inb.Channel,
+			Status:                   conv.Status,
+			InteractionType:          conv.InteractionType,
+			MessagingWindowExpiresAt: conv.MessagingWindowExpiresAt,
+			Subject:                  conv.Subject,
+			CreatedAt:                conv.CreatedAt,
 		}
 		if assignedAgent != nil {
 			createdEvent.AgentUUID = assignedAgent.UUID

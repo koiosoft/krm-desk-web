@@ -1571,3 +1571,260 @@ func TestConversationsIndexCanSimulateInboundByEnvironment(t *testing.T) {
 		})
 	}
 }
+
+func TestConversationsShowIncludesMessagingWindowInteractionTypeAndMessageAttachments(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Window Agent", "conv-window-agent@example.test")
+	tenant := seedDashboardTenant(t, ctx, "KOIOSOFT Window", "conv-window-t1", "#0f172a", "#38bdf8", nil, true)
+	seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+
+	windowExpiresAt := time.Date(2026, 12, 26, 15, 4, 5, 0, time.UTC)
+	baseTime := time.Date(2026, 12, 25, 15, 4, 5, 0, time.UTC)
+
+	var (
+		waConvUUID       string
+		liveConvUUID     string
+		msgWithAttsUUID  string
+		msgEmptyAttsUUID string
+		att1UUID         string
+		att2UUID         string
+		extMediaID       = "wa-media-123"
+		attLastError     = "secret-internal-download-error-stack"
+		tc               services.TenantContext
+	)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		waInbox := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000004001",
+			Name:     "WhatsApp Support",
+			Channel:  models.InboxChannelWhatsApp,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &waInbox, inbox.Config{"access_token": "wa-secret-token"}); err != nil {
+			return err
+		}
+
+		liveInbox := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000004002",
+			Name:     "Livechat Support",
+			Channel:  models.InboxChannelLivechat,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &liveInbox, inbox.Config{"widget_key": "live-secret-key"}); err != nil {
+			return err
+		}
+
+		contact := models.Contact{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000004003",
+			Name:     "WA Customer",
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+
+		waConv := models.Conversation{
+			TenantID:                 tenant.ID,
+			UUID:                     "00000000-0000-4000-8000-000000004004",
+			InboxID:                  waInbox.ID,
+			ContactID:                contact.ID,
+			Status:                   models.ConversationStatusOpen,
+			InteractionType:          models.ConversationInteractionTypeDirectMessage,
+			MessagingWindowExpiresAt: &windowExpiresAt,
+			LastMessageAt:            &baseTime,
+		}
+		if err := model.Create(txCtx, &waConv); err != nil {
+			return err
+		}
+		waConvUUID = waConv.UUID
+
+		earlier := baseTime.Add(-5 * time.Minute)
+		liveConv := models.Conversation{
+			TenantID:        tenant.ID,
+			UUID:            "00000000-0000-4000-8000-000000004005",
+			InboxID:         liveInbox.ID,
+			ContactID:       contact.ID,
+			Status:          models.ConversationStatusOpen,
+			InteractionType: models.ConversationInteractionTypeLivechat,
+			LastMessageAt:   &earlier,
+		}
+		if err := model.Create(txCtx, &liveConv); err != nil {
+			return err
+		}
+		liveConvUUID = liveConv.UUID
+
+		msgWithAtts := models.Message{
+			TenantID:       tenant.ID,
+			UUID:           "00000000-0000-4000-8000-000000004006",
+			ConversationID: waConv.ID,
+			Direction:      models.MessageDirectionInbound,
+			SenderType:     models.MessageSenderTypeContact,
+			Body:           "See attached files",
+			DeliveryStatus: models.MessageDeliveryStatusSent,
+		}
+		if err := model.Create(txCtx, &msgWithAtts); err != nil {
+			return err
+		}
+		msgWithAttsUUID = msgWithAtts.UUID
+
+		msgEmptyAtts := models.Message{
+			TenantID:       tenant.ID,
+			UUID:           "00000000-0000-4000-8000-000000004007",
+			ConversationID: waConv.ID,
+			Direction:      models.MessageDirectionInbound,
+			SenderType:     models.MessageSenderTypeContact,
+			Body:           "No attachments here",
+			DeliveryStatus: models.MessageDeliveryStatusSent,
+		}
+		if err := model.Create(txCtx, &msgEmptyAtts); err != nil {
+			return err
+		}
+		msgEmptyAttsUUID = msgEmptyAtts.UUID
+
+		if _, err := db.Exec(txCtx, "UPDATE messages SET created_at = ? WHERE id = ?", baseTime, msgWithAtts.ID); err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, "UPDATE messages SET created_at = ? WHERE id = ?", baseTime.Add(time.Minute), msgEmptyAtts.ID); err != nil {
+			return err
+		}
+
+		att1 := models.Attachment{
+			TenantID:         tenant.ID,
+			UUID:             "00000000-0000-4000-8000-000000004008",
+			ConversationID:   waConv.ID,
+			MessageID:        msgWithAtts.ID,
+			StorageDisk:      models.AttachmentStorageDiskLocal,
+			StoragePath:      "tenants/1/secret-private-path/first.png",
+			OriginalFilename: "first.png",
+			MimeType:         "image/png",
+			SizeBytes:        1024,
+			ExternalMediaID:  &extMediaID,
+			Status:           models.AttachmentStatusReady,
+		}
+		if err := model.Create(txCtx, &att1); err != nil {
+			return err
+		}
+		att1UUID = att1.UUID
+
+		att2 := models.Attachment{
+			TenantID:         tenant.ID,
+			UUID:             "00000000-0000-4000-8000-000000004009",
+			ConversationID:   waConv.ID,
+			MessageID:        msgWithAtts.ID,
+			StorageDisk:      models.AttachmentStorageDiskLocal,
+			StoragePath:      "tenants/1/secret-private-path/second.pdf",
+			OriginalFilename: "second.pdf",
+			MimeType:         "application/pdf",
+			SizeBytes:        2048,
+			Status:           models.AttachmentStatusFailed,
+			LastError:        &attLastError,
+		}
+		if err := model.Create(txCtx, &att2); err != nil {
+			return err
+		}
+		att2UUID = att2.UUID
+		return nil
+	}); err != nil {
+		t.Fatalf("seed window/attachment conversation: %v", err)
+	}
+
+	grantConversationRuntimePrivileges(t, ctx)
+
+	authed := client.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	res := authed.Get("/conversations/"+waConvUUID).
+		AssertOK().
+		AssertHeader("X-Inertia", "true").
+		AssertJSONPath("component", "Conversations/Index")
+
+	for _, leaked := range []string{"secret-private-path", attLastError, "wa-secret-token", "live-secret-key"} {
+		if strings.Contains(res.Body, leaked) {
+			t.Fatalf("response leaked sensitive value %q", leaked)
+		}
+	}
+
+	var payload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+
+	convsProp := payload.Props["conversations"].(map[string]any)
+	convRows := convsProp["data"].([]any)
+	if len(convRows) != 2 {
+		t.Fatalf("expected 2 conversations, got %d", len(convRows))
+	}
+
+	wantWindow := windowExpiresAt.UTC().Format(time.RFC3339)
+	waListItem := convRows[0].(map[string]any)
+	liveListItem := convRows[1].(map[string]any)
+	if waListItem["uuid"] != waConvUUID || liveListItem["uuid"] != liveConvUUID {
+		t.Fatalf("unexpected conversation list order: %v, %v", waListItem["uuid"], liveListItem["uuid"])
+	}
+	if waListItem["interaction_type"] != models.ConversationInteractionTypeDirectMessage {
+		t.Fatalf("waListItem.interaction_type = %v, want %q", waListItem["interaction_type"], models.ConversationInteractionTypeDirectMessage)
+	}
+	if waListItem["messaging_window_expires_at"] != wantWindow {
+		t.Fatalf("waListItem.messaging_window_expires_at = %v, want %q", waListItem["messaging_window_expires_at"], wantWindow)
+	}
+	if liveListItem["interaction_type"] != models.ConversationInteractionTypeLivechat {
+		t.Fatalf("liveListItem.interaction_type = %v, want %q", liveListItem["interaction_type"], models.ConversationInteractionTypeLivechat)
+	}
+	if liveListItem["messaging_window_expires_at"] != nil {
+		t.Fatalf("liveListItem.messaging_window_expires_at = %v, want nil", liveListItem["messaging_window_expires_at"])
+	}
+
+	selected := payload.Props["selected_conversation"].(map[string]any)
+	assertNoForbiddenSerializationKeys(t, selected, "selected_conversation")
+	if selected["interaction_type"] != models.ConversationInteractionTypeDirectMessage {
+		t.Fatalf("selected.interaction_type = %v, want %q", selected["interaction_type"], models.ConversationInteractionTypeDirectMessage)
+	}
+	if selected["messaging_window_expires_at"] != wantWindow {
+		t.Fatalf("selected.messaging_window_expires_at = %v, want %q", selected["messaging_window_expires_at"], wantWindow)
+	}
+
+	msgs := selected["messages"].([]any)
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(msgs))
+	}
+
+	msg1 := msgs[0].(map[string]any)
+	msg2 := msgs[1].(map[string]any)
+	if msg1["uuid"] != msgWithAttsUUID || msg2["uuid"] != msgEmptyAttsUUID {
+		t.Fatalf("unexpected message order: %v, %v", msg1["uuid"], msg2["uuid"])
+	}
+
+	atts1, ok := msg1["attachments"].([]any)
+	if !ok || len(atts1) != 2 {
+		t.Fatalf("expected 2 attachments on first message, got %#v", msg1["attachments"])
+	}
+	firstAtt := atts1[0].(map[string]any)
+	secondAtt := atts1[1].(map[string]any)
+	if firstAtt["uuid"] != att1UUID || secondAtt["uuid"] != att2UUID {
+		t.Fatalf("unexpected attachment order: %v, %v", firstAtt["uuid"], secondAtt["uuid"])
+	}
+	if firstAtt["original_filename"] != "first.png" || firstAtt["mime_type"] != "image/png" || firstAtt["external_media_id"] != extMediaID || firstAtt["status"] != models.AttachmentStatusReady {
+		t.Fatalf("unexpected first attachment fields: %#v", firstAtt)
+	}
+	if secondAtt["original_filename"] != "second.pdf" || secondAtt["status"] != models.AttachmentStatusFailed {
+		t.Fatalf("unexpected second attachment fields: %#v", secondAtt)
+	}
+	for _, attObj := range []map[string]any{firstAtt, secondAtt} {
+		for _, forbiddenKey := range []string{"id", "tenant_id", "conversation_id", "message_id", "storage_disk", "storage_path", "last_error"} {
+			if _, exists := attObj[forbiddenKey]; exists {
+				t.Fatalf("attachment exposed forbidden key %q: %#v", forbiddenKey, attObj)
+			}
+		}
+	}
+
+	atts2, ok := msg2["attachments"].([]any)
+	if !ok || len(atts2) != 0 {
+		t.Fatalf("expected empty non-null attachments array on second message, got %#v", msg2["attachments"])
+	}
+}

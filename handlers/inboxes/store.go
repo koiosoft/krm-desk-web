@@ -97,7 +97,7 @@ func Store(r *web.Request) *web.Response {
 			return err
 		}
 
-		secret, err := inbox.PrepareCreate(txCtx, &target, form.Config)
+		secret, err := prepareCreateInbox(txCtx, &target, form.Config)
 		if err != nil {
 			return err
 		}
@@ -128,6 +128,18 @@ func Store(r *web.Request) *web.Response {
 	}
 
 	return redirectInboxesIndex(r)
+}
+
+func prepareCreateInbox(ctx context.Context, target *models.Inbox, cfg inbox.Config) (string, error) {
+	if target.Channel == models.InboxChannelWhatsApp {
+		waCfg, err := inbox.WhatsAppConfigFromConfig(cfg)
+		if err != nil {
+			return "", err
+		}
+		return inbox.PrepareCreateWhatsApp(ctx, target, waCfg)
+	}
+
+	return inbox.PrepareCreate(ctx, target, cfg)
 }
 
 func redirectInboxesIndex(r *web.Request) *web.Response {

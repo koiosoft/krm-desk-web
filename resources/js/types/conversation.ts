@@ -6,6 +6,16 @@ export const CONVERSATION_STATUSES = ['open', 'abandoned', 'resolved'] as const;
 
 export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
 
+export const CONVERSATION_INTERACTION_TYPES = [
+    'direct_message',
+    'post_comment',
+    'public_question',
+    'email',
+    'livechat',
+] as const;
+
+export type ConversationInteractionType = (typeof CONVERSATION_INTERACTION_TYPES)[number];
+
 export const MESSAGE_DIRECTIONS = ['inbound', 'outbound', 'internal_note'] as const;
 
 export type MessageDirection = (typeof MESSAGE_DIRECTIONS)[number];
@@ -17,6 +27,25 @@ export type MessageSenderType = (typeof MESSAGE_SENDER_TYPES)[number];
 export const MESSAGE_DELIVERY_STATUSES = ['pending', 'processing', 'sent', 'failed'] as const;
 
 export type MessageDeliveryStatus = (typeof MESSAGE_DELIVERY_STATUSES)[number];
+
+export const ATTACHMENT_STATUSES = ['pending', 'ready', 'failed'] as const;
+
+export type AttachmentStatus = (typeof ATTACHMENT_STATUSES)[number];
+
+/**
+ * Sanitized attachment metadata serialized on messages and broadcast events.
+ * Excludes storage_path, internal numeric IDs, and unsafe last_error values.
+ */
+export interface Attachment {
+    uuid: string;
+    original_filename: string;
+    mime_type: string;
+    size_bytes: number;
+    external_media_id?: string | null;
+    status: AttachmentStatus;
+    created_at?: string;
+    updated_at?: string;
+}
 
 /**
  * Sanitized inbox summary attached to a conversation payload.
@@ -48,6 +77,8 @@ export interface Contact {
 export interface Conversation {
     uuid: string;
     status: ConversationStatus;
+    interaction_type?: ConversationInteractionType;
+    messaging_window_expires_at?: string | null;
     subject: string | null;
     external_thread_id: string | null;
     channel_metadata: Record<string, unknown>;
@@ -73,6 +104,7 @@ export interface Message {
     channel_metadata: Record<string, unknown>;
     attempts: number;
     last_error: string | null;
+    attachments?: Attachment[];
     created_at: string;
     updated_at: string;
 }
@@ -132,6 +164,8 @@ export interface ConversationCreatedEvent {
     contact_uuid?: string;
     channel: InboxChannel;
     status: ConversationStatus;
+    interaction_type?: ConversationInteractionType;
+    messaging_window_expires_at?: string | null;
     subject?: string | null;
     agent_uuid?: string;
     agent_kind?: AgentKind;
@@ -145,6 +179,8 @@ export interface ConversationUpdatedEvent {
     contact_uuid?: string;
     status: ConversationStatus;
     previous_status?: ConversationStatus;
+    interaction_type?: ConversationInteractionType;
+    messaging_window_expires_at?: string | null;
     subject?: string | null;
     agent_uuid?: string;
     agent_kind?: AgentKind;
@@ -174,6 +210,9 @@ export interface MessageReceivedEvent {
     sender_type: MessageSenderType;
     body: string;
     external_message_id?: string | null;
+    interaction_type?: ConversationInteractionType;
+    messaging_window_expires_at?: string | null;
+    attachments?: Attachment[];
     created_at: string;
 }
 
@@ -191,6 +230,9 @@ export interface MessageSentEvent {
     delivery_status: MessageDeliveryStatus;
     body: string;
     external_message_id?: string | null;
+    interaction_type?: ConversationInteractionType;
+    messaging_window_expires_at?: string | null;
+    attachments?: Attachment[];
     created_at: string;
 }
 
@@ -204,7 +246,22 @@ export interface InternalNoteEvent {
     agent_uuid?: string;
     agent_kind?: AgentKind;
     body: string;
+    attachments?: Attachment[];
     created_at: string;
+}
+
+export interface AttachmentUpdatedEvent {
+    tenant_uuid: string;
+    inbox_uuid: string;
+    conversation_uuid: string;
+    message_uuid: string;
+    attachment_uuid: string;
+    original_filename: string;
+    mime_type: string;
+    size_bytes: number;
+    external_media_id?: string | null;
+    status: AttachmentStatus;
+    updated_at: string;
 }
 
 export interface ConversationTypingEvent {

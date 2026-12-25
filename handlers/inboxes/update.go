@@ -95,7 +95,19 @@ func Update(r *web.Request) *web.Response {
 			values["from_address"] = merged.FromAddress
 			values["reply_to_address"] = merged.ReplyToAddress
 		}
-		if form.Config.Present {
+		if effectiveChannel == models.InboxChannelWhatsApp {
+			if form.Config.Present {
+				encryptedCfg, err := inbox.ResolveWhatsAppConfigMapUpdate(txCtx, target.EncryptedConfig, form.Config)
+				if err != nil {
+					return err
+				}
+				values["encrypted_config"] = encryptedCfg
+			} else if form.Channel.Present && target.Channel != models.InboxChannelWhatsApp {
+				if err := validateStoredWhatsAppConfig(txCtx, target.EncryptedConfig); err != nil {
+					return err
+				}
+			}
+		} else if form.Config.Present {
 			encryptedCfg, err := inbox.ResolveConfigUpdate(txCtx, target.EncryptedConfig, form.Config)
 			if err != nil {
 				return err
@@ -138,4 +150,18 @@ func mergedEmailFields(target *models.Inbox, update inbox.EmailFieldsUpdate) inb
 	}
 
 	return fields
+}
+
+func validateStoredWhatsAppConfig(ctx context.Context, encrypted string) error {
+	var existing inbox.WhatsAppConfig
+	if strings.TrimSpace(encrypted) != "" {
+		decrypted, err := inbox.DecryptWhatsAppConfig(ctx, encrypted)
+		if err != nil {
+			return err
+		}
+		existing = decrypted
+	}
+
+	_, err := inbox.ValidateWhatsAppConfig(ctx, existing)
+	return err
 }
