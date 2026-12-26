@@ -21,7 +21,8 @@
 - **Diagramas C4 (`docs/architecture/c4/`):**
   - [C1 — Contexto (`c1-context.md`)](docs/architecture/c4/c1-context.md)
   - [C2 — Contenedores (`c2-container.md`)](docs/architecture/c4/c2-container.md)
-  - [C3 — Componentes (`c3-component.md`)](docs/architecture/c4/c3-component.md)
+  - [C3 — Componentes Backend Go (`c3-component.md`)](docs/architecture/c4/c3-component.md)
+  - [C3 — Componentes Frontend React/Inertia (`c3-frontend.md`)](docs/architecture/c4/c3-frontend.md)
 - **Flujos de secuencia (`docs/architecture/flows/`):**
   - [Webhook entrante (`inbound-webhook.md`)](docs/architecture/flows/inbound-webhook.md)
   - [Respuesta de agente (`agent-reply.md`)](docs/architecture/flows/agent-reply.md)
