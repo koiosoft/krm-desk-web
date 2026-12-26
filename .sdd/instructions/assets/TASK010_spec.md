@@ -1,3 +1,5 @@
 ## Specification: TASK010
-Change jobs/download_whatsapp_media.go to remove the newly written file when the attachment update reports affected == 0 instead of leaving an orphaned file on disk.
-Limit cleanup in jobs/download_whatsapp_media.go to the newly written file so a losing download cannot delete the winning attachment's stored media.
+Add services/ai_turn_dispatcher.go to resolve eligible tenant-scoped AI configuration and replace immediate turn invocation with queue.Delay(time.Duration(effectiveCoalesceMs) * time.Millisecond).Dispatch(ctx, jobs.ProcessAITurnJob{...}).
+Populate TenantID, TenantUUID, ConversationID, ConversationUUID, TriggerMessageID, and EnqueuedAt in services/ai_turn_dispatcher.go; use internal numeric identifiers for database IDs, string UUIDs, and date.Now(ctx) for EnqueuedAt.
+Use the profile coalesce_window_ms value, whose schema default is 4000, in services/ai_turn_dispatcher.go and follow the go.laravel.com@v0.4.0 queue.Delay or queue.DelayUntil APIs.
+Return dispatch errors from services/ai_turn_dispatcher.go and require callers to invoke dispatch only after successful transaction commit, never inside db.AfterCommit; preserve the framework behavior that the sync connection ignores delays.

@@ -1,4 +1,6 @@
 ## Specification: TASK001
-Change ValidateURL in config/media.go from accepting nonstandard production HTTPS ports to requiring implicit HTTPS port 443 or explicit port 443; permit arbitrary ports only for loopback hosts explicitly allowed in test mode.
-Change ValidateURL and normalizeAllowlistEntry in config/media.go to reject private, link-local, and loopback IP addresses outside test mode rather than accepting unsafe media destinations.
-Keep the validation changes in config/media.go minimal and compatible with offline httptest.Server usage; do not introduce schema changes or unrelated configuration abstractions.
+Add a forward-only migration in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go that extends agents from its existing constraints to include UNIQUE (tenant_id, id); leave agents_tenant_user_foreign unchanged.
+Extend inboxes in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go with media_ingestion TEXT NOT NULL DEFAULT 'store', restricted to 'store', 'ignore', or 'reject', and nullable default_ai_agent_id BIGINT referencing agents(id) ON DELETE SET NULL.
+Add the partial index on inboxes (tenant_id, default_ai_agent_id) WHERE default_ai_agent_id IS NOT NULL in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go.
+Backfill inboxes.media_ingestion in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go from the new default to 'ignore' for meta, 'reject' for livechat, and 'store' for other channels; wrap the backfill with the project's NO FORCE / FORCE ROW LEVEL SECURITY pattern.
+Extend conversations in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go with ai_paused BOOLEAN NOT NULL DEFAULT FALSE, ai_paused_at TIMESTAMPTZ NULL, and ai_pause_reason TEXT NULL.

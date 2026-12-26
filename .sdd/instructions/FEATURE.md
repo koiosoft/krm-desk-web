@@ -8,173 +8,211 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Harden WhatsApp ingestion, messaging, media handling, tenant isolation, response contracts, and conversation UI behavior without schema changes or deferred Sprint 2B work.
+Implement tenant-isolated supervised AI turns for KRM-Desk WhatsApp dogfooding, including extensible LLM drivers, media safeguards, delayed coalescing, JEV supervision, telemetry, and an idempotent KOIOSOFT seeder.
 
 ## Key Artifacts (to focus on)
-- **Files**: config/media.go, inbox/whatsapp.go, inbox/config.go, inbox/config_test.go, handlers/webhook/handler.go, handlers/conversations/store.go, handlers/conversations/messages.go, handlers/conversations/index.go, jobs/send_outgoing_message.go, jobs/send_outgoing_message_test.go, jobs/download_whatsapp_media.go, jobs/process_incoming_message.go, jobs/process_whatsapp_status.go, resources/js/pages/Conversations/Index.tsx, resources/js/types/conversation.ts, tests/feature/webhooks_test.go, tests/feature/whatsapp_messaging_test.go, config/media_test.go, inbox/whatsapp_test.go, handlers/webhook/handler_test.go, handlers/conversations/store_test.go, handlers/conversations/messages_test.go, handlers/conversations/index_test.go, jobs/download_whatsapp_media_test.go, jobs/process_incoming_message_test.go, jobs/process_whatsapp_status_test.go
-- **Classes/Interfaces**: MediaHostAllowlist, WhatsAppDriver, SendOutgoingMessageJob, DownloadWhatsAppMediaJob, MessageProp, PaginationLink, MessageComposer
-- **Configuration**: SESSION_DRIVER, phone_number_id, waba_id
+- **Files**: database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go, database/migrations/2024_01_01_000150_create_ai_tables.go, database/migrations/migrations.go, models/ai_provider.go, models/ai_model.go, models/ai_profile.go, models/agent_ai_config.go, models/ai_turn_log.go, models/inbox.go, models/conversation.go, llm/driver.go, llm/types.go, llm/ssrf.go, llm/openai_compatible.go, services/ai_turn_dispatcher.go, services/ai_media_ingestion.go, services/ai_preturn.go, services/ai_generation.go, services/ai_supervisor.go, services/ai_turn_persistence.go, jobs/process_ai_turn_job.go, database/seeders/koiosoft_ai_seeder.go, .env.example, llm/driver_test.go, llm/ssrf_test.go, llm/openai_compatible_test.go, services/ai_preturn_test.go, services/ai_supervisor_test.go, services/ai_media_ingestion_test.go, services/ai_turn_dispatcher_test.go, services/ai_generation_test.go, tests/integration/ai_rls_test.go, tests/integration/ai_migrations_test.go, tests/integration/ai_turn_pipeline_test.go, tests/integration/ai_coalescing_test.go, tests/integration/ai_ingestion_test.go, tests/integration/koiosoft_ai_seeder_test.go
+- **Classes/Interfaces**: AIProvider, AIModel, AIProfile, AgentAIConfig, AITurnLog, LLMDriver, Registry, ChatRequest, ChatResponse, ProcessAITurnJob, ProcessIncomingMessageJob, DownloadWhatsAppMediaJob, SendOutgoingMessageJob
+- **Configuration**: APP_KEY, APP_PREVIOUS_KEYS, OPENROUTER_API_KEY, app.current_tenant_id, ai_providers.driver, ai_providers.base_url, ai_providers.extra_headers, ai_models.supports_vision, ai_models.timeout_ms, ai_profiles.media_policy, ai_profiles.coalesce_window_ms, ai_profiles.history_limit, ai_profiles.jev_enabled, ai_profiles.jev_fallback_action, inboxes.media_ingestion, inboxes.default_ai_agent_id
 
 ## Task List
 
-- TASK001 [ ] Enforce production-safe media URL and allowlist validation in config/media.go. [ASSET: ./assets/TASK001_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input]
-- TASK002 [ ] Harden authenticated media downloads and redirect handling in inbox/whatsapp.go. [ASSET: ./assets/TASK002_spec.md]
+- TASK001 [ ] Extend the existing tenant schema for AI anchors in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go. [ASSET: ./assets/TASK001_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK002 [ ] Create and register the tenant-isolated AI schema in the AI migration and migration registry. [CONTEXT_REQUIRED: Exact token and latency column names/types, unspecified field defaults/nullability, and the existing migration registration API were not supplied.] [ASSET: ./assets/TASK002_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK003 [ ] Implement provider and model persistence types in models/ai_provider.go and models/ai_model.go. [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK004 [ ] Implement profile and agent configuration persistence types in models/ai_profile.go and models/agent_ai_config.go. [ASSET: ./assets/TASK004_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK005 [ ] Implement append-only turn telemetry in models/ai_turn_log.go. [CONTEXT_REQUIRED: Exact token and latency column names and types must match the finalized schema.] [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK006 [ ] Expose AI anchors internally in models/inbox.go and models/conversation.go without changing public contracts. [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK007 [ ] Define the extensible LLM contract and registry in llm/driver.go and llm/types.go. [ASSET: ./assets/TASK007_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK003 [ ] Use detected file content as the sole outbound media MIME authority in inbox/whatsapp.go. [ASSET: ./assets/TASK003_spec.md]
+- TASK008 [ ] Implement production URL and destination safeguards in llm/ssrf.go. [CONTEXT_REQUIRED: Existing production-environment detection and test-only override conventions were not supplied.] [ASSET: ./assets/TASK008_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK004 [ ] Filter webhook entries and changes against the resolved inbox identity in handlers/webhook/handler.go. [ASSET: ./assets/TASK004_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input, queues-and-workflows]
-- TASK005 [ ] Make webhook acknowledgments reflect successful Redis dispatch in handlers/webhook/handler.go. [ASSET: ./assets/TASK005_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK006 [ ] Remove reserved client metadata at both conversation and message creation boundaries. [ASSET: ./assets/TASK006_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input]
-- TASK007 [ ] Remove client-metadata recipient trust from SendOutgoingMessageJob in jobs/send_outgoing_message.go. [ASSET: ./assets/TASK007_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows, database-and-models]
-- TASK008 [ ] Derive conversation interaction type from the resolved inbox channel in handlers/conversations/store.go. [ASSET: ./assets/TASK008_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
-- TASK009 [ ] Exclude inactive and deleted inboxes during message creation in handlers/conversations/messages.go. [ASSET: ./assets/TASK009_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
-- TASK010 [ ] Delete media files that lose the attachment update race in jobs/download_whatsapp_media.go. [ASSET: ./assets/TASK010_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows, database-and-models]
-- TASK011 [ ] Handle duplicate inbound media inserts without aborting the message transaction in jobs/process_incoming_message.go. [ASSET: ./assets/TASK011_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows, database-and-models]
-- TASK012 [ ] Clamp inbound event timestamps in jobs/process_incoming_message.go. [ASSET: ./assets/TASK012_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK013 [ ] Restrict status updates to the correct outbound message and suppress repeated failures in jobs/process_whatsapp_status.go. [ASSET: ./assets/TASK013_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows, database-and-models]
-- TASK014 [ ] Sanitize MessageProp.last_error consistently in conversation list and message responses. [ASSET: ./assets/TASK014_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend]
-- TASK015 [ ] Add explicit tenant constraints to applicable conversation-list joins in handlers/conversations/index.go. [ASSET: ./assets/TASK015_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
-- TASK016 [ ] Preserve explicit clearing of the nonsecret phone_number_id field in MergeWhatsAppConfig in inbox/config.go. [ASSET: ./assets/TASK016_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input]
-- TASK017 [ ] Make pagination gap/ellipsis links use an explicit null page (locate where PaginationLink gap items are built, e.g. in handlers/conversations/index.go). [ASSET: ./assets/TASK017_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend]
-- TASK018 [ ] Reset MessageComposer identity when switching conversations in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK018_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
+- TASK009 [ ] Implement the OpenAI-compatible HTTP driver in llm/openai_compatible.go. [ASSET: ./assets/TASK009_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK010 [ ] Implement reusable delayed turn dispatch in services/ai_turn_dispatcher.go. [CONTEXT_REQUIRED: Effective agent/profile eligibility and overrides merge rules beyond the supplied schema were not specified.] [ASSET: ./assets/TASK010_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
+- TASK011 [ ] Implement Layer 1 WhatsApp media ingestion policy in services/ai_media_ingestion.go. [CONTEXT_REQUIRED: Existing attachment lifecycle APIs and exact store/ignore/reject side effects, including rejection messaging, were not supplied.] [ASSET: ./assets/TASK011_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK012 [ ] Implement deterministic coalescing and Pre-Turn evaluation in services/ai_preturn.go. [CONTEXT_REQUIRED: Exact eligible conversation statuses, messaging-window rules, override semantics, and missing-download timeout behavior were not supplied.] [ASSET: ./assets/TASK012_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK013 [ ] Implement primary-model generation in services/ai_generation.go. [ASSET: ./assets/TASK013_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK014 [ ] Implement strict JEV supervision and bounded retry decisions in services/ai_supervisor.go. [CONTEXT_REQUIRED: The exact decision-model prompt and treatment of unexpected or repeated RETRY verdicts were not supplied.] [ASSET: ./assets/TASK014_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK015 [ ] Implement race-safe turn persistence in services/ai_turn_persistence.go. [CONTEXT_REQUIRED: Existing message/system-note creation APIs, broadcast APIs, and eligible conversation status values were not supplied.] [ASSET: ./assets/TASK015_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK016 [ ] Implement the AI turn orchestration job in jobs/process_ai_turn_job.go. [CONTEXT_REQUIRED: Existing tenant-context initialization, job dependency resolution, and outgoing broadcast conventions were not supplied.] [ASSET: ./assets/TASK016_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
+- TASK017 [ ] Register ProcessAITurnJob in the existing jobs.All registry. [CONTEXT_REQUIRED: The source file containing jobs.All and its registration syntax were not supplied; limit this task to that single located file.] [ASSET: ./assets/TASK017_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, writing-laravel-go-apps]
+- TASK018 [ ] Wire WhatsApp inbound ingestion to media policy and post-commit AI dispatch. [CONTEXT_REQUIRED: The paths and transaction ownership of ProcessIncomingMessageJob and the WhatsApp webhook service were not supplied; modify at most those two owning source files.] [ASSET: ./assets/TASK018_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
+- TASK019 [ ] Extend simulate-inbound with post-commit delayed AI dispatch. [CONTEXT_REQUIRED: The source path of the existing POST /conversations/{uuid}/simulate-inbound handler and its transaction owner were not supplied; modify only that owning source file.] [ASSET: ./assets/TASK019_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
+- TASK020 [ ] Add attachment-ready AI re-enqueueing to DownloadWhatsAppMediaJob. [CONTEXT_REQUIRED: The DownloadWhatsAppMediaJob source path, attachment-ready representation, and its transaction boundary were not supplied; modify only that job source file.] [ASSET: ./assets/TASK020_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
+- TASK021 [ ] Implement the idempotent KOIOSOFT AI seeder in database/seeders/koiosoft_ai_seeder.go. [CONTEXT_REQUIRED: KOIOSOFT tenant/agent/inbox lookup keys, model slug environment variable names/defaults, profile prompts, policy values, and existing seeder invocation conventions were not supplied.] [ASSET: ./assets/TASK021_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
+- TASK022 [ ] Wire the optional AI seeder configuration into the existing seeder entry point and .env.example. [CONTEXT_REQUIRED: The seeder registry/entry-point source path, invocation policy, and model slug environment variable names were not supplied; modify only the located entry-point file and .env.example.] [ASSET: ./assets/TASK022_spec.md]
+## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] In config/media_test.go, cover implicit and explicit HTTPS port 443, rejected production nonstandard ports and schemes, private/link-local/loopback IPv4 and IPv6 destinations, allowlist normalization, and explicitly enabled loopback test ports.
-- UNIT002 [ ] In inbox/whatsapp_test.go, verify the initial validated media request includes the bearer token, same-host equivalent effective ports are handled consistently, different hosts/subdomains/effective ports receive no Authorization, every redirect is revalidated, excessive redirects fail, and the shared client remains unchanged. Use offline transports or httptest.Server.
-- UNIT003 [ ] In inbox/whatsapp_test.go, upload content whose magic-byte MIME disagrees with att.MimeType and assert the outbound request uses detectedMIME exclusively.
-- UNIT004 [ ] In handlers/webhook/handler_test.go, normalize mixed matching and mismatching phone/account entries and changes; assert only resolved-inbox items survive and waba_id matching is conditional on inbox configuration.
-- UNIT005 [ ] In handlers/webhook/handler_test.go, use a queue fake to cover complete dispatch success, zero eligible jobs, first-dispatch failure, and partial dispatch followed by failure; assert actual queued counts on success and HTTP 500 on any failure.
-- UNIT006 [ ] In handlers/conversations/store_test.go and handlers/conversations/messages_test.go, submit whatsapp_* and wa_* keys plus exact to and wa_id keys alongside ordinary metadata; assert reserved values are stripped and ordinary values remain.
-- UNIT007 [ ] In jobs/send_outgoing_message_test.go, cover conflicting legacy to and wa_id metadata and assert recipient resolution uses only authoritative application data.
-- UNIT008 [ ] In handlers/conversations/store_test.go, verify email, livechat, and other channels map respectively to email, livechat, and direct_message despite conflicting request interaction types.
-- UNIT009 [ ] In handlers/conversations/messages_test.go, cover active, inactive, and soft-deleted inbox lookups and assert unavailable inboxes cannot create or enqueue messages.
-- UNIT010 [ ] In jobs/download_whatsapp_media_test.go, use t.TempDir() to verify affected == 0 removes only the newly written file, while successful updates and an existing winning attachment file remain intact.
-- UNIT011 [ ] In jobs/process_incoming_message_test.go, cover newly inserted versus conflict-skipped attachment results and assert only a newly inserted nonzero attachment identifier causes download dispatch.
-- UNIT012 [ ] In jobs/process_incoming_message_test.go, freeze the reference time and test timestamps below, at, within, and above the inclusive [now - 24h, now] interval.
-- UNIT013 [ ] In jobs/process_whatsapp_status_test.go, verify an incoming failed status returns false for an already failed message, and retain coverage for out-of-order sent, delivered, read, and failed transitions.
-- UNIT014 [ ] In handlers/conversations/index_test.go and handlers/conversations/messages_test.go, serialize last_error values containing stack traces, internal identifiers, and token/secret strings; assert none of the sensitive values appear in response props.
-- UNIT015 [ ] In inbox/config_test.go, distinguish omitted, explicitly empty, and nonempty phone_number_id inputs and verify secret preservation remains unchanged.
-- UNIT016 [ ] In the test file adjacent to the pagination link builder (e.g. handlers/conversations/index_test.go), assert gap/ellipsis links serialize an explicit null page and ordinary page links retain numeric values.
+- UNIT001 [ ] In llm/driver_test.go, verify registry resolution, injectable clients, typed unknown-driver errors, and independent primary/decision driver use.
+- UNIT002 [ ] In llm/ssrf_test.go, verify production rejection of non-HTTPS URLs and private, loopback, and link-local literal/resolved destinations, including redirect bypass attempts; verify httptest.Server access requires the explicit test-only override.
+- UNIT003 [ ] In llm/openai_compatible_test.go, use httptest.Server and an injected client to verify completion payloads, vision content, model settings, usage parsing, allowed extra headers, and filtering or rejection of Authorization, Content-Type, Host, and Content-Length.
+- UNIT004 [ ] In llm/openai_compatible_test.go, verify timeout_ms, caller cancellation, the 2 MiB response limit, invalid JSON, 401/403, 429, and upstream 5xx classifications; assert errors contain no echoed response body or credential.
+- UNIT005 [ ] In services/ai_media_ingestion_test.go, verify the agreed store/ignore/reject attachment actions independently of profile media policy and confirm ignored/rejected media cannot enter the normal download branch.
+- UNIT006 [ ] In services/ai_turn_dispatcher_test.go, fake the queue and clock to verify effective delay, all payload fields, date.Now(ctx)-based EnqueuedAt, ineligible configuration handling, and propagation of queue failures.
+- UNIT007 [ ] In services/ai_preturn_test.go, use a fake driver and client.TravelTo-compatible clock to verify zero-token handoff_human, zero-token ask_text, vision-disabled analysis fallback, and readiness waiting only for supported analyze_with_ai.
+- UNIT008 [ ] In services/ai_preturn_test.go, verify coalescing comparisons against trigger ID/timestamp, history_limit handling, paused/ineligible decisions, and that snapshot evaluation never invokes an LLM.
+- UNIT009 [ ] In services/ai_generation_test.go, use fake drivers to verify primary-model selection, prompt/history/media mapping, retry-feedback propagation, usage/latency collection, and sanitized failures without real HTTP.
+- UNIT010 [ ] In services/ai_supervisor_test.go, verify APPROVE, CLARIFY with fused_message, RETRY with retry_feedback, HANDOFF_HUMAN, required-field failures, unknown verdicts, malformed JSON, and the one-regeneration ceiling.
+- UNIT011 [ ] In services/ai_supervisor_test.go, verify JEV-disabled bypass and both configured fallback actions on timeout/provider/JSON failures; assert sanitized reasons and decision usage.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] In tests/feature/webhooks_test.go, set SESSION_DRIVER=redis, snapshot namespaced session keys, exercise valid GET and signed POST webhook requests, and assert zero new Redis session keys. Use isolated Redis queue namespaces and never FlushDB on Redis DB 0.
-- INT002 [ ] In tests/feature/webhooks_test.go, send correctly signed mixed-inbox and mixed-account payloads through real routing and assert only matching items reach the isolated Redis queue; verify dispatch failure returns HTTP 500 rather than HTTP 202.
-- INT003 [ ] In tests/feature/whatsapp_messaging_test.go, exercise a signed inbound webhook through an isolated Redis queue and worker, serve media metadata and download responses through offline httptest.Server endpoints, and verify the attachment becomes ready with a real file under t.TempDir().
-- INT004 [ ] In tests/feature/whatsapp_messaging_test.go, process concurrent or repeated tenant/media inserts against the existing partial unique index; verify the message transaction commits, only inserted attachments dispatch downloads, and no zero attachment identifier enters the queue.
-- INT005 [ ] In tests/feature/whatsapp_messaging_test.go, exercise outbound text sending and the two-step media upload/send flow against httptest.Server; assert wamid persistence, content-derived upload MIME, authoritative recipient selection, and no reserved client metadata persistence.
-- INT006 [ ] In tests/feature/whatsapp_messaging_test.go, deliver out-of-order sent, delivered, read, and failed callbacks, including repeated failed callbacks and an inbound message sharing an external identifier; assert only the correct tenant/inbox outbound message changes and existing status-order rules hold.
-- INT007 [ ] In tests/feature/whatsapp_messaging_test.go, seed an expired twenty-four-hour messaging window and assert outbound messaging is blocked while internal_note creation remains allowed.
-- INT008 [ ] In tests/feature/whatsapp_messaging_test.go, seed KOIOSOFT and DEMO Tenant and verify isolation of events, conversation-list joins, messages, attachments, status updates, media identifiers, and queued work while krm_app has rolbypassrls = false.
-- INT009 [ ] In tests/feature/whatsapp_messaging_test.go, verify conversation channel-to-interaction mapping and rejection of message creation through inactive or deleted inboxes using real HTTP handlers and tenant-scoped persistence.
-- INT010 [ ] In tests/feature/whatsapp_messaging_test.go, verify conversation list and message response contracts never expose internal error text, stack traces, identifiers, or credentials through last_error, and pagination gap responses contain an explicit null page.
+- INT001 [ ] In tests/integration/ai_migrations_test.go, apply both registered migrations forward-only to a disposable database containing preexisting channel records; verify meta→ignore, livechat→reject, other→store, restored FORCE RLS, unchanged agents_tenant_user_foreign, defaults, checks, indexes, and foreign-key actions.
+- INT002 [ ] In tests/integration/ai_rls_test.go, execute SET LOCAL ROLE krm_app with per-transaction tenant settings and verify SELECT, INSERT without explicit id, UPDATE, and DELETE isolation across all five new tables, including absent/empty tenant context and cross-tenant composite references.
+- INT003 [ ] In tests/integration/ai_ingestion_test.go, exercise WhatsApp ingestion and POST /conversations/{uuid}/simulate-inbound with fake queues; verify dispatch occurs only after commit, rollback dispatches nothing, coalescing delay and tenant fields are correct, and queue errors propagate without leaking sensitive data.
+- INT004 [ ] In tests/integration/ai_ingestion_test.go, exercise store/ignore/reject ingestion and successful/failed attachment download; verify AttachmentReady re-enqueues only analyze_with_ai plus supports_vision true after readiness is committed.
+- INT005 [ ] In tests/integration/ai_coalescing_test.go, use a disposable database rather than RefreshDatabase, isolated queue resources, a controllable clock, and a fake LLM to submit rapid inbound bursts; verify earlier jobs return nil and only the latest eligible trigger invokes generation.
+- INT006 [ ] In tests/integration/ai_turn_pipeline_test.go, execute handoff_human, ask_text, and vision-disabled fallback turns; verify zero driver calls, zero tokens, pause state, system notes, optional outgoing messages, and matching append-only ai_turn_logs.
+- INT007 [ ] In tests/integration/ai_turn_pipeline_test.go, execute all JEV verdicts and configured failure fallbacks using offline HTTP fixtures; verify at most one regeneration, persisted response selection, retry_count, verdict, credit tiers, token/latency measurements, and sanitized last_error.
+- INT008 [ ] In tests/integration/ai_turn_pipeline_test.go, pause a conversation or insert a newer inbound message while an offline generation server is blocked; verify discarded_race telemetry and no persisted or dispatched generated response.
+- INT009 [ ] In tests/integration/ai_turn_pipeline_test.go, verify no database transaction remains open during primary or supervisor HTTP calls, outgoing messages and telemetry commit atomically, and SendOutgoingMessageJob/Reverb work occurs only after commit with observable dispatch failures.
+- INT010 [ ] In tests/integration/koiosoft_ai_seeder_test.go, invoke the registered seeder repeatedly with controlled environment configuration; verify stable record counts, correct tenant anchors, model selection, encrypted credential storage, configured-library decryption, and no external HTTP.
+- INT011 [ ] Run go vet ./..., go test ./..., npm run types:check, npm run check, and npx vitest run as regression verification; keep all provider traffic offline, isolate any Redis test resources, and never call FlushDB on Redis DB 0.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] Verify resources/js/pages/Conversations/Index.tsx (automated UI test with Playwright/vitest/jsdom as appropriate) by entering unsent composer state in one conversation and switching to another; assert the composer remounts without leaking the previous conversation's local state.
-- UIT002 [ ] Verify conversation pagination renders gap links with null pages without selecting an invalid page, and client-safe message errors do not display internal details (automated UI test with Playwright/vitest/jsdom as appropriate, keeping checks offline).
+(empty)
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] Production validation rejects non-HTTPS destinations, nonstandard ports, and private, link-local, or loopback IP destinations.
-    - ACK002 [ ] Allowlist normalization cannot bypass the URL port and address restrictions.
-    - ACK003 [ ] Explicit test-mode loopback destinations support arbitrary httptest.Server ports without relaxing production validation.
+    - ACK001 [ ] The migration applies forward-only to the existing hardened schema.
+    - ACK002 [ ] Channel-specific backfills produce the required values and FORCE RLS is restored.
+    - ACK003 [ ] Existing agent-to-user constraints remain unchanged.
+    - ACK004 [ ] Invalid media_ingestion values are rejected by the database.
 - TASK002:
-    - ACK004 [ ] The initial validated media GET carries the bearer token.
-    - ACK005 [ ] Different hosts, subdomains, or effective ports never receive Authorization through redirects.
-    - ACK006 [ ] Every redirect is validated and excessive redirect chains fail.
-    - ACK007 [ ] Creating or using the download client leaves the shared client's fields and redirect policy unchanged.
+    - ACK005 [ ] All five tables have ENABLE RLS, FORCE RLS, and four explicit tenant policies.
+    - ACK006 [ ] Tenant-scoped provider, model, profile, and agent configuration relationships reject cross-tenant references.
+    - ACK007 [ ] Identity-generated inserts work under the application database role.
+    - ACK008 [ ] JEV-enabled profiles cannot omit the decision model.
+    - ACK009 [ ] Both migrations are registered without introducing rollback behavior.
 - TASK003:
-    - ACK008 [ ] Upload content type and MIME-dependent behavior use detectedMIME even when att.MimeType disagrees.
-    - ACK009 [ ] Client-provided attachment MIME metadata cannot override content detection.
+    - ACK010 [ ] Provider and model rows can be read and written using the project's model conventions.
+    - ACK011 [ ] Provider credentials are not exposed by model serialization.
+    - ACK012 [ ] Model configuration preserves vision support, credit tier, and timeout values.
 - TASK004:
-    - ACK010 [ ] A valid signature alone cannot cause another inbox's phone-number events to be queued.
-    - ACK011 [ ] Configured account mismatches are discarded.
-    - ACK012 [ ] Mixed payloads retain matching items and discard mismatched items without cross-tenant dispatch.
+    - ACK013 [ ] Profiles round-trip all policy, supervisor, and generation configuration.
+    - ACK014 [ ] Agent configuration resolves its tenant-scoped profile.
+    - ACK015 [ ] JSON configuration fields preserve their values without creating new HTTP exposure.
 - TASK005:
-    - ACK013 [ ] Dispatch occurs outside the completed tenant-only transaction.
-    - ACK014 [ ] Failure of any dispatch produces an HTTP 500 response, including failure after an earlier successful dispatch.
-    - ACK015 [ ] Successful responses report the real queued count, including zero when no eligible items remain.
+    - ACK016 [ ] Turn telemetry can be appended without an updated_at field.
+    - ACK017 [ ] Token counts, latency, verdict, retry count, and credit tiers survive persistence.
+    - ACK018 [ ] No raw provider response or credential is serialized into last_error.
 - TASK006:
-    - ACK016 [ ] Neither creation endpoint persists client-supplied reserved metadata.
-    - ACK017 [ ] Nonreserved channel metadata remains available.
-    - ACK018 [ ] Reserved prefixes cannot be used to tamper with WhatsApp delivery state or recipient routing.
+    - ACK019 [ ] Inbox and conversation models round-trip the new columns.
+    - ACK020 [ ] Existing HTTP, Inertia, and Reverb representations do not gain forbidden identifiers or secrets.
+    - ACK021 [ ] No frontend changes or CRUD endpoints are introduced.
 - TASK007:
-    - ACK019 [ ] Client metadata cannot redirect an outbound message to a different recipient.
-    - ACK020 [ ] Persisted legacy metadata containing to or wa_id does not influence recipient selection.
-    - ACK021 [ ] Legitimate outbound messages continue to use the existing authoritative recipient relationship.
+    - ACK022 [ ] Registered drivers resolve by provider driver name.
+    - ACK023 [ ] Unknown drivers return a typed error rather than a panic.
+    - ACK024 [ ] Callers can inject an HTTP client without using real provider services.
+    - ACK025 [ ] The same driver interface supports primary generation and decision-model calls.
 - TASK008:
-    - ACK022 [ ] Email conversations persist interaction_type email.
-    - ACK023 [ ] Livechat conversations persist interaction_type livechat.
-    - ACK024 [ ] Other channels persist interaction_type direct_message regardless of conflicting request input.
+    - ACK026 [ ] Production rejects non-HTTPS URLs and blocked literal or resolved IP destinations.
+    - ACK027 [ ] Redirects cannot send requests to a blocked destination.
+    - ACK028 [ ] Offline tests can reach httptest.Server only through an explicit test-only configuration.
 - TASK009:
-    - ACK025 [ ] Active, nondeleted inboxes retain normal message creation behavior.
-    - ACK026 [ ] Inactive or soft-deleted inboxes cannot create or enqueue new outgoing messages.
-    - ACK027 [ ] The inbox lookup remains tenant-scoped.
+    - ACK029 [ ] Compatible completion and usage responses decode using an injected client.
+    - ACK030 [ ] Reserved headers cannot be overridden by extra_headers.
+    - ACK031 [ ] Timeouts and cancellation terminate calls.
+    - ACK032 [ ] Oversized bodies and invalid JSON are safely rejected.
+    - ACK033 [ ] Provider errors are represented only by sanitized categories.
 - TASK010:
-    - ACK028 [ ] An affected == 0 result leaves no newly created orphan file.
-    - ACK029 [ ] A successful attachment update retains its file.
-    - ACK030 [ ] A losing worker does not remove an existing winning attachment file.
+    - ACK034 [ ] Eligible dispatches contain the required tenant, conversation, trigger, and enqueue-time fields.
+    - ACK035 [ ] The configured coalescing interval reaches the queue delay API.
+    - ACK036 [ ] Queue failures are returned to the caller.
+    - ACK037 [ ] The helper does not open a transaction or hide dispatch in db.AfterCommit.
 - TASK011:
-    - ACK031 [ ] A duplicate tenant/media pair does not abort the inbound message transaction.
-    - ACK032 [ ] Only newly inserted attachments with valid identifiers cause download dispatch.
-    - ACK033 [ ] The same external media identifier remains independently usable by different tenants.
-    - ACK034 [ ] The source contract does not claim guaranteed idempotency for messages without external_message_id.
-    - ACK035 [ ] No migration is introduced.
+    - ACK038 [ ] Each allowed ingestion mode takes its explicitly defined attachment lifecycle branch.
+    - ACK039 [ ] Ignored or rejected attachments do not accidentally enter the normal download path.
+    - ACK040 [ ] Ingestion policy can be exercised independently of an LLM call.
 - TASK012:
-    - ACK036 [ ] Future timestamps resolve to now.
-    - ACK037 [ ] Timestamps older than twenty-four hours resolve to now minus twenty-four hours.
-    - ACK038 [ ] Timestamps within the inclusive interval remain unchanged.
+    - ACK041 [ ] Earlier jobs in an inbound burst are absorbed without model calls.
+    - ACK042 [ ] Media handoff and ask-text decisions are independent of download completion and consume zero tokens.
+    - ACK043 [ ] Vision-disabled analysis requests become handoffs.
+    - ACK044 [ ] Only the supported vision-analysis branch waits for attachments.
+    - ACK045 [ ] The returned generation snapshot does not retain an open database transaction.
 - TASK013:
-    - ACK039 [ ] Inbound messages with a matching external identifier are never updated by delivery status jobs.
-    - ACK040 [ ] Available inbox identity constrains status lookup in addition to tenant identity.
-    - ACK041 [ ] A repeated failed status does not reapply an already failed state.
-    - ACK042 [ ] Existing out-of-order status protections remain intact.
+    - ACK046 [ ] Primary requests use the configured model and bounded snapshot history.
+    - ACK047 [ ] Provider credentials are decrypted only for driver use and are never logged.
+    - ACK048 [ ] Generation performs no HTTP request while holding a database transaction.
+    - ACK049 [ ] Usage and latency are available to the turn persistence layer.
 - TASK014:
-    - ACK043 [ ] Both response surfaces use a consistent safe last_error policy.
-    - ACK044 [ ] Internal error text, stack traces, identifiers, and credentials are absent from serialized last_error values.
-    - ACK045 [ ] Sanitization does not introduce sensitive logging or broadcasts.
+    - ACK050 [ ] Every supported verdict yields its specified action.
+    - ACK051 [ ] Missing required verdict fields and malformed JSON cannot reach the send path unchecked.
+    - ACK052 [ ] A turn never regenerates more than once.
+    - ACK053 [ ] Supervisor failures follow the configured fallback.
+    - ACK054 [ ] Decision usage and sanitized audit details are returned for telemetry.
 - TASK015:
-    - ACK046 [ ] Applicable joins between tenant-owned rows include tenant identity in their ON clauses.
-    - ACK047 [ ] Conversation list results cannot contain another tenant's related data.
-    - ACK048 [ ] krm_app retains rolbypassrls = false and no schema changes are introduced.
+    - ACK055 [ ] Pause or newer-message races suppress the generated response and record discarded_race.
+    - ACK056 [ ] Outgoing content and its telemetry commit atomically.
+    - ACK057 [ ] Handoffs create the required pause state and system note.
+    - ACK058 [ ] Ask-text does not pause the conversation.
+    - ACK059 [ ] No critical queue dispatch occurs before commit or through db.AfterCommit.
 - TASK016:
-    - ACK049 [ ] An explicit empty phone_number_id clears the previous value.
-    - ACK050 [ ] An omitted phone_number_id retains existing omission semantics.
-    - ACK051 [ ] Secret-field preservation behavior is unchanged.
+    - ACK060 [ ] The job executes the specified supervised turn pipeline in tenant context.
+    - ACK061 [ ] Zero-token and absorbed branches do not invoke the driver.
+    - ACK062 [ ] At most one regeneration occurs.
+    - ACK063 [ ] Queue dispatch failures are observable to the worker.
+    - ACK064 [ ] The implementation introduces no scheduler or recovery behavior.
 - TASK017:
-    - ACK052 [ ] Every gap link contains page with the explicit value null.
-    - ACK053 [ ] Normal pagination links retain numeric page values.
-    - ACK054 [ ] Pagination output satisfies the existing number | null contract without weakening its type.
+    - ACK065 [ ] Queued ProcessAITurnJob payloads resolve to the correct Handle implementation.
+    - ACK066 [ ] Tenant, conversation, trigger, and enqueue-time fields survive queue serialization.
+    - ACK067 [ ] Existing job registrations remain intact.
 - TASK018:
-    - ACK055 [ ] MessageComposer is keyed by the selected conversation UUID.
-    - ACK056 [ ] Switching conversations remounts the composer instead of retaining another conversation's local state.
-    - ACK057 [ ] Rendering the same conversation does not introduce unnecessary identity changes.
+    - ACK068 [ ] Committed eligible inbound messages enqueue delayed AI turns.
+    - ACK069 [ ] Rolled-back inbound messages enqueue no AI work.
+    - ACK070 [ ] Media ingestion follows the inbox policy before download.
+    - ACK071 [ ] The transaction owner reports dispatch failures rather than swallowing them.
+    - ACK072 [ ] Job and webhook paths do not independently enqueue duplicate work for the same ingestion ownership path.
+- TASK019:
+    - ACK073 [ ] Eligible simulated inbound messages enqueue delayed turns after commit.
+    - ACK074 [ ] Ineligible or rolled-back requests enqueue no AI turn.
+    - ACK075 [ ] Dispatch errors reach the existing error-handling boundary safely.
+    - ACK076 [ ] The endpoint does not expose additional internal AI configuration.
+- TASK020:
+    - ACK077 [ ] Ready vision-analysis attachments resume AI processing.
+    - ACK078 [ ] Handoff, ask-text, unsupported-vision, and failed-download paths do not enqueue attachment analysis.
+    - ACK079 [ ] Re-enqueueing occurs after readiness is committed.
+    - ACK080 [ ] Dispatch failures remain visible to the worker.
+- TASK021:
+    - ACK081 [ ] Repeated execution preserves a single intended set of KOIOSOFT AI records.
+    - ACK082 [ ] Stored API credentials are encrypted and decryptable through the configured library.
+    - ACK083 [ ] Model selection comes from the agreed environment settings.
+    - ACK084 [ ] No other tenant is modified and no external HTTP request is made.
+- TASK022:
+    - ACK085 [ ] The established seeding mechanism can invoke the KOIOSOFT AI seeder.
+    - ACK086 [ ] Optional seeder configuration does not make ordinary application startup require provider credentials.
+    - ACK087 [ ] .env.example contains safe placeholders matching the runtime environment lookups.
+    - ACK088 [ ] The task modifies no more than the seeder entry point and .env.example.
 
 ## End Reviewer List

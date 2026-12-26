@@ -1,4 +1,4 @@
 ## Specification: TASK011
-Replace conflicting attachment insertion in jobs/process_incoming_message.go with ON CONFLICT (tenant_id, external_media_id) WHERE external_media_id IS NOT NULL DO NOTHING, using the existing partial unique index without adding a migration.
-Check whether an attachment row was actually inserted in jobs/process_incoming_message.go using RETURNING id or rowsAffected > 0 before enqueueing DownloadWhatsAppMediaJob; do not dispatch duplicate downloads or attachment_id = 0.
-Clarify the inbound job comment or contract in jobs/process_incoming_message.go to state that deduplication guarantees idempotency only when external_message_id, also called wamid, is present.
+Add services/ai_media_ingestion.go to apply inboxes.media_ingestion before WhatsApp attachment ingestion, replacing unconditional media handling with the configured 'store', 'ignore', or 'reject' behavior.
+Keep the inbox ingestion decision separate from ai_profiles.media_policy in services/ai_media_ingestion.go; Layer 1 governs ingestion and Layer 2 governs the subsequent AI turn.
+Use tenant-scoped model.Builder[T] or *db.Query access and date.Now(ctx) where timestamps are needed in services/ai_media_ingestion.go; do not expose provider or channel secrets.

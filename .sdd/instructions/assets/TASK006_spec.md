@@ -1,3 +1,4 @@
 ## Specification: TASK006
-Strip reserved keys matching whatsapp_*, wa_*, to, and wa_id from form.ChannelMetadata in handlers/conversations/store.go before persistence instead of accepting client-controlled WhatsApp state or recipient values.
-Strip the same reserved keys from form.ChannelMetadata in handlers/conversations/messages.go before persistence; preserve nonreserved metadata and use the same boundary policy as conversation creation.
+Extend models/inbox.go from its existing fields to include media_ingestion and nullable default_ai_agent_id, preserving the 'store', 'ignore', and 'reject' values.
+Extend models/conversation.go from its existing fields to include ai_paused, nullable ai_paused_at, and nullable ai_pause_reason.
+Keep the additions in models/inbox.go and models/conversation.go internal for this cycle; do not add Inertia props or expose id, agent_id, user_id, encrypted_api_key, access_token, app_secret, or webhook_secret.

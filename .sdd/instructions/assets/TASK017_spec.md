@@ -1,2 +1,2 @@
 ## Specification: TASK017
-Change gapLink in its defining source file, whose path must be confirmed, to emit page: null instead of an omitted or incompatible page value, matching PaginationLink.page: number | null; keep the existing pagination type contract.
+Add jobs.ProcessAITurnJob to jobs.All in its existing registry source file, changing it from an unregistered type to a worker-resolvable job using the project's current queue serialization convention.

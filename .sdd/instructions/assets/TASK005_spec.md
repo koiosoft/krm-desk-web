@@ -1,4 +1,5 @@
 ## Specification: TASK005
-Replace transaction-callback dispatch in handlers/webhook/handler.go with direct queue.Dispatch calls after the read-only WithTenantOnlyTx transaction has closed.
-Check each queue.Dispatch error directly in handlers/webhook/handler.go and return 500 Internal Server Error if any dispatch fails instead of returning 202 Accepted.
-Change successful webhook responses in handlers/webhook/handler.go to return 202 Accepted with the actual number of successfully queued jobs rather than an assumed queued count.
+Add AITurnLog in models/ai_turn_log.go for turn relationships, outcome, verdict, retry_count, token/latency measurements, both credit tiers, reason, last_error, and created_at.
+Implement append-only creation semantics in models/ai_turn_log.go without updated_at; use date.Now(ctx) for timestamps and model.Builder[T] or *db.Query for database access.
+Restrict persisted outcomes in models/ai_turn_log.go to sent, handoff_human, ask_text, skipped_preturn, discarded_race, fallback_handoff, and error, and represent retry_count as only 0 or 1.
+Keep raw provider errors, credentials, and forbidden internal identifiers out of public serialization and logs in models/ai_turn_log.go; retain sanitized last_error for internal telemetry.

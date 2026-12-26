@@ -1,2 +1,4 @@
 ## Specification: TASK008
-Set conv.InteractionType from inb.Channel in handlers/conversations/store.go instead of retaining an incorrect or client-controlled interaction type: map email to email, livechat to livechat, and all other channels to direct_message.
+Add the anti-SSRF validator in llm/ssrf.go, changing unrestricted provider destinations to production HTTPS-only destinations that reject private, loopback, and link-local IP addresses.
+Validate the actual outbound destination in llm/ssrf.go so DNS resolution and redirect handling cannot bypass the production destination restrictions.
+Provide an explicit test-only override in llm/ssrf.go for httptest.Server, without enabling non-HTTPS or local destinations in production.
