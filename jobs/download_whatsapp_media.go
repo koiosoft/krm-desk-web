@@ -154,6 +154,12 @@ func (j DownloadWhatsAppMediaJob) Handle(ctx context.Context) error {
 			return fmt.Errorf("download whatsapp media: mark attachment ready: %w", updateErr)
 		}
 		if affected == 0 {
+			// Lost the attachment update race: another download already claimed this
+			// pending row, so remove the file just written to avoid an orphan.
+			if stored.storage != nil && stored.path != "" {
+				_ = stored.storage.Delete(context.WithoutCancel(ctx), stored.path)
+			}
+
 			return nil
 		}
 

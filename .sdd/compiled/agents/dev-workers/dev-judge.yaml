@@ -24,7 +24,7 @@ phases:
 
   phase_arbitrate:
     steps:
-      - apply: decide_directive            # deep-reasoning resolution (spec + architecture)
+      - apply: decide_directive            # deep-reasoning resolution (spec + architecture; never cite ACKxxx as a worker checklist)
       - branch: final_arbitration
 
 final_arbitration:

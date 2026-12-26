@@ -205,6 +205,8 @@ func StoreMessage(r *web.Request) *web.Response {
 		inb, inboxErr := model.Query[models.Inbox]().
 			WhereEq("tenant_id", activeTenantID).
 			WhereEq("id", conv.InboxID).
+			WhereEq("is_active", true).
+			WhereNull("deleted_at").
 			First(txCtx)
 		if inboxErr != nil {
 			return inboxErr
@@ -223,7 +225,7 @@ func StoreMessage(r *web.Request) *web.Response {
 			deliveryStatus = models.MessageDeliveryStatusSent
 		}
 
-		metadata := form.ChannelMetadata
+		metadata := stripReservedMetadata(form.ChannelMetadata)
 		if metadata == nil {
 			metadata = map[string]any{}
 		}
@@ -486,7 +488,7 @@ func buildCreatedMessageProp(msg models.Message, agent models.Agent, att *models
 		ExternalMessageID: msg.ExternalMessageID,
 		ChannelMetadata:   normalizeMetadata(msg.ChannelMetadata.V),
 		Attempts:          msg.Attempts,
-		LastError:         msg.LastError,
+		LastError:         sanitizeLastError(msg.LastError),
 		Attachments:       attachments,
 		CreatedAt:         msg.CreatedAt,
 		UpdatedAt:         msg.UpdatedAt,

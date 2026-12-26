@@ -139,7 +139,7 @@ func Store(r *web.Request) *web.Response {
 			return nil
 		}
 
-		metadata := form.ChannelMetadata
+		metadata := stripReservedMetadata(form.ChannelMetadata)
 		if metadata == nil {
 			metadata = map[string]any{}
 		}
@@ -151,6 +151,7 @@ func Store(r *web.Request) *web.Response {
 			ContactID:       contact.ID,
 			AssignedAgentID: assignedAgentID,
 			Status:          models.ConversationStatusOpen,
+			InteractionType: interactionTypeForChannel(inb.Channel),
 			Subject:         normalizeOptionalText(form.Subject),
 			ChannelMetadata: db.NewJSON(metadata),
 		}
@@ -259,4 +260,14 @@ func normalizeOptionalText(val *string) *string {
 	}
 
 	return &trimmed
+}
+func interactionTypeForChannel(channel string) string {
+	switch channel {
+	case models.InboxChannelEmail:
+		return models.ConversationInteractionTypeEmail
+	case models.InboxChannelLivechat:
+		return models.ConversationInteractionTypeLivechat
+	default:
+		return models.ConversationInteractionTypeDirectMessage
+	}
 }

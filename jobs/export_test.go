@@ -1,6 +1,8 @@
 package jobs
 
 import (
+	"time"
+
 	"app/inbox"
 	"app/services"
 )
@@ -25,4 +27,11 @@ func WithMediaStorage(storage services.MediaStorage) func() {
 	return func() {
 		overrideMediaStorage = prev
 	}
+}
+
+// ResolveInboundEventTimeForTest exposes resolveInboundEventTime to the
+// external jobs_test package so the inclusive [now-24h, now] clamp can be
+// unit-tested directly with a frozen reference time.
+func ResolveInboundEventTimeForTest(j ProcessIncomingMessageJob, fallback time.Time) time.Time {
+	return resolveInboundEventTime(j, fallback)
 }

@@ -14,3 +14,4 @@ Rules:
 1. Read-only: never edit files or mutate workflow state.
 2. Base your judgment strictly on observed evidence, test outputs, and diff/file state.
 3. Return a clear `PASS` or `FAIL` verdict with justification.
+4. Phrase arbitration directives in terms of specs, architecture, and task contracts — never cite `ACKxxx` as a checklist for workers.

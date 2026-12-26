@@ -145,8 +145,10 @@ func (a MediaHostAllowlist) AllowsHost(host string) bool {
 }
 
 // ValidateURL parses rawURL and verifies that its scheme and host are allowed.
-// HTTPS is required for non-loopback hosts; HTTP is permitted only when the
-// host is explicitly allowlisted and loopback (for httptest.Server in tests).
+// HTTPS is required on the default port 443 (implicit or explicit); HTTP is
+// permitted only for loopback hosts in test mode, where httptest.Server URLs
+// carry arbitrary ports. Private, link-local, and loopback IP destinations are
+// rejected outside test mode.
 func (a MediaHostAllowlist) ValidateURL(rawURL string) (*url.URL, error) {
 	if len(a.patterns) == 0 {
 		return nil, fmt.Errorf("%w: empty allowlist", ErrInvalidMediaHostAllowlist)
@@ -173,17 +175,40 @@ func (a MediaHostAllowlist) ValidateURL(rawURL string) (*url.URL, error) {
 		return nil, fmt.Errorf("%w: %q", ErrDisallowedMediaHost, hostname)
 	}
 
-	switch strings.ToLower(u.Scheme) {
+	if testMode := mediaTestModeEnabled(); !testMode {
+		if ip := net.ParseIP(hostname); ip != nil && isUnsafeMediaIP(ip) {
+			return nil, fmt.Errorf("%w: %q resolves to a private, link-local, or loopback address", ErrDisallowedMediaHost, hostname)
+		}
+	}
+
+	testMode := mediaTestModeEnabled()
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
 	case "https":
+		if err := validateHTTPSPort(u, hostname, testMode); err != nil {
+			return nil, err
+		}
 		return u, nil
 	case "http":
-		if isLoopbackHost(hostname) {
-			return u, nil
+		if !testMode || !isLoopbackHost(hostname) {
+			return nil, fmt.Errorf("%w: http scheme is only allowed for loopback test hosts", ErrDisallowedMediaHost)
 		}
-		return nil, fmt.Errorf("%w: http scheme is only allowed for loopback test hosts", ErrDisallowedMediaHost)
+		return u, nil
 	default:
 		return nil, fmt.Errorf("%w: unsupported scheme %q", ErrDisallowedMediaHost, u.Scheme)
 	}
+}
+
+func validateHTTPSPort(u *url.URL, hostname string, testMode bool) error {
+	port := u.Port()
+	if port == "" || port == "443" {
+		return nil
+	}
+	if testMode && isLoopbackHost(hostname) {
+		return nil
+	}
+
+	return fmt.Errorf("%w: https port %q is not allowed; use the default port 443", ErrDisallowedMediaHost, port)
 }
 
 // Media holds media storage, attachment size, and WhatsApp integration settings.
@@ -398,6 +423,10 @@ func normalizeAllowlistEntry(raw string) (string, error) {
 		unbracketed = unbracketed[1 : len(unbracketed)-1]
 	}
 	if ip := net.ParseIP(unbracketed); ip != nil {
+		if !mediaTestModeEnabled() && isUnsafeMediaIP(ip) {
+			return "", fmt.Errorf("%w: private, link-local, or loopback IP host entry %q", ErrInvalidMediaHostAllowlist, raw)
+		}
+
 		return ip.String(), nil
 	}
 
@@ -483,4 +512,16 @@ func isLoopbackHost(hostname string) bool {
 	}
 
 	return false
+}
+func mediaTestModeEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("APP_ENV"))) {
+	case "testing", "local":
+		return true
+	default:
+		return false
+	}
+}
+
+func isUnsafeMediaIP(ip net.IP) bool {
+	return ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsLoopback() || ip.IsUnspecified()
 }

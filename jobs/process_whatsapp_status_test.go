@@ -321,6 +321,32 @@ func TestProcessWhatsAppStatusJobOutOfOrderCombinations(t *testing.T) {
 			wantWAStatus:       "",
 			wantBroadcasts:     0,
 		},
+		{
+			name:               "repeated failed on already failed delivery without whatsapp_status is ignored",
+			initialDelivery:    models.MessageDeliveryStatusFailed,
+			sequence:           []string{"failed", "failed"},
+			wantDeliveryStatus: models.MessageDeliveryStatusFailed,
+			wantWAStatus:       "",
+			wantBroadcasts:     0,
+		},
+		{
+			name:               "failed delivery with sent whatsapp_status ignores incoming failed",
+			initialDelivery:    models.MessageDeliveryStatusFailed,
+			initialMeta:        map[string]any{"whatsapp_status": "sent"},
+			sequence:           []string{"failed"},
+			wantDeliveryStatus: models.MessageDeliveryStatusFailed,
+			wantWAStatus:       "sent",
+			wantBroadcasts:     0,
+		},
+		{
+			name:               "first failed applies then repeated failed is ignored",
+			initialDelivery:    models.MessageDeliveryStatusSent,
+			initialMeta:        map[string]any{"whatsapp_status": "sent"},
+			sequence:           []string{"failed", "failed"},
+			wantDeliveryStatus: models.MessageDeliveryStatusFailed,
+			wantWAStatus:       "failed",
+			wantBroadcasts:     1,
+		},
 	}
 
 	for i, tc := range cases {
@@ -725,4 +751,148 @@ func TestProcessWhatsAppStatusJobRollbackValidationAndQueueRoundTrip(t *testing.
 		dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
 		broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
 	})
+}
+
+func TestProcessWhatsAppStatusJobInboxScopedLookupAndDirectionFilter(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix, _ := seedOutgoingJobFixture(t, ctx, "wa-status-scope", models.InboxChannelWhatsApp, nil)
+
+	// Second inbox + conversation in the SAME tenant so a shared external
+	// message id can collide across inboxes.
+	var inboxB models.Inbox
+	var convB models.Conversation
+	var convC models.Conversation
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		inboxB = models.Inbox{
+			TenantID:        fix.tenantID,
+			UUID:            str.UUID7(),
+			Name:            "Second WhatsApp inbox",
+			Channel:         models.InboxChannelWhatsApp,
+			EncryptedConfig: "enc",
+			WebhookSecret:   "sec",
+		}
+		if err := model.Create(txCtx, &inboxB); err != nil {
+			return err
+		}
+		convB = models.Conversation{
+			TenantID:  fix.tenantID,
+			UUID:      str.UUID7(),
+			InboxID:   inboxB.ID,
+			ContactID: fix.contact.ID,
+			Status:    models.ConversationStatusOpen,
+		}
+		if err := model.Create(txCtx, &convB); err != nil {
+			return err
+		}
+		// Third conversation in inbox B hosts the inbound decoy: the unique
+		// (tenant_id, conversation_id, external_message_id) constraint forbids
+		// reusing the wamid inside convB itself.
+		convC = models.Conversation{
+			TenantID:  fix.tenantID,
+			UUID:      str.UUID7(),
+			InboxID:   inboxB.ID,
+			ContactID: fix.contact.ID,
+			Status:    models.ConversationStatusOpen,
+		}
+		return model.Create(txCtx, &convC)
+	}); err != nil {
+		t.Fatalf("seed second inbox: %v", err)
+	}
+	fixB := fix
+	fixB.inbox = inboxB
+	fixB.conv = convB
+	fixC := fix
+	fixC.inbox = inboxB
+	fixC.conv = convC
+
+	// Same wamid in both inboxes; inbox A's outbound is NEWER (higher id) and
+	// an inbound message in inbox B is newest of all. The lookup must still
+	// resolve inbox B's outbound message: direction filter excludes the
+	// inbound row and the inbox constraint excludes inbox A's newer row.
+	shared := "wamid.scope.shared"
+	msgB := createWhatsAppMessageWithWamid(t, ctx, fixB, models.MessageDirectionOutbound, models.MessageDeliveryStatusPending, shared, nil)
+	msgA := createWhatsAppMessageWithWamid(t, ctx, fix, models.MessageDirectionOutbound, models.MessageDeliveryStatusPending, shared, nil)
+	inboundC := createWhatsAppMessageWithWamid(t, ctx, fixC, models.MessageDirectionInbound, models.MessageDeliveryStatusSent, shared, nil)
+	if msgA.ID <= msgB.ID || inboundC.ID <= msgA.ID {
+		t.Fatalf("expected ascending ids msgB < msgA < inboundC, got %d, %d, %d", msgB.ID, msgA.ID, inboundC.ID)
+	}
+
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	client.Attempt(jobs.ProcessWhatsAppStatusJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxID:           inboxB.ID,
+		InboxUUID:         inboxB.UUID,
+		ExternalMessageID: shared,
+		Status:            "delivered",
+	}).AssertSucceeded()
+
+	updatedB := reloadMessageForTenant(t, ctx, fix.tenantID, msgB.ID)
+	if updatedB.DeliveryStatus != models.MessageDeliveryStatusSent || updatedB.ChannelMetadata.V["whatsapp_status"] != "delivered" {
+		t.Fatalf("inbox B outbound not updated: delivery=%q meta=%#v", updatedB.DeliveryStatus, updatedB.ChannelMetadata.V)
+	}
+	updatedA := reloadMessageForTenant(t, ctx, fix.tenantID, msgA.ID)
+	if updatedA.DeliveryStatus != models.MessageDeliveryStatusPending || updatedA.ChannelMetadata.V["whatsapp_status"] != nil {
+		t.Fatalf("inbox A outbound leaked update: delivery=%q meta=%#v", updatedA.DeliveryStatus, updatedA.ChannelMetadata.V)
+	}
+	reloadedInbound := reloadMessageForTenant(t, ctx, fix.tenantID, inboundC.ID)
+	if reloadedInbound.DeliveryStatus != models.MessageDeliveryStatusSent || reloadedInbound.ChannelMetadata.V["whatsapp_status"] != nil {
+		t.Fatalf("inbound message mutated: delivery=%q meta=%#v", reloadedInbound.DeliveryStatus, reloadedInbound.ChannelMetadata.V)
+	}
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
+	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	dispatched.AssertDispatched(func(ev conversation.MessageSent) bool {
+		return ev.ConversationUUID == convB.UUID && ev.InboxUUID == inboxB.UUID && ev.MessageUUID == msgB.UUID
+	})
+
+	// Inbox A's own job still resolves its message independently.
+	client.Attempt(jobs.ProcessWhatsAppStatusJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxID:           fix.inbox.ID,
+		InboxUUID:         fix.inbox.UUID,
+		ExternalMessageID: shared,
+		Status:            "read",
+	}).AssertSucceeded()
+	updatedA = reloadMessageForTenant(t, ctx, fix.tenantID, msgA.ID)
+	if updatedA.DeliveryStatus != models.MessageDeliveryStatusSent || updatedA.ChannelMetadata.V["whatsapp_status"] != "read" {
+		t.Fatalf("inbox A outbound not updated by its own job: delivery=%q meta=%#v", updatedA.DeliveryStatus, updatedA.ChannelMetadata.V)
+	}
+	updatedB = reloadMessageForTenant(t, ctx, fix.tenantID, msgB.ID)
+	if updatedB.ChannelMetadata.V["whatsapp_status"] != "delivered" {
+		t.Fatalf("inbox A job leaked into inbox B message: meta=%#v", updatedB.ChannelMetadata.V)
+	}
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](2)
+	broadcasts.AssertBroadcastedTimes[ws.MessageSent](2)
+
+	// InboxUUID-only job (InboxID == 0) still resolves and applies when the
+	// UUID matches, and is a no-op when it does not.
+	uuidOnlyMsg := createWhatsAppMessageWithWamid(t, ctx, fixB, models.MessageDirectionOutbound, models.MessageDeliveryStatusPending, "wamid.scope.uuid-only", nil)
+	client.Attempt(jobs.ProcessWhatsAppStatusJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxUUID:         inboxB.UUID,
+		ExternalMessageID: "wamid.scope.uuid-only",
+		Status:            "delivered",
+	}).AssertSucceeded()
+	uuidOnlyUpdated := reloadMessageForTenant(t, ctx, fix.tenantID, uuidOnlyMsg.ID)
+	if uuidOnlyUpdated.DeliveryStatus != models.MessageDeliveryStatusSent || uuidOnlyUpdated.ChannelMetadata.V["whatsapp_status"] != "delivered" {
+		t.Fatalf("inbox-uuid-only job did not apply: delivery=%q meta=%#v", uuidOnlyUpdated.DeliveryStatus, uuidOnlyUpdated.ChannelMetadata.V)
+	}
+	client.Attempt(jobs.ProcessWhatsAppStatusJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxUUID:         str.UUID7(),
+		ExternalMessageID: "wamid.scope.uuid-only",
+		Status:            "read",
+	}).AssertSucceeded()
+	uuidOnlyAfterMismatch := reloadMessageForTenant(t, ctx, fix.tenantID, uuidOnlyMsg.ID)
+	if uuidOnlyAfterMismatch.ChannelMetadata.V["whatsapp_status"] != "delivered" {
+		t.Fatalf("mismatched inbox uuid mutated message: meta=%#v", uuidOnlyAfterMismatch.ChannelMetadata.V)
+	}
+	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
+	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
 }

@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -846,5 +848,213 @@ func TestDownloadWhatsAppMediaJobEnforcesTenantIsolationIdempotencyAndAfterCommi
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
+	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+}
+
+// raceMediaDriver is an offline ChannelDriver that also satisfies the
+// whatsAppMediaDownloader contract, letting tests script what a concurrent
+// winner does between loadDownloadTarget and the ready-state update.
+type raceMediaDriver struct {
+	channel    string
+	downloadFn func(ctx context.Context, inb models.Inbox, mediaID string) (inbox.WhatsAppMedia, error)
+}
+
+func (d raceMediaDriver) Channel() string { return d.channel }
+
+func (d raceMediaDriver) Send(context.Context, inbox.OutboundMessage) (inbox.SendResult, error) {
+	return inbox.SendResult{Channel: d.channel, Stub: true}, nil
+}
+
+func (d raceMediaDriver) DownloadMedia(ctx context.Context, inb models.Inbox, mediaID string) (inbox.WhatsAppMedia, error) {
+	return d.downloadFn(ctx, inb, mediaID)
+}
+
+func assertMediaFileBytes(t *testing.T, root, relPath string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(root, relPath))
+	if err != nil {
+		t.Fatalf("read media file %q: %v", relPath, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("media file %q content mismatch: got %d bytes, want %d", relPath, len(got), len(want))
+	}
+}
+
+func TestDownloadWhatsAppMediaJobLostRaceRemovesOnlyNewlyWrittenFile(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := tests.New(t, laraveltest.Env(map[string]string{
+		"APP_KEY": appKey,
+	}))
+	ctx := client.Context()
+
+	fix, _ := seedOutgoingJobFixture(t, ctx, "wa-dl-race", models.InboxChannelWhatsApp, inbox.Config{
+		"phone_number_id": "55667788",
+		"access_token":    "EAA-race-token",
+	})
+
+	mediaRoot := t.TempDir()
+	storage, err := services.NewLocalMediaStorage(mediaRoot)
+	if err != nil {
+		t.Fatalf("NewLocalMediaStorage: %v", err)
+	}
+	t.Cleanup(jobs.WithMediaStorage(storage))
+
+	loserPayload := append([]byte("OggS\x00\x02"), bytes.Repeat([]byte{0x5a}, 128)...)
+	winnerPayload := append([]byte("OggS\x00\x02"), bytes.Repeat([]byte{0x77}, 96)...)
+
+	msg, att := createPendingWhatsAppAttachment(t, ctx, fix, "wa-race-loser", "voice.ogg", "application/octet-stream")
+	loserPath := fmt.Sprintf("tenants/%d/conversations/%d/%s.ogg", fix.tenantID, fix.conv.ID, att.UUID)
+	winnerPath := fmt.Sprintf("tenants/%d/conversations/%d/%s-winner.ogg", fix.tenantID, fix.conv.ID, att.UUID)
+
+	// The winning worker already stored its file before this run downloads.
+	if err := storage.Save(ctx, winnerPath, bytes.NewReader(winnerPayload)); err != nil {
+		t.Fatalf("save winner media file: %v", err)
+	}
+
+	var winnerClaims atomic.Int32
+	reg := inbox.NewRegistry()
+	if err := reg.Register(raceMediaDriver{
+		channel: models.InboxChannelWhatsApp,
+		downloadFn: func(ctx context.Context, inb models.Inbox, mediaID string) (inbox.WhatsAppMedia, error) {
+			switch mediaID {
+			case "wa-race-loser":
+				// Simulate the concurrent winner claiming the pending row after
+				// loadDownloadTarget validated it but before this worker's
+				// ready-state update, so that update matches zero rows.
+				err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+					affected, err := db.Table("attachments").
+						WhereEq("tenant_id", fix.tenantID).
+						WhereEq("id", att.ID).
+						WhereEq("status", models.AttachmentStatusPending).
+						Update(txCtx, db.Values{
+							"storage_disk": models.AttachmentStorageDiskLocal,
+							"storage_path": winnerPath,
+							"mime_type":    "application/ogg",
+							"size_bytes":   int64(len(winnerPayload)),
+							"status":       models.AttachmentStatusReady,
+							"last_error":   nil,
+							"updated_at":   time.Now().UTC(),
+						})
+					if err != nil {
+						return err
+					}
+					if affected != 1 {
+						return fmt.Errorf("winner claim affected %d rows, want 1", affected)
+					}
+					winnerClaims.Add(1)
+					return nil
+				})
+				if err != nil {
+					return inbox.WhatsAppMedia{}, err
+				}
+				return inbox.WhatsAppMedia{
+					ID:       mediaID,
+					MimeType: "audio/ogg; codecs=opus",
+					FileSize: int64(len(loserPayload)),
+					Data:     loserPayload,
+				}, nil
+			case "wa-race-solo":
+				return inbox.WhatsAppMedia{
+					ID:       mediaID,
+					MimeType: "audio/ogg; codecs=opus",
+					FileSize: int64(len(loserPayload)),
+					Data:     loserPayload,
+				}, nil
+			default:
+				return inbox.WhatsAppMedia{}, fmt.Errorf("unexpected media id %q", mediaID)
+			}
+		},
+	}); err != nil {
+		t.Fatalf("register raceMediaDriver: %v", err)
+	}
+	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+
+	// Losing worker: affected == 0 must succeed quietly and delete only the
+	// file this run just wrote, never the winner's committed file.
+	client.Attempt(jobs.DownloadWhatsAppMediaJob{
+		TenantID:        fix.tenantID,
+		TenantUUID:      fix.tenantUUID,
+		AttachmentID:    att.ID,
+		AttachmentUUID:  att.UUID,
+		InboxID:         fix.inbox.ID,
+		InboxUUID:       fix.inbox.UUID,
+		ConversationID:  fix.conv.ID,
+		MessageID:       msg.ID,
+		ExternalMediaID: "wa-race-loser",
+	}).AssertSucceeded()
+	if winnerClaims.Load() != 1 {
+		t.Fatalf("winner claimed %d times, want exactly 1", winnerClaims.Load())
+	}
+
+	if _, err := os.Stat(filepath.Join(mediaRoot, loserPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("loser file %q still on disk (stat err=%v), want it deleted", loserPath, err)
+	}
+	assertMediaFileBytes(t, mediaRoot, winnerPath, winnerPayload)
+
+	var afterRace models.Attachment
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		afterRace, err = model.Query[models.Attachment]().WhereEq("id", att.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload raced attachment: %v", err)
+	}
+	if afterRace.Status != models.AttachmentStatusReady {
+		t.Fatalf("raced status = %q, want ready (winner's claim preserved)", afterRace.Status)
+	}
+	if afterRace.StoragePath != winnerPath {
+		t.Fatalf("raced storage_path = %q, want winner path %q", afterRace.StoragePath, winnerPath)
+	}
+	if afterRace.SizeBytes != int64(len(winnerPayload)) {
+		t.Fatalf("raced size_bytes = %d, want winner size %d", afterRace.SizeBytes, len(winnerPayload))
+	}
+
+	// The losing worker must not publish a ready update for the winner's row.
+	dispatched.AssertNothingDispatched()
+	broadcasts.AssertNothingBroadcasted()
+
+	// Successful attachment update retains its newly written file.
+	msgSolo, attSolo := createPendingWhatsAppAttachment(t, ctx, fix, "wa-race-solo", "voice-solo.ogg", "application/octet-stream")
+	soloPath := fmt.Sprintf("tenants/%d/conversations/%d/%s.ogg", fix.tenantID, fix.conv.ID, attSolo.UUID)
+	client.Attempt(jobs.DownloadWhatsAppMediaJob{
+		TenantID:        fix.tenantID,
+		TenantUUID:      fix.tenantUUID,
+		AttachmentID:    attSolo.ID,
+		AttachmentUUID:  attSolo.UUID,
+		InboxID:         fix.inbox.ID,
+		InboxUUID:       fix.inbox.UUID,
+		ConversationID:  fix.conv.ID,
+		MessageID:       msgSolo.ID,
+		ExternalMediaID: "wa-race-solo",
+	}).AssertSucceeded()
+
+	assertMediaFileBytes(t, mediaRoot, soloPath, loserPayload)
+	assertMediaFileBytes(t, mediaRoot, winnerPath, winnerPayload)
+	if _, err := os.Stat(filepath.Join(mediaRoot, loserPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("loser file %q reappeared or survived (stat err=%v)", loserPath, err)
+	}
+
+	var afterSolo models.Attachment
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		afterSolo, err = model.Query[models.Attachment]().WhereEq("id", attSolo.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload solo attachment: %v", err)
+	}
+	if afterSolo.Status != models.AttachmentStatusReady {
+		t.Fatalf("solo status = %q, want ready (last_error=%v)", afterSolo.Status, afterSolo.LastError)
+	}
+	if afterSolo.StoragePath != soloPath {
+		t.Fatalf("solo storage_path = %q, want %q", afterSolo.StoragePath, soloPath)
+	}
+
+	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
+	dispatched.AssertDispatched(func(ev conversation.AttachmentUpdated) bool {
+		return ev.AttachmentUUID == attSolo.UUID && ev.Status == models.AttachmentStatusReady
+	})
 	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
 }

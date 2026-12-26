@@ -42,6 +42,11 @@ type resolvedEndpoint struct {
 	TenantUUID string `db:"tenant_uuid"`
 	InboxUUID  string `db:"inbox_uuid"`
 	Channel    string `db:"channel"`
+
+	// Identity fields come from the resolved inbox's decrypted WhatsApp config
+	// and gate which webhook items may be queued for this endpoint.
+	PhoneNumberID string
+	WABAID        string
 }
 
 // Verify handles GET /webhooks/{channel}/{tenant_uuid}/{inbox_uuid} for channel
@@ -111,7 +116,7 @@ func Verify(r *web.Request) *web.Response {
 
 // Receive handles POST /webhooks/{channel}/{tenant_uuid}/{inbox_uuid},
 // enforcing the 2 MB raw body limit, verifying X-Hub-Signature-256 before JSON
-// parsing, and dispatching normalized jobs via services.AfterCommit.
+// parsing, and dispatching normalized jobs after the transaction commits.
 func Receive(r *web.Request) *web.Response {
 	if r.Method != http.MethodPost {
 		return web.Abort(http.StatusMethodNotAllowed)
@@ -140,9 +145,10 @@ func Receive(r *web.Request) *web.Response {
 		unauthorized bool
 		forbidden    bool
 		badJSON      bool
-		queuedCount  int
 	)
 
+	var incomingJobs []jobs.ProcessIncomingMessageJob
+	var statusJobs []jobs.ProcessWhatsAppStatusJob
 	err = (services.TenantContext{}).WithTenantOnlyTx(r, endpoint.TenantID, func(txCtx context.Context) error {
 		inb, findErr := loadActiveInbox(txCtx, endpoint)
 		if findErr != nil {
@@ -177,26 +183,18 @@ func Receive(r *web.Request) *web.Response {
 			return nil
 		}
 
-		incomingJobs, statusJobs := normalizeWhatsAppPayload(endpoint, payload)
-		queuedCount = len(incomingJobs) + len(statusJobs)
-		if queuedCount == 0 {
-			return nil
+		cfg, decErr := inbox.DecryptWhatsAppConfig(txCtx, inb.EncryptedConfig)
+		if decErr != nil {
+			return decErr
 		}
+		endpoint.PhoneNumberID = cfg.PhoneNumberID
+		endpoint.WABAID = cfg.WABAID
 
-		return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-			for _, job := range incomingJobs {
-				if _, dispatchErr := queue.Dispatch(afterCtx, job); dispatchErr != nil {
-					return dispatchErr
-				}
-			}
-			for _, job := range statusJobs {
-				if _, dispatchErr := queue.Dispatch(afterCtx, job); dispatchErr != nil {
-					return dispatchErr
-				}
-			}
+		var incoming, status = normalizeWhatsAppPayload(endpoint, payload)
+		incomingJobs = append(incomingJobs, incoming...)
+		statusJobs = append(statusJobs, status...)
 
-			return nil
-		})
+		return nil
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -213,6 +211,21 @@ func Receive(r *web.Request) *web.Response {
 	if badJSON {
 		return web.Abort(http.StatusBadRequest)
 	}
+
+	queuedCount := 0
+	for _, job := range incomingJobs {
+		if _, err := queue.Dispatch(r, job); err != nil {
+			return web.Fail(err)
+		}
+		queuedCount++
+	}
+	for _, job := range statusJobs {
+		if _, err := queue.Dispatch(r, job); err != nil {
+			return web.Fail(err)
+		}
+		queuedCount++
+	}
+
 	if queuedCount == 0 {
 		return web.JSON(map[string]any{
 			"status": "ok",
@@ -338,14 +351,22 @@ func normalizeWhatsAppPayload(endpoint resolvedEndpoint, payload whatsAppWebhook
 	)
 
 	for _, entry := range payload.Entry {
+		if !entryMatchesInbox(entry, endpoint) {
+			continue
+		}
+
 		for _, change := range entry.Changes {
 			if change.Field != "" && change.Field != "messages" {
 				continue
 			}
 
 			val := change.Value
-			contactNames := indexWhatsAppContacts(val.Contacts)
 			phoneNumberID := strings.TrimSpace(val.Metadata.PhoneNumberID)
+			if !changeMatchesInbox(phoneNumberID, endpoint) {
+				continue
+			}
+
+			contactNames := indexWhatsAppContacts(val.Contacts)
 			displayPhone := strings.TrimSpace(val.Metadata.DisplayPhoneNumber)
 
 			for _, msg := range val.Messages {
@@ -363,6 +384,38 @@ func normalizeWhatsAppPayload(endpoint resolvedEndpoint, payload whatsAppWebhook
 	}
 
 	return incoming, statuses
+}
+
+func entryMatchesInbox(entry whatsAppWebhookEntry, endpoint resolvedEndpoint) bool {
+	configuredWABAID := strings.TrimSpace(endpoint.WABAID)
+	if configuredWABAID == "" {
+		return true
+	}
+
+	entryID := strings.TrimSpace(entry.ID)
+	if !isNumericString(entryID) || len(entryID) < 10 {
+		return true
+	}
+
+	return entryID == configuredWABAID
+}
+
+func isNumericString(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func changeMatchesInbox(phoneNumberID string, endpoint resolvedEndpoint) bool {
+	configured := strings.TrimSpace(endpoint.PhoneNumberID)
+	if configured == "" || phoneNumberID == "" {
+		return true
+	}
+
+	return phoneNumberID == configured
 }
 
 func indexWhatsAppContacts(contacts []whatsAppWebhookContact) map[string]string {

@@ -2607,6 +2607,7 @@ export default function ConversationsIndex({
                                 ) : null}
 
                                 <MessageComposer
+                                    key={liveSelectedConversation.uuid}
                                     conversationUuid={liveSelectedConversation.uuid}
                                     outboundDisabled={isWhatsappExpired}
                                     outboundDisabledReason={isWhatsappExpired ? whatsappExpiredReason : undefined}

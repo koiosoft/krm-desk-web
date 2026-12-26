@@ -8,9 +8,7 @@
             "listen": "prerequest",
             "script": {
                 "type": "text/javascript",
-                "exec": [
-                    "pm.collectionVariables.set('no_sensitive_fields_check', 'true');"
-                ]
+                "exec": ["pm.collectionVariables.set('no_sensitive_fields_check', 'true');"]
             }
         }
     ],
@@ -223,9 +221,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Validación 422', () => pm.response.to.have.status(422));"
-                                ]
+                                "exec": ["pm.test('Validación 422', () => pm.response.to.have.status(422));"]
                             }
                         }
                     ],
@@ -296,9 +292,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Status 303', () => pm.response.to.have.status(303));"
-                                ]
+                                "exec": ["pm.test('Status 303', () => pm.response.to.have.status(303));"]
                             }
                         }
                     ],
@@ -369,9 +363,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Status 303', () => pm.response.to.have.status(303));"
-                                ]
+                                "exec": ["pm.test('Status 303', () => pm.response.to.have.status(303));"]
                             }
                         }
                     ],
@@ -626,9 +618,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Validación 422', () => pm.response.to.have.status(422));"
-                                ]
+                                "exec": ["pm.test('Validación 422', () => pm.response.to.have.status(422));"]
                             }
                         }
                     ],
@@ -662,9 +652,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Status 204', () => pm.response.to.have.status(204));"
-                                ]
+                                "exec": ["pm.test('Status 204', () => pm.response.to.have.status(204));"]
                             }
                         }
                     ],
@@ -900,9 +888,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Status 404', () => pm.response.to.have.status(404));"
-                                ]
+                                "exec": ["pm.test('Status 404', () => pm.response.to.have.status(404));"]
                             }
                         }
                     ],
@@ -928,9 +914,7 @@
                             "listen": "test",
                             "script": {
                                 "type": "text/javascript",
-                                "exec": [
-                                    "pm.test('Status 403', () => pm.response.to.have.status(403));"
-                                ]
+                                "exec": ["pm.test('Status 403', () => pm.response.to.have.status(403));"]
                             }
                         }
                     ],

@@ -61,6 +61,7 @@
     }
   },
   "execution_options": {
+    "logging": true,
     "BOOTSTRAP": {
       "mode_auto": true,
       "run_unit": false,

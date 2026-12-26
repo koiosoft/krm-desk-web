@@ -10,6 +10,7 @@ constraints:
   - forbidden: read_other_sdd_dirs
     unless: [this_role_file, code_inspect_tools]
   - forbidden: execute_source
+  - forbidden: use_acks_as_spec             # scope comes strictly from TASK<NNN>.md and its asset
   - guard: dependency_setup_only
     when: not (test_runner | entrypoint | runs_feature_code)
 

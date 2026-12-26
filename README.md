@@ -29,6 +29,20 @@ In order to ensure that the Laravel community is welcoming to all, please review
 
 If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
 
+## SDD Workflow Configuration
+
+Cycle execution for `agent-instructor` is configured under `execution_options` in `.sdd/config.json`:
+
+- `logging` (`bool`): when `true`, records cycle lifecycle events (`in_progress`, `completed`, `failed`) in `workflow.log` under the cycle log directory.
+- Per-protocol options (`BOOTSTRAP`, `FEATURE`):
+  - `mode_auto`: run the cycle autonomously without manual step prompts.
+  - `run_unit`: run the unit test phase.
+  - `run_integration`: run the integration test phase.
+  - `run_ui`: run the UI test phase.
+  - `run_dod`: generate/require `DOD-TASK*.md` review artifacts.
+
+See `.sdd/core/CONVENTIONS.md` for full details.
+
 ## License
 
 Laravel for Go is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).

@@ -884,3 +884,236 @@ func TestReceiveHandlerSignaturesBodyLimitAndNoOps(t *testing.T) {
 	queued.AssertPushedTimes[jobs.ProcessIncomingMessageJob](2)
 	queued.AssertNotPushed[jobs.ProcessWhatsAppStatusJob]()
 }
+
+// mixedInboxFilterPayload mixes matching and mismatching WABA entries and
+// phone-number changes for inbox-filtering tests:
+//   - "900800700600" (configured WABA): one matching change (wamid.keep /
+//     wamid.st-keep) and one mismatching-phone change (wamid.drop-phone /
+//     wamid.st-drop-phone).
+//   - "111222333444" (foreign WABA): matching-phone change (wamid.drop-waba /
+//     wamid.st-drop-waba) that must still be discarded by the entry filter.
+//   - "waba-1" (legacy placeholder): matching-phone change (wamid.placeholder /
+//     wamid.st-placeholder) kept via the numeric-string backward-compat guard.
+func mixedInboxFilterPayload() whatsAppWebhookPayload {
+	change := func(phoneNumberID, msgID, statusID string) whatsAppWebhookChange {
+		return whatsAppWebhookChange{
+			Field: "messages",
+			Value: whatsAppWebhookValue{
+				MessagingProduct: "whatsapp",
+				Metadata: whatsAppWebhookMetadata{
+					PhoneNumberID:      phoneNumberID,
+					DisplayPhoneNumber: "15550001111",
+				},
+				Messages: []whatsAppWebhookMessage{{
+					From:      "15551112222",
+					ID:        msgID,
+					Timestamp: "1700000001",
+					Type:      "text",
+					Text:      &whatsAppWebhookText{Body: "hello"},
+				}},
+				Statuses: []whatsAppWebhookStatus{{
+					ID:          statusID,
+					Status:      "delivered",
+					Timestamp:   "1700000010",
+					RecipientID: "15551112222",
+				}},
+			},
+		}
+	}
+	return whatsAppWebhookPayload{
+		Object: whatsAppWebhookObject,
+		Entry: []whatsAppWebhookEntry{
+			{
+				ID: "900800700600",
+				Changes: []whatsAppWebhookChange{
+					change("100200300400", "wamid.keep", "wamid.st-keep"),
+					change("555666777888", "wamid.drop-phone", "wamid.st-drop-phone"),
+				},
+			},
+			{
+				ID:      "111222333444",
+				Changes: []whatsAppWebhookChange{change("100200300400", "wamid.drop-waba", "wamid.st-drop-waba")},
+			},
+			{
+				ID:      "waba-1",
+				Changes: []whatsAppWebhookChange{change("100200300400", "wamid.placeholder", "wamid.st-placeholder")},
+			},
+		},
+	}
+}
+
+func TestNormalizeWhatsAppPayloadInboxFiltering(t *testing.T) {
+	base := resolvedEndpoint{
+		InboxID:    42,
+		TenantID:   7,
+		TenantUUID: "01900000-0000-7000-8000-000000000007",
+		InboxUUID:  "01900000-0000-7000-8000-000000000042",
+		Channel:    models.InboxChannelWhatsApp,
+	}
+
+	cases := []struct {
+		name          string
+		wabaID        string
+		phoneNumberID string
+		wantIncoming  []string
+		wantStatuses  []string
+	}{
+		{
+			// Padded configured values also prove trimming on both filters.
+			name:          "both_configured_discards_foreign_waba_and_phone",
+			wabaID:        " 900800700600 ",
+			phoneNumberID: " 100200300400 ",
+			wantIncoming:  []string{"wamid.keep", "wamid.placeholder"},
+			wantStatuses:  []string{"wamid.st-keep", "wamid.st-placeholder"},
+		},
+		{
+			name:          "waba_unconfigured_keeps_all_entries_phone_filter_still_applies",
+			phoneNumberID: "100200300400",
+			wantIncoming:  []string{"wamid.keep", "wamid.drop-waba", "wamid.placeholder"},
+			wantStatuses:  []string{"wamid.st-keep", "wamid.st-drop-waba", "wamid.st-placeholder"},
+		},
+		{
+			name:         "phone_unconfigured_keeps_all_changes_waba_filter_still_applies",
+			wabaID:       "900800700600",
+			wantIncoming: []string{"wamid.keep", "wamid.drop-phone", "wamid.placeholder"},
+			wantStatuses: []string{"wamid.st-keep", "wamid.st-drop-phone", "wamid.st-placeholder"},
+		},
+		{
+			name:         "nothing_configured_keeps_everything",
+			wantIncoming: []string{"wamid.keep", "wamid.drop-phone", "wamid.drop-waba", "wamid.placeholder"},
+			wantStatuses: []string{"wamid.st-keep", "wamid.st-drop-phone", "wamid.st-drop-waba", "wamid.st-placeholder"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := base
+			endpoint.WABAID = tc.wabaID
+			endpoint.PhoneNumberID = tc.phoneNumberID
+
+			incoming, statuses := normalizeWhatsAppPayload(endpoint, mixedInboxFilterPayload())
+
+			if len(incoming) != len(tc.wantIncoming) {
+				t.Fatalf("len(incoming) = %d, want %d", len(incoming), len(tc.wantIncoming))
+			}
+			for i, want := range tc.wantIncoming {
+				job := incoming[i]
+				if job.ExternalMessageID == nil || *job.ExternalMessageID != want {
+					t.Fatalf("incoming[%d].ExternalMessageID = %v, want %q", i, job.ExternalMessageID, want)
+				}
+				if job.TenantID != endpoint.TenantID || job.InboxID != endpoint.InboxID ||
+					job.TenantUUID != endpoint.TenantUUID || job.InboxUUID != endpoint.InboxUUID {
+					t.Fatalf("incoming[%d] endpoint fields mismatch: %+v", i, job)
+				}
+				if tc.phoneNumberID != "" {
+					if got := job.ChannelMetadata["phone_number_id"]; got != strings.TrimSpace(tc.phoneNumberID) {
+						t.Fatalf("incoming[%d].ChannelMetadata[phone_number_id] = %v, want %q", i, got, strings.TrimSpace(tc.phoneNumberID))
+					}
+				}
+			}
+
+			if len(statuses) != len(tc.wantStatuses) {
+				t.Fatalf("len(statuses) = %d, want %d", len(statuses), len(tc.wantStatuses))
+			}
+			for i, want := range tc.wantStatuses {
+				if statuses[i].ExternalMessageID != want {
+					t.Fatalf("statuses[%d].ExternalMessageID = %q, want %q", i, statuses[i].ExternalMessageID, want)
+				}
+				if statuses[i].InboxID != endpoint.InboxID || statuses[i].TenantID != endpoint.TenantID {
+					t.Fatalf("statuses[%d] endpoint fields mismatch: %+v", i, statuses[i])
+				}
+			}
+		})
+	}
+}
+
+func TestEntryMatchesInboxConditionalOnConfiguration(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured string
+		entryID    string
+		want       bool
+	}{
+		{"unconfigured_accepts_foreign_numeric_id", "", "111222333444", true},
+		{"unconfigured_accepts_placeholder", "", "waba-1", true},
+		{"matching_numeric_id", "900800700600", "900800700600", true},
+		{"mismatching_numeric_id", "900800700600", "111222333444", false},
+		{"configured_whitespace_trimmed", " 900800700600 ", "900800700600", true},
+		{"entry_whitespace_trimmed", "900800700600", " 900800700600 ", true},
+		{"legacy_placeholder_id_bypasses_check", "900800700600", "waba-1", true},
+		{"empty_entry_id_bypasses_check", "900800700600", "", true},
+		{"short_numeric_id_bypasses_check", "900800700600", "123456789", true},
+		{"ten_digit_numeric_id_is_checked", "900800700600", "1234567890", false},
+		{"non_numeric_id_bypasses_check", "900800700600", "900800700600x", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := resolvedEndpoint{WABAID: tc.configured}
+			entry := whatsAppWebhookEntry{ID: tc.entryID}
+			if got := entryMatchesInbox(entry, endpoint); got != tc.want {
+				t.Fatalf("entryMatchesInbox(entryID=%q, configured=%q) = %v, want %v", tc.entryID, tc.configured, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChangeMatchesInboxConditionalOnConfiguration(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured string
+		payloadID  string
+		want       bool
+	}{
+		{"unconfigured_accepts_any_phone", "", "555666777888", true},
+		{"empty_payload_phone_accepted", "100200300400", "", true},
+		{"both_empty_accepted", "", "", true},
+		{"matching_phone", "100200300400", "100200300400", true},
+		{"mismatching_phone", "100200300400", "555666777888", false},
+		{"configured_whitespace_trimmed", " 100200300400 ", "100200300400", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			endpoint := resolvedEndpoint{PhoneNumberID: tc.configured}
+			if got := changeMatchesInbox(tc.payloadID, endpoint); got != tc.want {
+				t.Fatalf("changeMatchesInbox(payloadID=%q, configured=%q) = %v, want %v", tc.payloadID, tc.configured, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReceiveHandlerDiscardsForeignAccountEvents(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := newWebhookUnitClient(t, appKey)
+	ctx := client.Context()
+
+	// seedUnitWebhookInbox configures PhoneNumberID 100200300400 / WABAID 900800700600.
+	configured := seedUnitWebhookInbox(t, ctx, "unit-recv-filter", "vt-filter", "unit-filter-secret", true)
+	path := unitWebhookPath(configured.tenantUUID, configured.inboxUUID)
+	queued := queuetest.New(client)
+
+	// Valid signature, but every item belongs to another WABA and phone number:
+	// signature validity alone must not queue another inbox's events.
+	foreignBody := []byte(`{"object":"whatsapp_business_account","entry":[{"id":"111222333444","changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"555666777888","display_phone_number":"15559999999"},"messages":[{"from":"15551234567","id":"wamid.foreign","timestamp":"1700000000","type":"text","text":{"body":"other inbox"}}],"statuses":[{"id":"wamid.foreign-st","status":"delivered","timestamp":"1700000001","recipient_id":"15551234567"}]}}]}]}`)
+	client.WithHeader("X-Hub-Signature-256", signRawHub256(foreignBody, configured.appSecret)).
+		PostBody(path, "application/json", foreignBody).
+		AssertOK().
+		AssertJSONPath("status", "ok").
+		AssertJSONPath("queued", 0)
+	queued.AssertNothingPushed()
+
+	// Mixed payload: the matching entry/change and the legacy placeholder entry
+	// survive; the foreign WABA entry and foreign phone-number change are
+	// discarded before any job is created.
+	mixedBody := []byte(`{"object":"whatsapp_business_account","entry":[` +
+		`{"id":"900800700600","changes":[` +
+		`{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"100200300400","display_phone_number":"15550001111"},"messages":[{"from":"15551234567","id":"wamid.mine","timestamp":"1700000000","type":"text","text":{"body":"mine"}}],"statuses":[{"id":"wamid.mine-st","status":"delivered","timestamp":"1700000001","recipient_id":"15551234567"}]}},` +
+		`{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"555666777888"},"messages":[{"from":"15551234567","id":"wamid.other-phone","timestamp":"1700000000","type":"text","text":{"body":"other phone"}}]}}]},` +
+		`{"id":"111222333444","changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"100200300400"},"messages":[{"from":"15551234567","id":"wamid.other-waba","timestamp":"1700000000","type":"text","text":{"body":"other waba"}}]}}]},` +
+		`{"id":"waba-1","changes":[{"field":"messages","value":{"messaging_product":"whatsapp","metadata":{"phone_number_id":"100200300400"},"messages":[{"from":"15551234567","id":"wamid.legacy","timestamp":"1700000000","type":"text","text":{"body":"legacy placeholder"}}]}}]}]}`)
+	client.WithHeader("X-Hub-Signature-256", signRawHub256(mixedBody, configured.appSecret)).
+		PostBody(path, "application/json", mixedBody).
+		AssertStatus(http.StatusAccepted).
+		AssertJSONPath("queued", 3)
+	queued.AssertPushedTimes[jobs.ProcessIncomingMessageJob](2)
+	queued.AssertPushedTimes[jobs.ProcessWhatsAppStatusJob](1)
+}

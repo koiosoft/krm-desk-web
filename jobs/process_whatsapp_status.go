@@ -60,7 +60,9 @@ func (j ProcessWhatsAppStatusJob) Handle(ctx context.Context) error {
 	return (services.TenantContext{}).WithTenantOnlyTx(ctx, j.TenantID, func(txCtx context.Context) error {
 		msg, err := model.Query[models.Message]().
 			WhereEq("tenant_id", j.TenantID).
+			WhereEq("direction", models.MessageDirectionOutbound).
 			WhereEq("external_message_id", extMsgID).
+			WhereIn("conversation_id", inboxConversations(j.InboxID)).
 			OrderByDesc("id").
 			LockForUpdate().
 			First(txCtx)
@@ -234,6 +236,9 @@ func whatsAppStatusRank(status string) int {
 
 func shouldApplyWhatsAppStatus(currentWAStatus, currentDeliveryStatus, incomingStatus string) bool {
 	if incomingStatus == "failed" {
+		if currentDeliveryStatus == models.MessageDeliveryStatusFailed {
+			return false
+		}
 		if currentWAStatus == "failed" {
 			return false
 		}
@@ -250,6 +255,14 @@ func shouldApplyWhatsAppStatus(currentWAStatus, currentDeliveryStatus, incomingS
 	return whatsAppStatusRank(incomingStatus) > whatsAppStatusRank(currentWAStatus)
 }
 
+func inboxConversations(inboxID int64) *db.Query {
+	q := db.Table("conversations").Select("id")
+	if inboxID > 0 {
+		q = q.WhereEq("inbox_id", inboxID)
+	}
+
+	return q
+}
 func buildWhatsAppStatusError(errMsg *string, errCode int) error {
 	if normalized := normalizeOptionalString(errMsg); normalized != nil {
 		if errCode != 0 && !strings.Contains(*normalized, strconv.Itoa(errCode)) {

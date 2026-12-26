@@ -3,10 +3,10 @@ subagents:
     name: compiled.sdd-doc-updater
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen4-max"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -23,10 +23,10 @@ subagents:
     name: compiled.sdd-worker
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen4-max"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -42,10 +42,10 @@ subagents:
     name: compiled.sdd-ui-worker
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen4-max"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -81,10 +81,10 @@ subagents:
     name: compiled.test-writer
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen4-max"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"

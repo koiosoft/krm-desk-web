@@ -1140,3 +1140,202 @@ func TestWhatsAppConfigUsesConfiguredDefaultAPIVersion(t *testing.T) {
 		t.Fatalf("defaultValidated.APIVersion = %q, want %q", defaultValidated.APIVersion, appconfig.DefaultWhatsAppAPIVersion)
 	}
 }
+
+// TestMergeWhatsAppConfigPhoneNumberIDPresenceSemantics verifies that
+// phone_number_id is treated as a nonsecret Present-based field: omitted
+// preserves the stored value, explicit null/empty/whitespace clears it and
+// surfaces a 422 *web.InputError on phone_number_id, and a nonempty value is
+// stored trimmed. Secret fields (access_token, verify_token, app_secret) keep
+// the omitted/empty-preserve behavior, and waba_id clearing plus api_version
+// default-reset remain unchanged.
+func TestMergeWhatsAppConfigPhoneNumberIDPresenceSemantics(t *testing.T) {
+	ctx := newCryptTestClient(t, crypt.GenerateKey(crypt.AES256CBC)).Context()
+
+	existing := WhatsAppConfig{
+		PhoneNumberID: "phone-old",
+		AccessToken:   "access-secret",
+		VerifyToken:   "verify-secret",
+		WABAID:        "waba-old",
+		APIVersion:    "v21.0",
+		AppSecret:     "app-secret",
+	}
+
+	requirePhoneInputError := func(t *testing.T, err error) {
+		t.Helper()
+		var inputErr *web.InputError
+		if !errors.As(err, &inputErr) {
+			t.Fatalf("expected *web.InputError, got %v", err)
+		}
+		if len(inputErr.Fields.Messages("phone_number_id")) == 0 {
+			t.Fatalf("expected validation messages on phone_number_id, got %v", inputErr.Fields)
+		}
+	}
+
+	assertSecretsPreserved := func(t *testing.T, merged WhatsAppConfig) {
+		t.Helper()
+		if merged.AccessToken != "access-secret" {
+			t.Fatalf("AccessToken = %q, want access-secret preserved", merged.AccessToken)
+		}
+		if merged.VerifyToken != "verify-secret" {
+			t.Fatalf("VerifyToken = %q, want verify-secret preserved", merged.VerifyToken)
+		}
+		if merged.AppSecret != "app-secret" {
+			t.Fatalf("AppSecret = %q, want app-secret preserved", merged.AppSecret)
+		}
+	}
+
+	// JSON-driven cases: omitted vs explicit empty vs whitespace vs null vs nonempty.
+	for _, tc := range []struct {
+		name      string
+		payload   string
+		wantPhone string
+		wantErr   bool
+	}{
+		{"omitted preserves stored value", `{}`, "phone-old", false},
+		{"explicit empty clears and fails required", `{"phone_number_id":""}`, "", true},
+		{"whitespace only clears and fails required", `{"phone_number_id":"   "}`, "", true},
+		{"explicit null clears and fails required", `{"phone_number_id":null}`, "", true},
+		{"nonempty value stored trimmed", `{"phone_number_id":"  phone-new  "}`, "phone-new", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var update WhatsAppConfigUpdate
+			if err := json.Unmarshal([]byte(tc.payload), &update); err != nil {
+				t.Fatalf("unmarshal %s: %v", tc.payload, err)
+			}
+			merged, err := MergeWhatsAppConfig(ctx, existing, update)
+			if tc.wantErr {
+				requirePhoneInputError(t, err)
+				if merged != (WhatsAppConfig{}) {
+					t.Fatalf("expected zero-value config on validation failure, got %+v", merged)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("MergeWhatsAppConfig(%s) error = %v", tc.payload, err)
+			}
+			if merged.PhoneNumberID != tc.wantPhone {
+				t.Fatalf("PhoneNumberID = %q, want %q", merged.PhoneNumberID, tc.wantPhone)
+			}
+			assertSecretsPreserved(t, merged)
+			if merged.WABAID != "waba-old" || merged.APIVersion != "v21.0" {
+				t.Fatalf("omitted nonsecret fields not preserved: waba_id=%q api_version=%q", merged.WABAID, merged.APIVersion)
+			}
+		})
+	}
+
+	// Direct Sometimes values exercise the merge branches without JSON decoding.
+	t.Run("direct present null and empty pointers fail required", func(t *testing.T) {
+		empty := ""
+		for _, field := range []validation.Sometimes[*string]{
+			{Present: true, Value: nil},
+			{Present: true, Value: &empty},
+		} {
+			merged, err := MergeWhatsAppConfig(ctx, existing, WhatsAppConfigUpdate{PhoneNumberID: field})
+			requirePhoneInputError(t, err)
+			if merged != (WhatsAppConfig{}) {
+				t.Fatalf("expected zero-value config on validation failure, got %+v", merged)
+			}
+		}
+	})
+
+	t.Run("omitted Sometimes preserves stored phone", func(t *testing.T) {
+		merged, err := MergeWhatsAppConfig(ctx, existing, WhatsAppConfigUpdate{
+			PhoneNumberID: validation.Sometimes[*string]{Present: false},
+		})
+		if err != nil {
+			t.Fatalf("MergeWhatsAppConfig(omitted) error = %v", err)
+		}
+		if merged.PhoneNumberID != "phone-old" {
+			t.Fatalf("PhoneNumberID = %q, want phone-old preserved", merged.PhoneNumberID)
+		}
+		assertSecretsPreserved(t, merged)
+	})
+
+	t.Run("nonempty phone with empty and null secrets preserves secrets", func(t *testing.T) {
+		var update WhatsAppConfigUpdate
+		payload := `{"phone_number_id":"phone-new","access_token":"","verify_token":"   ","app_secret":null}`
+		if err := json.Unmarshal([]byte(payload), &update); err != nil {
+			t.Fatalf("unmarshal %s: %v", payload, err)
+		}
+		merged, err := MergeWhatsAppConfig(ctx, existing, update)
+		if err != nil {
+			t.Fatalf("MergeWhatsAppConfig(empty secrets) error = %v", err)
+		}
+		if merged.PhoneNumberID != "phone-new" {
+			t.Fatalf("PhoneNumberID = %q, want phone-new", merged.PhoneNumberID)
+		}
+		assertSecretsPreserved(t, merged)
+	})
+
+	t.Run("secret rotation waba clearing and api version reset unchanged", func(t *testing.T) {
+		var update WhatsAppConfigUpdate
+		payload := `{"phone_number_id":"phone-new","access_token":"access-rotated","waba_id":"","api_version":""}`
+		if err := json.Unmarshal([]byte(payload), &update); err != nil {
+			t.Fatalf("unmarshal %s: %v", payload, err)
+		}
+		merged, err := MergeWhatsAppConfig(ctx, existing, update)
+		if err != nil {
+			t.Fatalf("MergeWhatsAppConfig(partial rotate) error = %v", err)
+		}
+		if merged.PhoneNumberID != "phone-new" || merged.AccessToken != "access-rotated" {
+			t.Fatalf("unexpected phone/access after rotate: %+v", merged)
+		}
+		if merged.VerifyToken != "verify-secret" || merged.AppSecret != "app-secret" {
+			t.Fatalf("omitted secrets not preserved: %+v", merged)
+		}
+		if merged.WABAID != "" {
+			t.Fatalf("WABAID = %q, want cleared by explicit empty", merged.WABAID)
+		}
+		if merged.APIVersion != appconfig.DefaultWhatsAppAPIVersion {
+			t.Fatalf("APIVersion = %q, want default %q after explicit empty", merged.APIVersion, appconfig.DefaultWhatsAppAPIVersion)
+		}
+
+		// Explicit null waba_id also clears (unchanged Present-based behavior).
+		var nullWABA WhatsAppConfigUpdate
+		if err := json.Unmarshal([]byte(`{"waba_id":null}`), &nullWABA); err != nil {
+			t.Fatalf("unmarshal null waba payload: %v", err)
+		}
+		mergedNull, err := MergeWhatsAppConfig(ctx, existing, nullWABA)
+		if err != nil {
+			t.Fatalf("MergeWhatsAppConfig(null waba) error = %v", err)
+		}
+		if mergedNull.WABAID != "" || mergedNull.PhoneNumberID != "phone-old" {
+			t.Fatalf("unexpected config after null waba: %+v", mergedNull)
+		}
+		assertSecretsPreserved(t, mergedNull)
+	})
+
+	// Generic Config map path must distinguish omitted vs null vs empty keys.
+	t.Run("config map distinguishes omitted null empty and nonempty", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			cfg       Config
+			wantPhone string
+			wantErr   bool
+		}{
+			{"omitted key", Config{}, "phone-old", false},
+			{"null value", Config{"phone_number_id": nil}, "", true},
+			{"empty value", Config{"phone_number_id": ""}, "", true},
+			{"nonempty trimmed", Config{"phone_number_id": "  phone-map  "}, "phone-map", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				update, err := WhatsAppConfigUpdateFromConfig(tc.cfg)
+				if err != nil {
+					t.Fatalf("WhatsAppConfigUpdateFromConfig error = %v", err)
+				}
+				merged, err := MergeWhatsAppConfig(ctx, existing, update)
+				if tc.wantErr {
+					requirePhoneInputError(t, err)
+					return
+				}
+				if err != nil {
+					t.Fatalf("MergeWhatsAppConfig(map %v) error = %v", tc.cfg, err)
+				}
+				if merged.PhoneNumberID != tc.wantPhone {
+					t.Fatalf("PhoneNumberID = %q, want %q", merged.PhoneNumberID, tc.wantPhone)
+				}
+				assertSecretsPreserved(t, merged)
+			})
+		}
+	})
+}

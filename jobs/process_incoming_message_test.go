@@ -770,6 +770,7 @@ func TestProcessIncomingMessageJobMonotonicMessagingWindowAndWhatsAppNormalizati
 	}
 
 	// Newer webhook at t2Newer advances messaging_window_expires_at to t2Newer + 24h.
+	client.TravelTo(t2Newer)
 	wamid2 := "wamid.win-2"
 	client.Attempt(jobs.ProcessIncomingMessageJob{
 		TenantID:          fix.tenantID,
@@ -806,6 +807,34 @@ func TestProcessIncomingMessageJobMonotonicMessagingWindowAndWhatsAppNormalizati
 			ev.InteractionType == models.ConversationInteractionTypeDirectMessage &&
 			ev.MessagingWindowExpiresAt != nil && ev.MessagingWindowExpiresAt.Equal(wantLatestWindow)
 	})
+}
+
+func TestResolveInboundEventTimeClampsToInclusiveMessagingWindow(t *testing.T) {
+	client := tests.New(t)
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	client.TravelTo(now)
+
+	earliest := now.Add(-24 * time.Hour)
+	cases := []struct {
+		name string
+		at   time.Time
+		want time.Time
+	}{
+		{"below_window_clamps_to_now_minus_24h", now.Add(-25 * time.Hour), earliest},
+		{"at_lower_boundary_unchanged", earliest, earliest},
+		{"within_window_unchanged", now.Add(-6 * time.Hour), now.Add(-6 * time.Hour)},
+		{"at_upper_boundary_unchanged", now, now},
+		{"above_window_clamps_to_now", now.Add(time.Hour), now},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			eventTime := tc.at
+			got := jobs.ResolveInboundEventTimeForTest(jobs.ProcessIncomingMessageJob{EventTime: &eventTime}, now)
+			if !got.Equal(tc.want) {
+				t.Fatalf("resolveInboundEventTime(event=%v, now=%v) = %v, want %v", tc.at, now, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestProcessIncomingMessageJobQueuesAndExecutesDownloadWhatsAppMediaJob(t *testing.T) {
@@ -1143,4 +1172,197 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
 	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](2)
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
+}
+
+func TestProcessIncomingMessageJobAttachmentConflictSkipsDownloadDispatch(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedIncomingJobTenant(t, ctx, "incoming-att-conflict", models.InboxChannelWhatsApp)
+
+	dispatched := eventtest.New(client)
+	broadcasts := broadcasttest.New(client)
+	queued := queuetest.New(client)
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	client.TravelTo(now)
+
+	phone := "15558880001"
+	extThread := phone
+
+	mediaJob := func(wamid, mediaID string) jobs.ProcessIncomingMessageJob {
+		return jobs.ProcessIncomingMessageJob{
+			TenantID:   fix.tenantID,
+			TenantUUID: fix.tenantUUID,
+			InboxID:    fix.inbox.ID,
+			Contact: services.ContactInput{
+				Name:  "Conflict Sender",
+				Phone: &phone,
+			},
+			ExternalThreadID:  &extThread,
+			ExternalMessageID: &wamid,
+			Body:              "",
+			ChannelMetadata: map[string]any{
+				"provider":                 "whatsapp",
+				"message_type":             "image",
+				"whatsapp_media_id":        mediaID,
+				"whatsapp_media_mime_type": "image/jpeg",
+				"whatsapp_media_filename":  "photo.jpg",
+			},
+		}
+	}
+
+	var (
+		msgs []models.Message
+		atts []models.Attachment
+	)
+	loadState := func() {
+		t.Helper()
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			msgs, err = model.Query[models.Message]().WhereEq("tenant_id", fix.tenantID).OrderBy("id").Get(txCtx)
+			if err != nil {
+				return err
+			}
+			atts, err = model.Query[models.Attachment]().WhereEq("tenant_id", fix.tenantID).OrderBy("id").Get(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("inspect persisted message/attachment state: %v", err)
+		}
+	}
+
+	// First delivery: the attachment insert returns a fresh row, and only that
+	// nonzero inserted identifier may drive the download dispatch.
+	client.Attempt(mediaJob("wamid.att-conflict-1", "wa-media-conflict-a")).AssertSucceeded()
+	loadState()
+	if len(msgs) != 1 || len(atts) != 1 {
+		t.Fatalf("after first delivery: messages=%d attachments=%d, want 1/1", len(msgs), len(atts))
+	}
+	msg1, att1 := msgs[0], atts[0]
+	if att1.ID == 0 {
+		t.Fatal("inserted attachment has zero ID")
+	}
+	if att1.Status != models.AttachmentStatusPending {
+		t.Fatalf("attachment status = %q, want %q", att1.Status, models.AttachmentStatusPending)
+	}
+	if att1.ExternalMediaID == nil || *att1.ExternalMediaID != "wa-media-conflict-a" {
+		t.Fatalf("attachment external_media_id = %v, want wa-media-conflict-a", att1.ExternalMediaID)
+	}
+	if att1.MessageID != msg1.ID {
+		t.Fatalf("attachment message_id = %d, want %d", att1.MessageID, msg1.ID)
+	}
+
+	pushed := queued.Pushed[jobs.DownloadWhatsAppMediaJob]()
+	if len(pushed) != 1 {
+		t.Fatalf("download jobs pushed after first delivery = %d, want 1", len(pushed))
+	}
+	if pushed[0].Job.AttachmentID != att1.ID || pushed[0].Job.AttachmentID == 0 {
+		t.Fatalf("download attachment_id = %d, want inserted nonzero id %d", pushed[0].Job.AttachmentID, att1.ID)
+	}
+	if pushed[0].Job.AttachmentUUID != att1.UUID ||
+		pushed[0].Job.MessageID != msg1.ID ||
+		pushed[0].Job.ExternalMediaID != "wa-media-conflict-a" {
+		t.Fatalf("download job does not reference the inserted attachment: %+v", pushed[0].Job)
+	}
+	events := dispatched.Dispatched[conversation.MessageReceived]()
+	if len(events) != 1 || events[0].MessageUUID != msg1.UUID || len(events[0].Attachments) != 1 || events[0].Attachments[0].UUID != att1.UUID {
+		t.Fatalf("first MessageReceived event mismatch: %+v", events)
+	}
+
+	// Second delivery: a NEW wamid carrying the SAME external media id must
+	// create the message but hit the attachment conflict path — no second
+	// attachment row and no additional download dispatch (and never a zero id).
+	client.Attempt(mediaJob("wamid.att-conflict-2", "wa-media-conflict-a")).AssertSucceeded()
+	loadState()
+	if len(msgs) != 2 {
+		t.Fatalf("messages after conflict delivery = %d, want 2 (new wamid still creates a message)", len(msgs))
+	}
+	if len(atts) != 1 {
+		t.Fatalf("attachments after conflict delivery = %d, want 1 (conflict must skip insert)", len(atts))
+	}
+	msg2 := msgs[1]
+	if msg2.ID == msg1.ID {
+		t.Fatal("conflict delivery reused the first message row")
+	}
+	if atts[0].ID != att1.ID || atts[0].MessageID != msg1.ID {
+		t.Fatalf("conflict delivery mutated the original attachment: id=%d message_id=%d, want %d/%d", atts[0].ID, atts[0].MessageID, att1.ID, msg1.ID)
+	}
+
+	pushed = queued.Pushed[jobs.DownloadWhatsAppMediaJob]()
+	if len(pushed) != 1 {
+		t.Fatalf("download jobs pushed after conflict delivery = %d, want 1 (no dispatch for skipped attachment)", len(pushed))
+	}
+	if pushed[0].Job.AttachmentID != att1.ID || pushed[0].Job.AttachmentID == 0 {
+		t.Fatalf("conflict delivery altered the dispatched download job: %+v", pushed[0].Job)
+	}
+	events = dispatched.Dispatched[conversation.MessageReceived]()
+	if len(events) != 2 {
+		t.Fatalf("MessageReceived events after conflict delivery = %d, want 2", len(events))
+	}
+	if events[1].MessageUUID != msg2.UUID || len(events[1].Attachments) != 0 {
+		t.Fatalf("conflict-delivery event must carry no attachments: %+v", events[1])
+	}
+	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](2)
+	broadcasts.AssertBroadcasted(func(ev ws.MessageReceived, b broadcasttest.Broadcast) bool {
+		return ev.MessageUUID == msg2.UUID && len(ev.Attachments) == 0
+	})
+
+	// Third delivery: a different media id inserts a new attachment, and only
+	// that new nonzero identifier triggers the second download dispatch.
+	client.Attempt(mediaJob("wamid.att-conflict-3", "wa-media-conflict-b")).AssertSucceeded()
+	loadState()
+	if len(msgs) != 3 || len(atts) != 2 {
+		t.Fatalf("after new-media delivery: messages=%d attachments=%d, want 3/2", len(msgs), len(atts))
+	}
+	msg3, att2 := msgs[2], atts[1]
+	if att2.ID == 0 || att2.ID == att1.ID {
+		t.Fatalf("second attachment id = %d, want a fresh nonzero id distinct from %d", att2.ID, att1.ID)
+	}
+	if att2.ExternalMediaID == nil || *att2.ExternalMediaID != "wa-media-conflict-b" {
+		t.Fatalf("second attachment external_media_id = %v, want wa-media-conflict-b", att2.ExternalMediaID)
+	}
+	if att2.MessageID != msg3.ID || att2.Status != models.AttachmentStatusPending {
+		t.Fatalf("second attachment links/status mismatch: message_id=%d status=%q", att2.MessageID, att2.Status)
+	}
+
+	pushed = queued.Pushed[jobs.DownloadWhatsAppMediaJob]()
+	if len(pushed) != 2 {
+		t.Fatalf("download jobs pushed after new-media delivery = %d, want 2", len(pushed))
+	}
+	if pushed[0].Job.AttachmentID != att1.ID {
+		t.Fatalf("first download job attachment_id = %d, want %d", pushed[0].Job.AttachmentID, att1.ID)
+	}
+	if pushed[1].Job.AttachmentID != att2.ID || pushed[1].Job.AttachmentID == 0 {
+		t.Fatalf("second download attachment_id = %d, want inserted nonzero id %d", pushed[1].Job.AttachmentID, att2.ID)
+	}
+	if pushed[1].Job.AttachmentUUID != att2.UUID ||
+		pushed[1].Job.MessageID != msg3.ID ||
+		pushed[1].Job.ExternalMediaID != "wa-media-conflict-b" {
+		t.Fatalf("second download job does not reference the newly inserted attachment: %+v", pushed[1].Job)
+	}
+	for i, p := range pushed {
+		if p.Job.AttachmentID == 0 {
+			t.Fatalf("download job %d dispatched with attachment_id = 0", i)
+		}
+		if p.Job.AttachmentID != att1.ID && p.Job.AttachmentID != att2.ID {
+			t.Fatalf("download job %d references unknown attachment id %d", i, p.Job.AttachmentID)
+		}
+	}
+
+	// Without a wamid there is no message-level deduplication, but the
+	// attachment conflict path must still skip the duplicate download.
+	noWamid := mediaJob("wamid.att-conflict-unused", "wa-media-conflict-a")
+	noWamid.ExternalMessageID = nil
+	client.Attempt(noWamid).AssertSucceeded()
+	loadState()
+	if len(msgs) != 4 {
+		t.Fatalf("messages after wamid-less delivery = %d, want 4", len(msgs))
+	}
+	if len(atts) != 2 {
+		t.Fatalf("attachments after wamid-less delivery = %d, want 2 (conflict still skips insert)", len(atts))
+	}
+	if got := len(queued.Pushed[jobs.DownloadWhatsAppMediaJob]()); got != 2 {
+		t.Fatalf("download jobs pushed after wamid-less conflict delivery = %d, want 2", got)
+	}
+	dispatched.AssertDispatchedTimes[conversation.MessageReceived](4)
+	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](4)
 }

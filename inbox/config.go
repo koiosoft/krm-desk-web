@@ -493,7 +493,9 @@ func DecryptWhatsAppConfig(ctx context.Context, encrypted string) (WhatsAppConfi
 }
 
 // MergeWhatsAppConfig merges partial update fields into existing WhatsApp
-// configuration while preserving previously encrypted secrets when omitted or empty.
+// configuration while preserving previously encrypted secrets when omitted or
+// empty. phone_number_id is nonsecret: an explicitly empty or null value clears
+// it (failing required validation) rather than silently preserving the old one.
 func MergeWhatsAppConfig(ctx context.Context, existing WhatsAppConfig, update WhatsAppConfigUpdate) (WhatsAppConfig, error) {
 	if ctx == nil {
 		return WhatsAppConfig{}, errors.New("inbox: context is required")
@@ -511,8 +513,12 @@ func MergeWhatsAppConfig(ctx context.Context, existing WhatsAppConfig, update Wh
 	existing.Normalize()
 	merged := existing
 
-	if val, ok := nonEmptyOptionalField(update.PhoneNumberID); ok {
-		merged.PhoneNumberID = val
+	if update.PhoneNumberID.Present {
+		if update.PhoneNumberID.Value == nil {
+			merged.PhoneNumberID = ""
+		} else {
+			merged.PhoneNumberID = *update.PhoneNumberID.Value
+		}
 	}
 	if val, ok := nonEmptyOptionalField(update.AccessToken); ok {
 		merged.AccessToken = val

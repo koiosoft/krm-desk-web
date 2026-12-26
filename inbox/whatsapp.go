@@ -32,7 +32,7 @@ const (
 	// when no explicit timeout is configured on the HTTP client.
 	DefaultWhatsAppHTTPTimeout = 30 * time.Second
 
-	maxWhatsAppRedirects       = 10
+	maxWhatsAppRedirects       = 5
 	maxWhatsAppErrorBodyBytes  = 4096
 	maxWhatsAppMetaBodyBytes   = 1 << 20
 	maxWhatsAppErrorRunes      = 500
@@ -423,14 +423,9 @@ func (d *WhatsAppDriver) loadAndValidateOutboundAttachment(
 		return nil, "", "", err
 	}
 
-	detectedMIME, err := validator.ValidateBytes(data)
+	mimeType, err := validator.ValidateBytes(data)
 	if err != nil {
 		return nil, "", "", err
-	}
-
-	mimeType := detectedMIME
-	if declared := normalizeDeclaredMIME(att.MimeType); declared != "" && services.IsAllowedAttachmentMIME(declared) {
-		mimeType = declared
 	}
 
 	filename := services.SanitizeAttachmentFilename(att.OriginalFilename)
@@ -667,6 +662,7 @@ func (d *WhatsAppDriver) apiHTTPClient() *http.Client {
 
 func (d *WhatsAppDriver) mediaDownloadHTTPClient(allowlist appconfig.MediaHostAllowlist) *http.Client {
 	client := d.baseHTTPClient()
+
 	var prevCheckRedirect func(*http.Request, []*http.Request) error
 	if d != nil && d.httpClient != nil {
 		prevCheckRedirect = d.httpClient.CheckRedirect
@@ -674,13 +670,16 @@ func (d *WhatsAppDriver) mediaDownloadHTTPClient(allowlist appconfig.MediaHostAl
 
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxWhatsAppRedirects {
-			return errors.New("whatsapp: stopped after too many redirects")
+			return errors.New("whatsapp: too many redirects during media download")
 		}
 		if req == nil || req.URL == nil {
 			return fmt.Errorf("%w: missing redirect URL", appconfig.ErrDisallowedMediaHost)
 		}
 		if _, err := allowlist.ValidateURL(req.URL.String()); err != nil {
-			return fmt.Errorf("whatsapp: redirect URL rejected: %w", err)
+			return fmt.Errorf("whatsapp: media download redirect rejected: %w", err)
+		}
+		if len(via) > 0 && !isSameMediaOrigin(via[0].URL, req.URL) {
+			req.Header.Del("Authorization")
 		}
 		if prevCheckRedirect != nil {
 			return prevCheckRedirect(req, via)
@@ -690,6 +689,31 @@ func (d *WhatsAppDriver) mediaDownloadHTTPClient(allowlist appconfig.MediaHostAl
 	}
 
 	return &client
+}
+
+func isSameMediaOrigin(initial, target *url.URL) bool {
+	if initial == nil || target == nil {
+		return false
+	}
+	if !strings.EqualFold(initial.Hostname(), target.Hostname()) {
+		return false
+	}
+
+	return effectivePort(initial) == effectivePort(target)
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
 }
 
 func (d *WhatsAppDriver) baseHTTPClient() http.Client {
@@ -920,21 +944,6 @@ func resolveWhatsAppRecipient(msg OutboundMessage) string {
 	for _, candidate := range candidates {
 		if candidate != nil {
 			if trimmed := strings.TrimSpace(*candidate); trimmed != "" {
-				return trimmed
-			}
-		}
-	}
-
-	if msg.Conversation.ChannelMetadata.V != nil {
-		if raw, ok := msg.Conversation.ChannelMetadata.V["wa_id"].(string); ok {
-			if trimmed := strings.TrimSpace(raw); trimmed != "" {
-				return trimmed
-			}
-		}
-	}
-	if msg.Message.ChannelMetadata.V != nil {
-		if raw, ok := msg.Message.ChannelMetadata.V["to"].(string); ok {
-			if trimmed := strings.TrimSpace(raw); trimmed != "" {
 				return trimmed
 			}
 		}

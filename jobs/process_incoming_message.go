@@ -28,7 +28,8 @@ const whatsAppMessagingWindowDuration = 24 * time.Hour
 // ProcessIncomingMessageJob persists an inbound message inside a tenant-only
 // RLS transaction, updates conversation state, atomically records pending
 // inbound media attachments, and dispatches downstream jobs and broadcasts
-// after COMMIT.
+// after COMMIT. Deduplication guarantees idempotency only when external_message_id
+// (also called wamid) is present; without it, each delivery creates a new message.
 type ProcessIncomingMessageJob struct {
 	TenantID          int64                 `json:"tenant_id"`
 	TenantUUID        string                `json:"tenant_uuid"`
@@ -118,9 +119,48 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 		)
 		if isWhatsAppAttachment {
 			extMediaID := attachment.ExternalMediaID
-			att := models.Attachment{
+			attUUID := str.UUID7()
+
+			var inserted struct {
+				ID        int64     `db:"id"`
+				UUID      string    `db:"uuid"`
+				CreatedAt time.Time `db:"created_at"`
+			}
+
+			err := db.SelectOneInto(txCtx, &inserted, `
+				INSERT INTO attachments (
+					tenant_id, uuid, conversation_id, message_id, storage_disk, storage_path,
+					original_filename, mime_type, size_bytes, external_media_id, status, created_at, updated_at
+				)
+				VALUES (?, ?, ?, ?, ?, '', ?, ?, 0, ?, 'pending', ?, ?)
+				ON CONFLICT (tenant_id, external_media_id)
+				WHERE external_media_id IS NOT NULL
+				DO NOTHING
+				RETURNING id, uuid, created_at
+			`,
+				j.TenantID,
+				attUUID,
+				conv.ID,
+				msgID,
+				models.AttachmentStorageDiskLocal,
+				attachment.Filename,
+				attachment.MimeType,
+				extMediaID,
+				now,
+				now,
+			)
+			if err != nil {
+				if db.IsNotFound(err) {
+					// Duplicate external_media_id — skip attachment creation and download job
+					goto afterAttachment
+				}
+				return fmt.Errorf("process incoming message: create attachment: %w", err)
+			}
+
+			createdAtt = &models.Attachment{
+				ID:               inserted.ID,
 				TenantID:         j.TenantID,
-				UUID:             str.UUID7(),
+				UUID:             inserted.UUID,
 				ConversationID:   conv.ID,
 				MessageID:        msgID,
 				StorageDisk:      models.AttachmentStorageDiskLocal,
@@ -130,17 +170,15 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 				SizeBytes:        0,
 				ExternalMediaID:  &extMediaID,
 				Status:           models.AttachmentStatusPending,
+				CreatedAt:        inserted.CreatedAt,
+				UpdatedAt:        inserted.CreatedAt,
 			}
-			if err := model.Create(txCtx, &att); err != nil {
-				return fmt.Errorf("process incoming message: create attachment: %w", err)
-			}
-			createdAtt = &att
 
 			downloadJob = &DownloadWhatsAppMediaJob{
 				TenantID:        j.TenantID,
 				TenantUUID:      tenantUUID,
-				AttachmentID:    att.ID,
-				AttachmentUUID:  att.UUID,
+				AttachmentID:    inserted.ID,
+				AttachmentUUID:  inserted.UUID,
 				InboxID:         inbox.ID,
 				InboxUUID:       inbox.UUID,
 				ConversationID:  conv.ID,
@@ -149,6 +187,7 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			}
 		}
 
+	afterAttachment:
 		interactionType, messagingWindowExpiresAt, err := updateConversationOnInbound(txCtx, j.TenantID, conv, inbox, extThreadID, eventTime, now)
 		if err != nil {
 			return err
@@ -621,19 +660,34 @@ func normalizeAttachmentMimeType(raw string) string {
 }
 
 func resolveInboundEventTime(j ProcessIncomingMessageJob, fallback time.Time) time.Time {
-	if j.EventTime != nil && !j.EventTime.IsZero() {
-		return j.EventTime.UTC()
-	}
+	var resolved time.Time
 
-	if len(j.ChannelMetadata) > 0 {
+	if j.EventTime != nil && !j.EventTime.IsZero() {
+		resolved = j.EventTime.UTC()
+	} else if len(j.ChannelMetadata) > 0 {
 		if raw, ok := j.ChannelMetadata["timestamp"]; ok && raw != nil {
 			if parsed, ok := parseMetadataTimestamp(raw); ok {
-				return parsed
+				resolved = parsed
 			}
 		}
 	}
 
-	return fallback.UTC()
+	if resolved.IsZero() {
+		return fallback.UTC()
+	}
+
+	now := fallback.UTC()
+	earliest := now.Add(-24 * time.Hour)
+
+	if resolved.Before(earliest) {
+		return earliest
+	}
+
+	if resolved.After(now) {
+		return now
+	}
+
+	return resolved
 }
 
 func parseMetadataTimestamp(raw any) (time.Time, bool) {

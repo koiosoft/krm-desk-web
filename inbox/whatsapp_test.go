@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"go.laravel.com/crypt"
+	"go.laravel.com/db"
 
 	appconfig "app/config"
 	"app/models"
@@ -886,5 +888,683 @@ func TestWhatsAppDriverPreventsCredentialLeakageInErrors(t *testing.T) {
 				t.Fatalf("error leaked secret %q: %q", secret, msg)
 			}
 		}
+	}
+}
+
+// mediaRoundTripFunc adapts a plain function to http.RoundTripper so media
+// download tests can run fully offline (no network, no httptest server).
+type mediaRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f mediaRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func mediaRedirectResponse(req *http.Request, location string) *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusFound,
+		Header:     http.Header{"Location": []string{location}},
+		Body:       io.NopCloser(strings.NewReader("")),
+		Request:    req,
+	}
+}
+
+func mediaPNGResponse(req *http.Request, payload []byte) *http.Response {
+	return &http.Response{
+		StatusCode:    http.StatusOK,
+		Header:        http.Header{"Content-Type": []string{"image/png"}},
+		Body:          io.NopCloser(bytes.NewReader(payload)),
+		ContentLength: int64(len(payload)),
+		Request:       req,
+	}
+}
+
+// TestWhatsAppMediaDownloadRedirectAuthorizationAndRevalidation verifies the
+// hardened media download path: the initial validated GET carries the bearer
+// token, same-host redirects with equivalent effective ports keep it, while
+// different hosts, subdomains, and effective ports are stripped of it, and
+// every redirect hop is revalidated against the allowlist before any request.
+func TestWhatsAppMediaDownloadRedirectAuthorizationAndRevalidation(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
+
+	allowlist, err := appconfig.NewMediaHostAllowlist("media.example", "cdn.example", "sub.media.example", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("NewMediaHostAllowlist error = %v", err)
+	}
+
+	pngPayload := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x42}, 64)...)
+	const accessToken = "EAA-unit002-media-token"
+
+	cases := []struct {
+		name            string
+		initialURL      string
+		redirects       []string
+		wantAuthOnFinal bool
+		wantErr         error
+		blockedHost     string
+	}{
+		{
+			name:            "initial validated request carries bearer token",
+			initialURL:      "https://media.example/start",
+			wantAuthOnFinal: true,
+		},
+		{
+			name:            "same host explicit 443 to implicit 443 keeps bearer",
+			initialURL:      "https://media.example:443/start",
+			redirects:       []string{"https://media.example/final"},
+			wantAuthOnFinal: true,
+		},
+		{
+			name:            "same host implicit 443 to explicit 443 keeps bearer",
+			initialURL:      "https://media.example/start",
+			redirects:       []string{"https://media.example:443/final"},
+			wantAuthOnFinal: true,
+		},
+		{
+			name:            "hostname case difference keeps bearer",
+			initialURL:      "https://MEDIA.example/start",
+			redirects:       []string{"https://media.example/final"},
+			wantAuthOnFinal: true,
+		},
+		{
+			name:            "loopback http implicit 80 to explicit 80 keeps bearer",
+			initialURL:      "http://127.0.0.1/start",
+			redirects:       []string{"http://127.0.0.1:80/final"},
+			wantAuthOnFinal: true,
+		},
+		{
+			name:       "different allowlisted host strips bearer",
+			initialURL: "https://media.example/start",
+			redirects:  []string{"https://cdn.example/final"},
+		},
+		{
+			name:       "subdomain of initial host strips bearer",
+			initialURL: "https://media.example/start",
+			redirects:  []string{"https://sub.media.example/final"},
+		},
+		{
+			name:       "same host different effective port strips bearer",
+			initialURL: "http://127.0.0.1:8080/start",
+			redirects:  []string{"http://127.0.0.1:9090/final"},
+		},
+		{
+			name:        "non-allowlisted redirect host rejected before request",
+			initialURL:  "https://media.example/start",
+			redirects:   []string{"https://evil.example/final"},
+			wantErr:     appconfig.ErrDisallowedMediaHost,
+			blockedHost: "evil.example",
+		},
+		{
+			name:        "every hop revalidated after benign first hop",
+			initialURL:  "https://media.example/start",
+			redirects:   []string{"https://media.example/mid", "https://evil.example/final"},
+			wantErr:     appconfig.ErrDisallowedMediaHost,
+			blockedHost: "evil.example",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []string
+			var initialAuth, finalAuth string
+			transport := mediaRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				seen = append(seen, r.URL.String())
+				if tc.blockedHost != "" && strings.EqualFold(r.URL.Hostname(), tc.blockedHost) {
+					t.Errorf("redirect to disallowed host %q was not revalidated before the request", r.URL)
+				}
+				hop := len(seen) - 1
+				if hop == 0 {
+					initialAuth = r.Header.Get("Authorization")
+				}
+				if hop < len(tc.redirects) {
+					return mediaRedirectResponse(r, tc.redirects[hop]), nil
+				}
+				finalAuth = r.Header.Get("Authorization")
+				return mediaPNGResponse(r, pngPayload), nil
+			})
+
+			driver := NewWhatsAppDriver(
+				WithWhatsAppHTTPClient(&http.Client{Transport: transport}),
+				WithWhatsAppMediaHostAllowlist(allowlist),
+			)
+
+			media, err := driver.downloadValidatedMedia(context.Background(), tc.initialURL, accessToken, allowlist, 512)
+			if initialAuth != "Bearer "+accessToken {
+				t.Fatalf("initial Authorization = %q, want bearer token on the validated GET", initialAuth)
+			}
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("downloadValidatedMedia err = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("downloadValidatedMedia error = %v", err)
+			}
+			if !bytes.Equal(media.Data, pngPayload) || media.MimeType != "image/png" {
+				t.Fatalf("unexpected validated media: mime=%q len=%d", media.MimeType, len(media.Data))
+			}
+			if len(seen) != len(tc.redirects)+1 {
+				t.Fatalf("served %d requests, want %d", len(seen), len(tc.redirects)+1)
+			}
+			if tc.wantAuthOnFinal {
+				if finalAuth != "Bearer "+accessToken {
+					t.Fatalf("final Authorization = %q, want bearer token preserved on same-origin redirect", finalAuth)
+				}
+			} else if finalAuth != "" {
+				t.Fatalf("final Authorization = %q, want stripped for cross-origin redirect", finalAuth)
+			}
+		})
+	}
+}
+
+// TestWhatsAppMediaDownloadRedirectLimitAndSharedClientIsolation verifies the
+// redirect cap fails closed with "too many redirects" after exactly
+// maxWhatsAppRedirects requests, that the shared client's prevCheckRedirect is
+// chained on every allowed hop, and that the shared client's fields and
+// redirect policy are never mutated by the hardened download client.
+func TestWhatsAppMediaDownloadRedirectLimitAndSharedClientIsolation(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
+
+	allowlist, err := appconfig.NewMediaHostAllowlist("media.example")
+	if err != nil {
+		t.Fatalf("NewMediaHostAllowlist error = %v", err)
+	}
+
+	pngPayload := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x42}, 64)...)
+	const accessToken = "EAA-unit002-limit-token"
+
+	var (
+		looping      atomic.Bool
+		loopHits     atomic.Int32
+		chainedCalls atomic.Int32
+		finalAuth    string
+	)
+	looping.Store(true)
+
+	transport := mediaRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if looping.Load() {
+			loopHits.Add(1)
+			return mediaRedirectResponse(r, "https://media.example/loop"), nil
+		}
+		if r.URL.Path == "/start" {
+			return mediaRedirectResponse(r, "https://media.example/final"), nil
+		}
+		finalAuth = r.Header.Get("Authorization")
+		return mediaPNGResponse(r, pngPayload), nil
+	})
+
+	sharedCheckRedirect := func(_ *http.Request, _ []*http.Request) error {
+		chainedCalls.Add(1)
+		return nil
+	}
+	shared := &http.Client{
+		Transport:     transport,
+		Timeout:       7 * time.Second,
+		CheckRedirect: sharedCheckRedirect,
+	}
+	sharedCheckPointer := reflect.ValueOf(sharedCheckRedirect).Pointer()
+	sharedTransportPointer := reflect.ValueOf(transport).Pointer()
+
+	driver := NewWhatsAppDriver(
+		WithWhatsAppHTTPClient(shared),
+		WithWhatsAppMediaHostAllowlist(allowlist),
+	)
+
+	// Excessive redirects fail closed; the cap fires before chaining the
+	// shared policy on the rejected hop.
+	_, err = driver.downloadValidatedMedia(context.Background(), "https://media.example/start", accessToken, allowlist, 512)
+	if err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Fatalf("redirect loop err = %v, want too many redirects", err)
+	}
+	if loopHits.Load() != maxWhatsAppRedirects {
+		t.Fatalf("loop requests served = %d, want %d", loopHits.Load(), maxWhatsAppRedirects)
+	}
+	if chainedCalls.Load() != maxWhatsAppRedirects-1 {
+		t.Fatalf("prevCheckRedirect calls = %d, want %d", chainedCalls.Load(), maxWhatsAppRedirects-1)
+	}
+
+	// A benign same-origin redirect still succeeds, keeps the bearer token,
+	// and chains the shared policy exactly once.
+	looping.Store(false)
+	media, err := driver.downloadValidatedMedia(context.Background(), "https://media.example/start", accessToken, allowlist, 512)
+	if err != nil {
+		t.Fatalf("same-origin redirect download error = %v", err)
+	}
+	if !bytes.Equal(media.Data, pngPayload) {
+		t.Fatalf("unexpected media payload len=%d", len(media.Data))
+	}
+	if finalAuth != "Bearer "+accessToken {
+		t.Fatalf("same-origin final Authorization = %q, want bearer preserved", finalAuth)
+	}
+	if chainedCalls.Load() != maxWhatsAppRedirects {
+		t.Fatalf("prevCheckRedirect calls after success = %d, want %d", chainedCalls.Load(), maxWhatsAppRedirects)
+	}
+
+	// The shared client's fields and redirect policy remain untouched.
+	if driver.httpClient != shared {
+		t.Fatal("driver no longer references the injected shared client")
+	}
+	if shared.Timeout != 7*time.Second {
+		t.Fatalf("shared Timeout = %v, want 7s", shared.Timeout)
+	}
+	if reflect.ValueOf(shared.CheckRedirect).Pointer() != sharedCheckPointer {
+		t.Fatal("shared CheckRedirect policy was replaced")
+	}
+	if reflect.ValueOf(shared.Transport).Pointer() != sharedTransportPointer {
+		t.Fatal("shared Transport was replaced")
+	}
+
+	// The media client carries its own hardened CheckRedirect, distinct from
+	// the shared policy.
+	mediaClient := driver.mediaDownloadHTTPClient(allowlist)
+	if reflect.ValueOf(mediaClient.CheckRedirect).Pointer() == sharedCheckPointer {
+		t.Fatal("media client reused the shared CheckRedirect instead of a hardened clone")
+	}
+}
+
+// TestWhatsAppDriverOutboundMIMEUsesDetectedNotDeclared verifies that the
+// magic-byte MIME detected by services.AttachmentValidator is the sole
+// authority for outbound WhatsApp media: even when att.MimeType declares a
+// different allowlisted MIME, the detected MIME flows unchanged into the
+// multipart upload (type field + file-part Content-Type) and the /messages
+// media category. Regression guard for the removed declared-MIME override in
+// loadAndValidateOutboundAttachment.
+func TestWhatsAppDriverOutboundMIMEUsesDetectedNotDeclared(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := newCryptTestClient(t, appKey)
+	ctx := client.Context()
+
+	inb, _ := buildEncryptedWhatsAppInbox(t, ctx, WhatsAppConfig{
+		PhoneNumberID: "44556677",
+		AccessToken:   "EAA-mime-authority-token",
+		VerifyToken:   "verify-mime-authority",
+	})
+
+	pngBytes := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x42}, 64)...)
+	jpegBytes := append([]byte{0xFF, 0xD8, 0xFF, 0xE0}, bytes.Repeat([]byte{0x11}, 64)...)
+	gifBytes := append([]byte("GIF89a"), bytes.Repeat([]byte{0x33}, 64)...)
+	pdfBytes := []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n")
+	textBytes := []byte("plain text attachment content for outbound delivery\n")
+	mp3Bytes := append([]byte("ID3\x03\x00\x00\x00\x00\x00\x00"), bytes.Repeat([]byte{0x55}, 64)...)
+
+	cases := []struct {
+		name         string
+		data         []byte
+		declaredMIME string
+		filename     string
+		useStorage   bool
+		wantMIME     string
+		wantType     string
+	}{
+		{name: "pdf_bytes_declared_png", data: pdfBytes, declaredMIME: "image/png", filename: "report.pdf", wantMIME: "application/pdf", wantType: "document"},
+		{name: "png_bytes_declared_pdf", data: pngBytes, declaredMIME: "application/pdf", filename: "photo.png", wantMIME: "image/png", wantType: "image"},
+		{name: "jpeg_bytes_declared_png", data: jpegBytes, declaredMIME: "image/png", filename: "photo.jpg", wantMIME: "image/jpeg", wantType: "image"},
+		{name: "gif_bytes_declared_jpeg", data: gifBytes, declaredMIME: "image/jpeg", filename: "anim.gif", wantMIME: "image/gif", wantType: "image"},
+		{name: "mp3_bytes_declared_pdf", data: mp3Bytes, declaredMIME: "application/pdf", filename: "voice.mp3", wantMIME: "audio/mpeg", wantType: "audio"},
+		{name: "text_bytes_declared_pdf", data: textBytes, declaredMIME: "application/pdf", filename: "notes.txt", wantMIME: "text/plain", wantType: "document"},
+		{name: "png_bytes_declared_with_params", data: pngBytes, declaredMIME: "application/pdf; charset=binary", filename: "photo.png", wantMIME: "image/png", wantType: "image"},
+		{name: "png_bytes_declared_disallowed_html", data: pngBytes, declaredMIME: "text/html", filename: "photo.png", wantMIME: "image/png", wantType: "image"},
+		{name: "storage_pdf_bytes_declared_png", data: pdfBytes, declaredMIME: "image/png", filename: "report.pdf", useStorage: true, wantMIME: "application/pdf", wantType: "document"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu             sync.Mutex
+				requestOrder   []string
+				mediaFieldType string
+				mediaPartType  string
+				mediaPayload   []byte
+				messagePayload map[string]any
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				requestOrder = append(requestOrder, r.Method+" "+r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v21.0/44556677/media":
+					if err := r.ParseMultipartForm(1 << 20); err != nil {
+						t.Errorf("ParseMultipartForm error = %v", err)
+						return
+					}
+					mediaFieldType = r.FormValue("type")
+					file, header, err := r.FormFile("file")
+					if err != nil {
+						t.Errorf("FormFile(file) error = %v", err)
+						return
+					}
+					defer func() { _ = file.Close() }()
+					mediaPartType = header.Header.Get("Content-Type")
+					mediaPayload, _ = io.ReadAll(file)
+					_, _ = w.Write([]byte(`{"id":"wa-media-mime-777"}`))
+				case "/v21.0/44556677/messages":
+					if err := json.NewDecoder(r.Body).Decode(&messagePayload); err != nil {
+						t.Errorf("decode /messages body: %v", err)
+						return
+					}
+					_, _ = w.Write([]byte(`{"messaging_product":"whatsapp","messages":[{"id":"wamid.mime.777"}]}`))
+				default:
+					t.Errorf("unexpected request path: %s", r.URL.Path)
+				}
+			}))
+			defer server.Close()
+
+			att := OutboundAttachment{
+				OriginalFilename: tc.filename,
+				MimeType:         tc.declaredMIME,
+				SizeBytes:        int64(len(tc.data)),
+				Status:           models.AttachmentStatusReady,
+			}
+			opts := []WhatsAppDriverOption{
+				WithWhatsAppHTTPClient(server.Client()),
+				WithWhatsAppBaseURL(server.URL),
+			}
+			if tc.useStorage {
+				storage, err := services.NewLocalMediaStorage(t.TempDir())
+				if err != nil {
+					t.Fatalf("NewLocalMediaStorage error = %v", err)
+				}
+				storagePath := "tenants/1/conversations/201/" + tc.filename
+				if err := storage.Save(ctx, storagePath, bytes.NewReader(tc.data)); err != nil {
+					t.Fatalf("storage.Save error = %v", err)
+				}
+				att.StorageDisk = models.AttachmentStorageDiskLocal
+				att.StoragePath = storagePath
+				opts = append(opts, WithWhatsAppMediaStorage(storage))
+			} else {
+				att.Data = tc.data
+			}
+
+			phone := "5215550001111"
+			res, err := NewWhatsAppDriver(opts...).Send(ctx, OutboundMessage{
+				Inbox:       inb,
+				Contact:     models.Contact{Phone: &phone},
+				Message:     models.Message{Body: "caption"},
+				Attachments: []OutboundAttachment{att},
+			})
+			if err != nil {
+				t.Fatalf("Send error = %v", err)
+			}
+
+			wantOrder := []string{"POST /v21.0/44556677/media", "POST /v21.0/44556677/messages"}
+			if !reflect.DeepEqual(requestOrder, wantOrder) {
+				t.Fatalf("requestOrder = %v, want %v", requestOrder, wantOrder)
+			}
+			if mediaFieldType != tc.wantMIME {
+				t.Fatalf("multipart type field = %q, want detected MIME %q (declared %q must be ignored)", mediaFieldType, tc.wantMIME, tc.declaredMIME)
+			}
+			if mediaPartType != tc.wantMIME {
+				t.Fatalf("file part Content-Type = %q, want detected MIME %q (declared %q must be ignored)", mediaPartType, tc.wantMIME, tc.declaredMIME)
+			}
+			if !bytes.Equal(mediaPayload, tc.data) {
+				t.Fatal("uploaded media bytes mismatch")
+			}
+			if messagePayload["type"] != tc.wantType {
+				t.Fatalf("/messages type = %v, want %q derived from detected MIME", messagePayload["type"], tc.wantType)
+			}
+			mediaObj, _ := messagePayload[tc.wantType].(map[string]any)
+			if mediaObj["id"] != "wa-media-mime-777" {
+				t.Fatalf("/messages %s payload = %#v, want uploaded media id", tc.wantType, mediaObj)
+			}
+			if res.ChannelMetadata["media_type"] != tc.wantType {
+				t.Fatalf("ChannelMetadata[media_type] = %v, want %q", res.ChannelMetadata["media_type"], tc.wantType)
+			}
+		})
+	}
+
+	// A declared allowlisted MIME must not rescue content whose detected MIME
+	// is rejected: validation fails before any HTTP request is issued.
+	t.Run("disguised_html_declared_png_rejected", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		driver := NewWhatsAppDriver(
+			WithWhatsAppHTTPClient(server.Client()),
+			WithWhatsAppBaseURL(server.URL),
+		)
+		phone := "5215550001111"
+		_, err := driver.Send(ctx, OutboundMessage{
+			Inbox:   inb,
+			Contact: models.Contact{Phone: &phone},
+			Message: models.Message{Body: "caption"},
+			Attachments: []OutboundAttachment{
+				{
+					OriginalFilename: "page.png",
+					MimeType:         "image/png",
+					Data:             []byte("<!DOCTYPE html><html><body>disguised</body></html>"),
+					Status:           models.AttachmentStatusReady,
+				},
+			},
+		})
+		if !errors.Is(err, services.ErrDisguisedHTML) {
+			t.Fatalf("Send err = %v, want ErrDisguisedHTML", err)
+		}
+		if calls.Load() != 0 {
+			t.Fatalf("expected no HTTP calls for rejected content, got %d", calls.Load())
+		}
+	})
+}
+
+// TestResolveWhatsAppRecipientIgnoresLegacyChannelMetadata is the UNIT007
+// regression guard for TASK007: the legacy ChannelMetadata fallbacks
+// (conversation "wa_id" and message "to") were removed, so persisted legacy
+// metadata must never influence recipient selection. Only authoritative
+// application data is consulted, in order: Contact.Phone -> Contact.ExternalID
+// -> Conversation.Contact.{Phone,ExternalID} -> Conversation.ExternalThreadID.
+func TestResolveWhatsAppRecipientIgnoresLegacyChannelMetadata(t *testing.T) {
+	sp := func(s string) *string { return &s }
+
+	conflictingConvMeta := db.JSON[map[string]any]{V: map[string]any{"wa_id": "5210000000001"}}
+	conflictingMsgMeta := db.JSON[map[string]any]{V: map[string]any{"to": "5210000000002"}}
+
+	tests := []struct {
+		name string
+		msg  OutboundMessage
+		want string
+	}{
+		{
+			name: "contact phone wins over conflicting legacy metadata and lower-priority fields",
+			msg: OutboundMessage{
+				Contact: models.Contact{Phone: sp("5215551234567"), ExternalID: sp("5219999999999")},
+				Conversation: models.Conversation{
+					ExternalThreadID: sp("5218888888888"),
+					ChannelMetadata:  conflictingConvMeta,
+					Contact:          &models.Contact{Phone: sp("5217777777777"), ExternalID: sp("5216666666666")},
+				},
+				Message: models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "5215551234567",
+		},
+		{
+			name: "contact external id used when phone blank despite legacy metadata",
+			msg: OutboundMessage{
+				Contact:      models.Contact{Phone: sp("   "), ExternalID: sp("5215550000001")},
+				Conversation: models.Conversation{ChannelMetadata: conflictingConvMeta},
+				Message:      models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "5215550000001",
+		},
+		{
+			name: "conversation contact phone fallback despite legacy metadata",
+			msg: OutboundMessage{
+				Conversation: models.Conversation{
+					ChannelMetadata: conflictingConvMeta,
+					Contact:         &models.Contact{Phone: sp("5215550000002")},
+				},
+				Message: models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "5215550000002",
+		},
+		{
+			name: "conversation contact external id fallback despite legacy metadata",
+			msg: OutboundMessage{
+				Conversation: models.Conversation{
+					ChannelMetadata: conflictingConvMeta,
+					Contact:         &models.Contact{Phone: sp("  "), ExternalID: sp("wa-conv-ext-42")},
+				},
+				Message: models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "wa-conv-ext-42",
+		},
+		{
+			name: "external thread id is the last authoritative resort",
+			msg: OutboundMessage{
+				Conversation: models.Conversation{
+					ExternalThreadID: sp("5215550000003"),
+					ChannelMetadata:  conflictingConvMeta,
+				},
+				Message: models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "5215550000003",
+		},
+		{
+			name: "conflicting legacy to and wa_id alone resolve to empty",
+			msg: OutboundMessage{
+				Conversation: models.Conversation{ChannelMetadata: conflictingConvMeta},
+				Message:      models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "",
+		},
+		{
+			name: "legacy wa_id alone is ignored",
+			msg: OutboundMessage{
+				Conversation: models.Conversation{ChannelMetadata: conflictingConvMeta},
+			},
+			want: "",
+		},
+		{
+			name: "legacy to alone is ignored",
+			msg: OutboundMessage{
+				Message: models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "",
+		},
+		{
+			name: "blank authoritative values are skipped and metadata never backfills",
+			msg: OutboundMessage{
+				Contact: models.Contact{Phone: sp(" "), ExternalID: sp("\t")},
+				Conversation: models.Conversation{
+					ExternalThreadID: sp("  "),
+					ChannelMetadata:  conflictingConvMeta,
+					Contact:          &models.Contact{Phone: sp(""), ExternalID: sp(" ")},
+				},
+				Message: models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "",
+		},
+		{
+			name: "authoritative phone is whitespace-trimmed",
+			msg: OutboundMessage{
+				Contact:      models.Contact{Phone: sp("  5215551112233  ")},
+				Conversation: models.Conversation{ChannelMetadata: conflictingConvMeta},
+				Message:      models.Message{ChannelMetadata: conflictingMsgMeta},
+			},
+			want: "5215551112233",
+		},
+		{
+			name: "non-string legacy metadata values are ignored too",
+			msg: OutboundMessage{
+				Conversation: models.Conversation{ChannelMetadata: db.JSON[map[string]any]{V: map[string]any{"wa_id": 5210000000003}}},
+				Message:      models.Message{ChannelMetadata: db.JSON[map[string]any]{V: map[string]any{"to": map[string]any{"nested": "5210000000004"}}}},
+			},
+			want: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := resolveWhatsAppRecipient(tc.msg); got != tc.want {
+				t.Fatalf("resolveWhatsAppRecipient() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestWhatsAppDriverSendUsesAuthoritativeRecipientDespiteLegacyMetadata drives
+// the real WhatsAppDriver.Send path (UNIT007) against an offline httptest
+// server: with conflicting legacy "wa_id"/"to" metadata persisted on the
+// conversation and message, the wire request must address the authoritative
+// Contact.Phone, and a metadata-only message must fail before any HTTP call.
+func TestWhatsAppDriverSendUsesAuthoritativeRecipientDespiteLegacyMetadata(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := newCryptTestClient(t, appKey)
+	ctx := client.Context()
+
+	inb, _ := buildEncryptedWhatsAppInbox(t, ctx, WhatsAppConfig{
+		PhoneNumberID: "1029384756",
+		AccessToken:   "EAA-secret-access-token-123",
+		VerifyToken:   "verify-secret-456",
+		APIVersion:    "v21.0",
+		AppSecret:     "app-secret-789",
+	})
+
+	var (
+		gotBody map[string]any
+		calls   atomic.Int32
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"messaging_product":"whatsapp","messages":[{"id":"wamid.unit007"}]}`))
+	}))
+	defer server.Close()
+
+	waDriver := NewWhatsAppDriver(
+		WithWhatsAppHTTPClient(server.Client()),
+		WithWhatsAppBaseURL(server.URL),
+	)
+
+	phone := "5215551234567"
+	msg := OutboundMessage{
+		Inbox: inb,
+		Conversation: models.Conversation{
+			ID:              201,
+			TenantID:        1,
+			InboxID:         inb.ID,
+			ChannelMetadata: db.JSON[map[string]any]{V: map[string]any{"wa_id": "5210000000001"}},
+		},
+		Contact: models.Contact{ID: 301, TenantID: 1, Phone: &phone},
+		Message: models.Message{
+			ID:              401,
+			TenantID:        1,
+			ConversationID:  201,
+			Body:            "Authoritative recipient only",
+			ChannelMetadata: db.JSON[map[string]any]{V: map[string]any{"to": "5210000000002"}},
+		},
+	}
+
+	res, err := waDriver.Send(ctx, msg)
+	if err != nil {
+		t.Fatalf("Send error = %v", err)
+	}
+	if res.Channel != ChannelWhatsApp {
+		t.Fatalf("res.Channel = %q, want %q", res.Channel, ChannelWhatsApp)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected exactly 1 HTTP call, got %d", calls.Load())
+	}
+	if gotBody["to"] != phone {
+		t.Fatalf("request to = %v, want authoritative contact phone %q; legacy metadata must not influence recipient selection", gotBody["to"], phone)
+	}
+
+	// A message whose only "recipient" data is legacy ChannelMetadata must be
+	// rejected before any HTTP request is made.
+	calls.Store(0)
+	gotBody = nil
+	legacyOnly := msg
+	legacyOnly.Contact = models.Contact{ID: 301, TenantID: 1}
+	if _, err := waDriver.Send(ctx, legacyOnly); err == nil {
+		t.Fatal("Send with only legacy ChannelMetadata succeeded, want recipient-required error")
+	} else if !strings.Contains(err.Error(), "recipient") {
+		t.Fatalf("Send error = %v, want recipient-required error", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("expected no HTTP calls for metadata-only message, got %d", calls.Load())
 	}
 }

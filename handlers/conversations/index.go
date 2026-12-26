@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -357,6 +358,11 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 	env := config.From(r).App.Env
 	canSimulateInbound := env == config.Local || env == config.Testing
 
+	paginationProp, err := conversationPaginationProp(conversations)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Conversations/Index", inertia.Props{
 		"auth.user": UserProp{
 			Name:  user.Name,
@@ -365,7 +371,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		"active_tenant":         activeTenant,
 		"tenants":               tenants,
 		"membership":            membership,
-		"conversations":         conversations,
+		"conversations":         paginationProp,
 		"selected_conversation": selectedConversation,
 		"filters":               filters,
 		"inboxes":               inboxes,
@@ -442,9 +448,18 @@ func baseConversationQuery(tenantID int64) *db.Query {
 	// Join inboxes without filtering deleted_at so historical conversations from
 	// soft-deleted inboxes remain accessible in conversation history.
 	return db.Table("conversations AS c").
-		Join("inboxes AS i", "i.id", "=", "c.inbox_id").
-		Join("contacts AS ct", "ct.id", "=", "c.contact_id").
-		LeftJoin("agents AS a", "a.id", "=", "c.assigned_agent_id").
+		JoinOn("inboxes AS i", func(q *db.Query) *db.Query {
+			return q.WhereColumn("i.id", "=", "c.inbox_id").
+				WhereColumn("i.tenant_id", "=", "c.tenant_id")
+		}).
+		JoinOn("contacts AS ct", func(q *db.Query) *db.Query {
+			return q.WhereColumn("ct.id", "=", "c.contact_id").
+				WhereColumn("ct.tenant_id", "=", "c.tenant_id")
+		}).
+		LeftJoinOn("agents AS a", func(q *db.Query) *db.Query {
+			return q.WhereColumn("a.id", "=", "c.assigned_agent_id").
+				WhereColumn("a.tenant_id", "=", "c.tenant_id")
+		}).
 		Select(
 			"c.id",
 			"c.uuid",
@@ -513,6 +528,42 @@ func loadConversations(
 	}
 
 	return paged.Map(mapConversationRow).Appends(appendValues), nil
+}
+
+func conversationPaginationProp(p *pagination.Paginator[ConversationProp]) (map[string]any, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, err
+	}
+
+	links := p.Links()
+	entries, ok := payload["links"].([]any)
+	if !ok {
+		return payload, nil
+	}
+	for i, entry := range entries {
+		if i >= len(links) {
+			break
+		}
+		item, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		if links[i].URL == "" && strings.HasPrefix(links[i].Label, "...") {
+			item["page"] = nil
+			continue
+		}
+		if _, hasPage := item["page"]; !hasPage {
+			item["page"] = nil
+		}
+	}
+
+	return payload, nil
 }
 
 func loadInboxes(ctx context.Context, tenantID int64) ([]ConversationInboxProp, error) {
@@ -615,7 +666,10 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 	}
 
 	msgRows, err := db.Table("messages AS m").
-		LeftJoin("agents AS sa", "sa.id", "=", "m.sender_agent_id").
+		LeftJoinOn("agents AS sa", func(q *db.Query) *db.Query {
+			return q.WhereColumn("sa.id", "=", "m.sender_agent_id").
+				WhereColumn("sa.tenant_id", "=", "m.tenant_id")
+		}).
 		Select(
 			"m.id",
 			"m.uuid",
@@ -701,7 +755,7 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 			ExternalMessageID: msg.ExternalMessageID,
 			ChannelMetadata:   normalizeMetadata(msg.ChannelMetadata.V),
 			Attempts:          msg.Attempts,
-			LastError:         msg.LastError,
+			LastError:         sanitizeLastError(msg.LastError),
 			Attachments:       attachments,
 			CreatedAt:         msg.CreatedAt,
 			UpdatedAt:         msg.UpdatedAt,
@@ -778,6 +832,41 @@ func normalizeMetadata(meta map[string]any) map[string]any {
 	}
 
 	return meta
+}
+
+// Raw last_error can carry upstream error bodies, stack traces, internal IDs, and credentials, so clients only ever receive a fixed safe message...
+const clientSafeDeliveryErrorMsg = "Message delivery failed. Please try again."
+
+func sanitizeLastError(raw *string) *string {
+	if raw == nil || strings.TrimSpace(*raw) == "" {
+		return nil
+	}
+
+	msg := clientSafeDeliveryErrorMsg
+	return &msg
+}
+
+// stripReservedMetadata removes client-controlled keys that must not be set via
+// form input: whatsapp_*, wa_*, to, and wa_id. These are reserved for webhook
+// processing and internal state management. Nonreserved metadata is preserved.
+func stripReservedMetadata(meta map[string]any) map[string]any {
+	if len(meta) == 0 {
+		return nil
+	}
+
+	result := make(map[string]any, len(meta))
+	for key, value := range meta {
+		lowerKey := strings.ToLower(strings.TrimSpace(key))
+		if lowerKey == "to" || lowerKey == "wa_id" {
+			continue
+		}
+		if strings.HasPrefix(lowerKey, "whatsapp_") || strings.HasPrefix(lowerKey, "wa_") {
+			continue
+		}
+		result[key] = value
+	}
+
+	return result
 }
 
 func invalidateAndRedirect(r *web.Request, userID int64) *web.Response {

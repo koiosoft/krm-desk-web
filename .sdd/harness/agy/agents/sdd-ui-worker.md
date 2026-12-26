@@ -16,3 +16,4 @@ Rules:
 1. Read only your `defaultReads` and the files referenced in your task payload.
 2. Do NOT run `agent-instructor workflow *` commands.
 3. Report exact changes and UI verification results back to the orchestrator.
+4. Treat `TASKxxx` and its `TASKxxx_spec.md` asset as the complete specification; ignore any `ACKxxx` items if present.
