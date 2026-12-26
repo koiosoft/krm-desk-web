@@ -3,7 +3,7 @@ subagents:
     name: compiled.sdd-doc-updater
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-max"
+        model: "alibaba-openai/qwen3.8-flash"
         harness: "pi"
         priority: 1
         thinking: "low"
@@ -81,7 +81,7 @@ subagents:
     name: compiled.test-writer
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-max"
+        model: "alibaba-openai/qwen3.8-flash"
         harness: "pi"
         priority: 1
         thinking: "low"
