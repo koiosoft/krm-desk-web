@@ -17,7 +17,7 @@ According to the official `pi-scheduler` syntax:
 To schedule this 5-minute recurring prompt directly in your Pi console, run:
 
 ```text
-/schedule prompt every 5m :: [ORCHESTRATOR HEARTBEAT & ADVANCE DIRECTIVE] 1. Check active sub-agent status immediately. If finished, collect result; do not wait passively. 2. Mandatory attention to context alerts: if [pi-child-context-listener] reported an alert, intervene on worker immediately. 3. Mode AUTO routing: if MODE_AUTO is true, escalate worker doubts directly to sdd-judge, do not ask user. 4. Advance workflow: if idle, consult .sdd/compiled/models/pi.yaml and launch next pending task. 5. Keep development cycle active until user confirms closure.
+/schedule prompt every 5m :: [ORCHESTRATOR HEARTBEAT & ADVANCE DIRECTIVE] 1. Check active sub-agent status immediately. If finished, collect result; do not wait passively. 2. Mandatory attention to context alerts: read the latest log in .sdd/logs/session-evaluate/ and check any [pi-child-context-listener] alert. If status is alerts_raised or action is kill_respawn, intervene/terminate the worker immediately or route to sdd-judge before advancing. 3. Mode AUTO routing: if MODE_AUTO is true, escalate worker doubts directly to sdd-judge, do not ask user. 4. Advance workflow: if idle, consult .sdd/compiled/models/pi.yaml and launch next pending task. 5. Keep development cycle active until user confirms closure.
 ```
 
 ### Management Commands from `pi-scheduler`:
@@ -40,9 +40,9 @@ This is an automated periodic heartbeat from the watchdog scheduler to guarantee
    - Inspect the status of active or background sub-agents immediately.
    - If a sub-agent has completed or parked its output, collect its result now. Do not wait passively.
 
-2. MANDATORY ATTENTION TO CONTEXT ALERTS:
-   - Check for any pending warnings from `[pi-child-context-listener]` or `pi-child-context-police`.
-   - Never ignore context police alerts: INTERVENE IMMEDIATELY on the worker following the corrective instructions provided in the alert.
+2. MANDATORY ATTENTION TO CONTEXT ALERTS (ACTIVE CHECK):
+   - Read the latest log in `.sdd/logs/session-evaluate/` and check for any pending warnings from `[pi-child-context-listener]` or `pi-child-context-police`.
+   - If the log or alert reports `status: alerts_raised` or `action: kill_respawn`, treat it as a CRITICAL INTERRUPT: INTERVENE/TERMINATE the worker immediately or route to `sdd-judge` before advancing.
 
 3. AUTO MODE DECISION ROUTING:
    - If `MODE_AUTO == true` (or autonomous mode is active), DO NOT pause to ask the user questions or open gates for sub-agent doubts. Escalate ambiguities and blocks directly to `sdd-judge`. Ask the user ONLY if `MODE_AUTO == false`.
@@ -67,7 +67,7 @@ When in a session with the `schedule_task` tool available, invoke:
   "type": "interval",
   "schedule": "5m",
   "action": "prompt",
-  "prompt": "[ORCHESTRATOR HEARTBEAT & ADVANCE DIRECTIVE]\n1. Check active sub-agent status immediately. If finished, collect the result; do not wait passively.\n2. Mandatory attention to context alerts: if [pi-child-context-listener] reported an alert, intervene on the worker immediately following the alert directive.\n3. Mode AUTO routing: if MODE_AUTO is true, do NOT ask the user; escalate worker doubts/blocks directly to sdd-judge.\n4. Advance workflow: if idle, consult .sdd/compiled/models/pi.yaml and launch the next pending task without delay.\n5. Keep the development cycle active until the user explicitly confirms closure."
+  "prompt": "[ORCHESTRATOR HEARTBEAT & ADVANCE DIRECTIVE]\n1. Check active sub-agent status immediately. If finished, collect the result; do not wait passively.\n2. Mandatory attention to context alerts: read the latest log in .sdd/logs/session-evaluate/ and check any [pi-child-context-listener] alert. If status is alerts_raised or action is kill_respawn, intervene/terminate the worker immediately or route to sdd-judge before advancing.\n3. Mode AUTO routing: if MODE_AUTO is true, do NOT ask the user; escalate worker doubts/blocks directly to sdd-judge.\n4. Advance workflow: if idle, consult .sdd/compiled/models/pi.yaml and launch the next pending task without delay.\n5. Keep the development cycle active until the user explicitly confirms closure."
 }
 ```
 

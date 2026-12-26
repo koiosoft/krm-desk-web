@@ -2,7 +2,7 @@
 name: role.architect
 description: Plan, design, and strategize before implementation. Creates detailed specs without touching source code.
 extends: role.analyst
-model: deepseek/deepseek-flash
+model: antigravity/gemini-3.8-flash
 thinking: off
 tools: file_outline, find_symbol, find_references, read, bash, edit, write, grep, find, ls
 ---

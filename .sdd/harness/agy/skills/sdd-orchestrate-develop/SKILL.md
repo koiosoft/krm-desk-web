@@ -55,16 +55,13 @@ Hard rules:
 5. **Sequential worker execution:** Launch **at most ONE** implementation worker (`invoke_subagent`) per turn and wait for its reactive wakeup before launching the next task. Never fan-out workers in parallel.
 6. **Read `apply:` modules & never approve without evidence:** Always read the `apply:` module before executing its phase. NEVER run `agent-instructor workflow review mark --status approved` without first receiving an `APPROVED` verdict from `sdd-reviewer` (or `sdd-judge`) verifying `DOD-TASK*.md` and each ACK.
 7. **Explicit `--harness` and `--model`:** Every `agent-instructor workflow update` (both `in_progress` when starting a task/test and `completed`/`failed` on completion) and every `agent-instructor workflow judge` invocation MUST pass `--harness <harness>` (e.g., `agy`) and `--model <model>` (the resolved sub-agent model) explicitly. Never omit them.
+8. **Separation of concerns (no ACKs to workers):** NEVER include `ACKxxx` items or the Reviewer List in the prompt sent to `sdd-worker` or `sdd-ui-worker`. Pass only `TASKxxx`, `assets/TASKxxx_spec.md`, `SKILLS_REQUIRED`, and (if applicable) a technical directive from `sdd-judge` stripped of any `ACKxxx` references. ACKs belong strictly to `sdd-reviewer` and `sdd-judge`.
 
 ## Sub-agent Model Resolution & Registration
 
 1. **Read `.sdd/models/agy.yaml` before dispatching:** Look up the target sub-agent profile's `default` model in `.sdd/models/agy.yaml`. If the value carries an `agy@` prefix (e.g., `agy@flash`, `agy@flash_lite`), strip the `agy@` prefix before passing `Model` to `invoke_subagent` (`inherit | flash_lite | flash | pro`).
 2. **Register custom profiles via `define_subagent`:** Built-in `agy` subagents (`sdd-worker`, `test-runner`, `test-writer`) cannot be overwritten by `define_subagent` and lack write/command tools. Register new names (`sdd-impl-worker`, `sdd-test-runner`, `sdd-test-writer`, `sdd-ui-worker`, `sdd-doc-updater`) with `EnableWriteTools: true` before calling `invoke_subagent`.
 3. **Sandbox note for `agent-instructor`:** If `agent-instructor` is installed outside the workspace (e.g., `~/.local/share/agent-instructor/`), `run_command` in standard sandbox mode may fail with `Operation not permitted`; retry with `BypassSandbox: true`.
-
-## Per-Task Review Rule
-- **One `sdd-reviewer` per task:** In the review phase, dispatch **one `sdd-reviewer` per `DOD-TASK<NNN>.md`** (evaluating only that task's ACKs). NEVER batch multiple tasks or all ACKs into a single `sdd-reviewer` invocation.
-- **Approve by task:** When all ACKs for a task are approved, run `agent-instructor workflow review mark --task <TASK_ID> --status approved` instead of looping over individual `--ack` flags.
 
 ## Per-Task Review Rule
 - **One `sdd-reviewer` per task:** In the review phase, dispatch **one `sdd-reviewer` per `DOD-TASK<NNN>.md`** (evaluating only that task's ACKs). NEVER batch multiple tasks or all ACKs into a single `sdd-reviewer` invocation.

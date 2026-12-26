@@ -39,6 +39,14 @@ permission:
     "* dd *": deny
     "*dd if=*": deny
 
+    # ---- Destructive DB / schema prevention ----------------------------
+    "*DROP *": deny
+    "*drop *": deny
+    "*TRUNCATE *": deny
+    "*ALTER TABLE*": deny
+    "*alter table*": deny
+    "*psql *": deny
+
     # ---- git: read-only (deny-all, then re-open the read verbs) -------
     "*git *": deny
     "git status*": allow

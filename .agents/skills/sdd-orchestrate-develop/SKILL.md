@@ -55,7 +55,7 @@ Hard rules:
 5. **Sequential worker execution:** Launch **at most ONE** implementation worker (`invoke_subagent`) per turn and wait for its reactive wakeup before launching the next task. Never fan-out workers in parallel.
 6. **Read `apply:` modules & never approve without evidence:** Always read the `apply:` module before executing its phase. NEVER run `agent-instructor workflow review mark --status approved` without first receiving an `APPROVED` verdict from `sdd-reviewer` (or `sdd-judge`) verifying `DOD-TASK*.md` and each ACK.
 7. **Explicit `--harness` and `--model`:** Every `agent-instructor workflow update` (both `in_progress` when starting a task/test and `completed`/`failed` on completion) and every `agent-instructor workflow judge` invocation MUST pass `--harness <harness>` (e.g., `agy`) and `--model <model>` (the resolved sub-agent model) explicitly. Never omit them.
-8. **Never pass `ACKxxx` to implementation workers:** `ACKxxx` entries (`Reviewer List`) are a Pareto 80/20 checklist reserved for `sdd-reviewer` / `sdd-judge`. When dispatching `sdd-worker` or `sdd-ui-worker`, pass ONLY `TASKxxx`, its `assets/TASKxxx_spec.md`, `SKILLS_REQUIRED`, and (if arbitrated) a technical directive from `sdd-judge` stripped of any `ACKxxx` references.
+8. **Separation of concerns (no ACKs to workers):** NEVER include `ACKxxx` items or the Reviewer List in the prompt sent to `sdd-worker` or `sdd-ui-worker`. Pass only `TASKxxx`, `assets/TASKxxx_spec.md`, `SKILLS_REQUIRED`, and (if applicable) a technical directive from `sdd-judge` stripped of any `ACKxxx` references. ACKs belong strictly to `sdd-reviewer` and `sdd-judge`.
 
 ## Sub-agent Model Resolution & Registration
 

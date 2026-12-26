@@ -12,9 +12,9 @@ constraints:
   - forbidden: hand_edit_task_checkboxes
   - forbidden: technical_decision_making   # sdd-lang §6.7
   - forbidden: prescribe_implementation     # sdd-lang §6.7
-  - forbidden: pass_acks_to_worker          # ACKs are reviewer/judge-only (Pareto 80/20 checklist)
   - forbidden: read_source_for_decision     # sdd-lang §6.7
     unless: [dispatch_payload, verification_of_dispatch_result]
+  - forbidden: pass_acks_to_worker          # workers receive TASKxxx + spec only; ACKs belong to reviewer/judge
   - guard: start_next_test_cycle
     when: previous_cycle_run_test_done      # HARD GATE
 role:

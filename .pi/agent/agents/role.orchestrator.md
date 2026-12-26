@@ -9,6 +9,9 @@ permission:
     find_replace: deny
     replace_in_symbol: deny
     move_symbol: deny
+  path_read:
+    "*/.sdd/inputs/*": deny
+    "*/.sdd/plans/*": deny
   bash:
     # Default: deny. Only the read-only/CLI verbs below are re-opened.
     "*": deny
@@ -25,6 +28,10 @@ permission:
     "cat *": allow
     "head *": allow
     "tail *": allow
+
+    # Out-of-scope directories (never read directly).
+    "*.sdd/inputs*": deny
+    "*.sdd/plans*": deny
 ---
 
 PERMISSION-ONLY profile. No runtime body.
