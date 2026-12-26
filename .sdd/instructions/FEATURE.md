@@ -11,15 +11,15 @@ code_context_lines: 200
 Implement tenant-isolated supervised AI turns for KRM-Desk WhatsApp dogfooding, including extensible LLM drivers, media safeguards, delayed coalescing, JEV supervision, telemetry, and an idempotent KOIOSOFT seeder.
 
 ## Key Artifacts (to focus on)
-- **Files**: database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go, database/migrations/2024_01_01_000150_create_ai_tables.go, database/migrations/migrations.go, models/ai_provider.go, models/ai_model.go, models/ai_profile.go, models/agent_ai_config.go, models/ai_turn_log.go, models/inbox.go, models/conversation.go, llm/driver.go, llm/types.go, llm/ssrf.go, llm/openai_compatible.go, services/ai_turn_dispatcher.go, services/ai_media_ingestion.go, services/ai_preturn.go, services/ai_generation.go, services/ai_supervisor.go, services/ai_turn_persistence.go, jobs/process_ai_turn_job.go, database/seeders/koiosoft_ai_seeder.go, .env.example, llm/driver_test.go, llm/ssrf_test.go, llm/openai_compatible_test.go, services/ai_preturn_test.go, services/ai_supervisor_test.go, services/ai_media_ingestion_test.go, services/ai_turn_dispatcher_test.go, services/ai_generation_test.go, tests/integration/ai_rls_test.go, tests/integration/ai_migrations_test.go, tests/integration/ai_turn_pipeline_test.go, tests/integration/ai_coalescing_test.go, tests/integration/ai_ingestion_test.go, tests/integration/koiosoft_ai_seeder_test.go
+- **Files**: database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go, database/migrations/2024_01_01_000150_create_ai_tables.go, database/migrations/migrations.go, models/ai_provider.go, models/ai_model.go, models/ai_profile.go, models/agent_ai_config.go, models/ai_turn_log.go, models/inbox.go, models/conversation.go, llm/driver.go, llm/types.go, llm/ssrf.go, llm/openai_compatible.go, services/ai_turn_dispatcher.go, services/ai_media_ingestion.go, services/ai_preturn.go, services/ai_generation.go, services/ai_supervisor.go, services/ai_turn_persistence.go, jobs/process_ai_turn_job.go, database/seeders/koiosoft_ai_seeder.go, .env.example, llm/driver_test.go, llm/ssrf_test.go, llm/openai_compatible_test.go, services/ai_preturn_test.go, services/ai_supervisor_test.go, services/ai_media_ingestion_test.go, services/ai_turn_dispatcher_test.go, services/ai_generation_test.go, tests/feature/ai_rls_test.go, tests/feature/ai_migrations_test.go, tests/feature/ai_turn_pipeline_test.go, tests/feature/ai_coalescing_test.go, tests/feature/ai_ingestion_test.go, tests/feature/koiosoft_ai_seeder_test.go
 - **Classes/Interfaces**: AIProvider, AIModel, AIProfile, AgentAIConfig, AITurnLog, LLMDriver, Registry, ChatRequest, ChatResponse, ProcessAITurnJob, ProcessIncomingMessageJob, DownloadWhatsAppMediaJob, SendOutgoingMessageJob
-- **Configuration**: APP_KEY, APP_PREVIOUS_KEYS, OPENROUTER_API_KEY, app.current_tenant_id, ai_providers.driver, ai_providers.base_url, ai_providers.extra_headers, ai_models.supports_vision, ai_models.timeout_ms, ai_profiles.media_policy, ai_profiles.coalesce_window_ms, ai_profiles.history_limit, ai_profiles.jev_enabled, ai_profiles.jev_fallback_action, inboxes.media_ingestion, inboxes.default_ai_agent_id
+- **Configuration**: APP_KEY, APP_PREVIOUS_KEYS, AI_PROVIDER_NAME, AI_PROVIDER_BASE_URL, AI_PROVIDER_API_KEY, AI_PRIMARY_MODEL_SLUG, AI_DECISION_MODEL_SLUG, AI_HTTP_REFERER, AI_APP_TITLE, app.current_tenant_id, ai_providers.driver, ai_providers.base_url, ai_providers.extra_headers, ai_models.supports_vision, ai_models.timeout_ms, ai_profiles.media_policy, ai_profiles.coalesce_window_ms, ai_profiles.history_limit, ai_profiles.jev_enabled, ai_profiles.jev_fallback_action, inboxes.media_ingestion, inboxes.default_ai_agent_id
 
 ## Task List
 
 - TASK001 [ ] Extend the existing tenant schema for AI anchors in database/migrations/2024_01_01_000140_extend_agents_inboxes_conversations_for_ai.go. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK002 [ ] Create and register the tenant-isolated AI schema in the AI migration and migration registry. [CONTEXT_REQUIRED: Exact token and latency column names/types, unspecified field defaults/nullability, and the existing migration registration API were not supplied.] [ASSET: ./assets/TASK002_spec.md]
+- TASK002 [ ] Create and register the tenant-isolated AI schema in database/migrations/2024_01_01_000150_create_ai_tables.go and database/migrations/migrations.go. [CONTEXT_REQUIRED: Exact token and latency column names/types and unspecified field defaults/nullability were not supplied.] [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
 - TASK003 [ ] Implement provider and model persistence types in models/ai_provider.go and models/ai_model.go. [ASSET: ./assets/TASK003_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
@@ -39,27 +39,27 @@ Implement tenant-isolated supervised AI turns for KRM-Desk WhatsApp dogfooding, 
 ## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
 - TASK011 [ ] Implement Layer 1 WhatsApp media ingestion policy in services/ai_media_ingestion.go. [CONTEXT_REQUIRED: Existing attachment lifecycle APIs and exact store/ignore/reject side effects, including rejection messaging, were not supplied.] [ASSET: ./assets/TASK011_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK012 [ ] Implement deterministic coalescing and Pre-Turn evaluation in services/ai_preturn.go. [CONTEXT_REQUIRED: Exact eligible conversation statuses, messaging-window rules, override semantics, and missing-download timeout behavior were not supplied.] [ASSET: ./assets/TASK012_spec.md]
+- TASK012 [ ] Implement deterministic coalescing and Pre-Turn evaluation in services/ai_preturn.go (eligible only when status='open' and ai_paused=false; expired messaging_window_expires_at logs skipped_preturn at 0 tokens). [ASSET: ./assets/TASK012_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
 - TASK013 [ ] Implement primary-model generation in services/ai_generation.go. [ASSET: ./assets/TASK013_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK014 [ ] Implement strict JEV supervision and bounded retry decisions in services/ai_supervisor.go. [CONTEXT_REQUIRED: The exact decision-model prompt and treatment of unexpected or repeated RETRY verdicts were not supplied.] [ASSET: ./assets/TASK014_spec.md]
+- TASK014 [ ] Implement strict JEV supervision and bounded retry decisions in services/ai_supervisor.go (max 1 regeneration, retry_count<=1; repeated RETRY, error, or timeout falls back to HANDOFF_HUMAN). [ASSET: ./assets/TASK014_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK015 [ ] Implement race-safe turn persistence in services/ai_turn_persistence.go. [CONTEXT_REQUIRED: Existing message/system-note creation APIs, broadcast APIs, and eligible conversation status values were not supplied.] [ASSET: ./assets/TASK015_spec.md]
+- TASK015 [ ] Implement race-safe turn persistence in services/ai_turn_persistence.go (eligible only when status='open' and ai_paused=false). [ASSET: ./assets/TASK015_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
 - TASK016 [ ] Implement the AI turn orchestration job in jobs/process_ai_turn_job.go. [CONTEXT_REQUIRED: Existing tenant-context initialization, job dependency resolution, and outgoing broadcast conventions were not supplied.] [ASSET: ./assets/TASK016_spec.md]
 ## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
-- TASK017 [ ] Register ProcessAITurnJob in the existing jobs.All registry. [CONTEXT_REQUIRED: The source file containing jobs.All and its registration syntax were not supplied; limit this task to that single located file.] [ASSET: ./assets/TASK017_spec.md]
+- TASK017 [ ] Register ProcessAITurnJob in jobs/jobs.go (jobs.All registry). [ASSET: ./assets/TASK017_spec.md]
 ## SKILLS_REQUIRED: [queues-and-workflows, writing-laravel-go-apps]
-- TASK018 [ ] Wire WhatsApp inbound ingestion to media policy and post-commit AI dispatch. [CONTEXT_REQUIRED: The paths and transaction ownership of ProcessIncomingMessageJob and the WhatsApp webhook service were not supplied; modify at most those two owning source files.] [ASSET: ./assets/TASK018_spec.md]
+- TASK018 [ ] Wire WhatsApp inbound ingestion in jobs/process_incoming_message.go to media policy and post-commit AI dispatch. [CONTEXT_REQUIRED: Verify transaction ownership inside jobs/process_incoming_message.go and confirm handlers/webhook does not duplicate dispatch.] [ASSET: ./assets/TASK018_spec.md]
 ## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
-- TASK019 [ ] Extend simulate-inbound with post-commit delayed AI dispatch. [CONTEXT_REQUIRED: The source path of the existing POST /conversations/{uuid}/simulate-inbound handler and its transaction owner were not supplied; modify only that owning source file.] [ASSET: ./assets/TASK019_spec.md]
+- TASK019 [ ] Extend conversations.SimulateInbound under handlers/conversations/ with post-commit delayed AI dispatch. [ASSET: ./assets/TASK019_spec.md]
 ## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
-- TASK020 [ ] Add attachment-ready AI re-enqueueing to DownloadWhatsAppMediaJob. [CONTEXT_REQUIRED: The DownloadWhatsAppMediaJob source path, attachment-ready representation, and its transaction boundary were not supplied; modify only that job source file.] [ASSET: ./assets/TASK020_spec.md]
+- TASK020 [ ] Add attachment-ready and attachment-failed AI re-enqueueing (post-COMMIT) to jobs/download_whatsapp_media.go (DownloadWhatsAppMediaJob) when media_policy='analyze_with_ai' and supports_vision=true; failed downloads trigger 0-token attachment_failed_fallback in Pre-Turn. [ASSET: ./assets/TASK020_spec.md]
 ## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
-- TASK021 [ ] Implement the idempotent KOIOSOFT AI seeder in database/seeders/koiosoft_ai_seeder.go. [CONTEXT_REQUIRED: KOIOSOFT tenant/agent/inbox lookup keys, model slug environment variable names/defaults, profile prompts, policy values, and existing seeder invocation conventions were not supplied.] [ASSET: ./assets/TASK021_spec.md]
+- TASK021 [ ] Implement the idempotent KOIOSOFT AI seeder in database/seeders/koiosoft_ai_seeder.go (lookup tenants.slug='koiosoft', AI agent display_name='Sofía' kind='ai', active WhatsApp inbox; set app.current_tenant_id inside tx for FORCE RLS; use AI_PROVIDER_* env vars). [ASSET: ./assets/TASK021_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK022 [ ] Wire the optional AI seeder configuration into the existing seeder entry point and .env.example. [CONTEXT_REQUIRED: The seeder registry/entry-point source path, invocation policy, and model slug environment variable names were not supplied; modify only the located entry-point file and .env.example.] [ASSET: ./assets/TASK022_spec.md]
+- TASK022 [ ] Wire the optional AI seeder configuration into database/seeders/seeders.go and .env.example using AI_PROVIDER_NAME, AI_PROVIDER_BASE_URL, AI_PROVIDER_API_KEY, AI_PRIMARY_MODEL_SLUG, AI_DECISION_MODEL_SLUG, AI_HTTP_REFERER, and AI_APP_TITLE. [ASSET: ./assets/TASK022_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
 
 ## End Task List
@@ -82,23 +82,24 @@ Implement tenant-isolated supervised AI turns for KRM-Desk WhatsApp dogfooding, 
 
 ## Integration Test List
 
-- INT001 [ ] In tests/integration/ai_migrations_test.go, apply both registered migrations forward-only to a disposable database containing preexisting channel records; verify meta→ignore, livechat→reject, other→store, restored FORCE RLS, unchanged agents_tenant_user_foreign, defaults, checks, indexes, and foreign-key actions.
-- INT002 [ ] In tests/integration/ai_rls_test.go, execute SET LOCAL ROLE krm_app with per-transaction tenant settings and verify SELECT, INSERT without explicit id, UPDATE, and DELETE isolation across all five new tables, including absent/empty tenant context and cross-tenant composite references.
-- INT003 [ ] In tests/integration/ai_ingestion_test.go, exercise WhatsApp ingestion and POST /conversations/{uuid}/simulate-inbound with fake queues; verify dispatch occurs only after commit, rollback dispatches nothing, coalescing delay and tenant fields are correct, and queue errors propagate without leaking sensitive data.
-- INT004 [ ] In tests/integration/ai_ingestion_test.go, exercise store/ignore/reject ingestion and successful/failed attachment download; verify AttachmentReady re-enqueues only analyze_with_ai plus supports_vision true after readiness is committed.
-- INT005 [ ] In tests/integration/ai_coalescing_test.go, use a disposable database rather than RefreshDatabase, isolated queue resources, a controllable clock, and a fake LLM to submit rapid inbound bursts; verify earlier jobs return nil and only the latest eligible trigger invokes generation.
-- INT006 [ ] In tests/integration/ai_turn_pipeline_test.go, execute handoff_human, ask_text, and vision-disabled fallback turns; verify zero driver calls, zero tokens, pause state, system notes, optional outgoing messages, and matching append-only ai_turn_logs.
-- INT007 [ ] In tests/integration/ai_turn_pipeline_test.go, execute all JEV verdicts and configured failure fallbacks using offline HTTP fixtures; verify at most one regeneration, persisted response selection, retry_count, verdict, credit tiers, token/latency measurements, and sanitized last_error.
-- INT008 [ ] In tests/integration/ai_turn_pipeline_test.go, pause a conversation or insert a newer inbound message while an offline generation server is blocked; verify discarded_race telemetry and no persisted or dispatched generated response.
-- INT009 [ ] In tests/integration/ai_turn_pipeline_test.go, verify no database transaction remains open during primary or supervisor HTTP calls, outgoing messages and telemetry commit atomically, and SendOutgoingMessageJob/Reverb work occurs only after commit with observable dispatch failures.
-- INT010 [ ] In tests/integration/koiosoft_ai_seeder_test.go, invoke the registered seeder repeatedly with controlled environment configuration; verify stable record counts, correct tenant anchors, model selection, encrypted credential storage, configured-library decryption, and no external HTTP.
-- INT011 [ ] Run go vet ./..., go test ./..., npm run types:check, npm run check, and npx vitest run as regression verification; keep all provider traffic offline, isolate any Redis test resources, and never call FlushDB on Redis DB 0.
+- INT001 [ ] In tests/feature/ai_migrations_test.go, apply both registered migrations forward-only to a disposable database containing preexisting channel records; verify meta→ignore, livechat→reject, other→store, restored FORCE RLS, unchanged agents_tenant_user_foreign, defaults, checks, indexes, and foreign-key actions.
+- INT002 [ ] In tests/feature/ai_rls_test.go, execute SET LOCAL ROLE krm_app with per-transaction tenant settings and verify SELECT, INSERT without explicit id, UPDATE, and DELETE isolation across all five new tables, including absent/empty tenant context and cross-tenant composite references.
+- INT003 [ ] In tests/feature/ai_ingestion_test.go, exercise WhatsApp ingestion and POST /conversations/{uuid}/simulate-inbound with fake queues; verify dispatch occurs only after commit, rollback dispatches nothing, coalescing delay and tenant fields are correct, and queue errors propagate without leaking sensitive data.
+- INT004 [ ] In tests/feature/ai_ingestion_test.go, exercise store/ignore/reject ingestion and successful/failed attachment download; verify DownloadWhatsAppMediaJob re-enqueues ProcessAITurnJob post-COMMIT on both ready and failed when analyze_with_ai plus supports_vision true, and failed executes 0-token attachment_failed_fallback.
+- INT005 [ ] In tests/feature/ai_coalescing_test.go, use a disposable database rather than RefreshDatabase, isolated queue resources, a controllable clock, and a fake LLM to submit rapid inbound bursts; verify earlier jobs return nil and only the latest eligible trigger invokes generation.
+- INT006 [ ] In tests/feature/ai_turn_pipeline_test.go, execute handoff_human, ask_text, and vision-disabled fallback turns; verify zero driver calls, zero tokens, pause state, system notes, optional outgoing messages, and matching append-only ai_turn_logs.
+- INT007 [ ] In tests/feature/ai_turn_pipeline_test.go, execute all JEV verdicts and configured failure fallbacks using offline HTTP fixtures; verify at most one regeneration, persisted response selection, retry_count, verdict, credit tiers, token/latency measurements, and sanitized last_error.
+- INT008 [ ] In tests/feature/ai_turn_pipeline_test.go, pause a conversation or insert a newer inbound message while an offline generation server is blocked; verify discarded_race telemetry and no persisted or dispatched generated response.
+- INT009 [ ] In tests/feature/ai_turn_pipeline_test.go, verify no database transaction remains open during primary or supervisor HTTP calls, outgoing messages and telemetry commit atomically, and SendOutgoingMessageJob/Reverb work occurs only after commit with observable dispatch failures.
+- INT010 [ ] In tests/feature/koiosoft_ai_seeder_test.go, invoke the registered seeder repeatedly with controlled environment configuration; verify stable record counts, correct tenant anchors, model selection, encrypted credential storage, configured-library decryption, and no external HTTP.
+- INT011 [ ] Run go build ./..., go vet ./..., make test, npm run types:check, npm run check, npm run build, npm run build:ssr, and npx vitest run as closing quality gate (plus local handoff summary); keep all provider traffic offline, isolate any Redis test resources, and never call FlushDB on Redis DB 0.
 
 ## End Integration Test List
 
 ## UI Test List
 
-(empty)
+- UI001 [ ] Using npx vitest run with jsdom only (no Playwright, Cypress, or headless browsers), verify Inboxes/Index.tsx and Conversations/Index.tsx render without runtime or console.error after AI schema extensions; complement with Go test (make test) on login + GET /inboxes and GET /conversations/{uuid} confirming Inertia props omit default_ai_agent_id, encrypted_api_key, and internal BIGINT IDs.
+- UI002 [ ] Using npx vitest run with jsdom only (no Playwright, Cypress, or headless browsers), open an existing conversation in Conversations/Index.tsx containing kind='ai' agent messages and a sender_type='system' internal_note, verifying message list rendering and MessageComposer behavior without console errors.
 
 ## End UI Test List
 
@@ -201,7 +202,7 @@ Implement tenant-isolated supervised AI turns for KRM-Desk WhatsApp dogfooding, 
     - ACK076 [ ] The endpoint does not expose additional internal AI configuration.
 - TASK020:
     - ACK077 [ ] Ready vision-analysis attachments resume AI processing.
-    - ACK078 [ ] Handoff, ask-text, unsupported-vision, and failed-download paths do not enqueue attachment analysis.
+    - ACK078 [ ] Handoff, ask-text, and unsupported-vision paths do not enqueue attachment analysis; failed downloads under analyze_with_ai plus supports_vision=true re-enqueue ProcessAITurnJob post-COMMIT to execute 0-token attachment_failed_fallback.
     - ACK079 [ ] Re-enqueueing occurs after readiness is committed.
     - ACK080 [ ] Dispatch failures remain visible to the worker.
 - TASK021:

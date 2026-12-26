@@ -9,3 +9,10 @@ Define agent_ai_configs in database/migrations/2024_01_01_000150_create_ai_table
 Define ai_turn_logs in database/migrations/2024_01_01_000150_create_ai_tables.go with conversation_id, trigger_message_id, response_message_id, agent_id, ai_profile_id, primary_model_id, decision_model_id, outcome, jev_verdict, retry_count restricted to 0 or 1, token/latency fields, primary_credit_tier, decision_credit_tier, reason, last_error, and created_at; restrict outcome to sent, handoff_human, ask_text, skipped_preturn, discarded_race, fallback_handoff, or error.
 Add ai_turn_logs foreign keys and indexes in database/migrations/2024_01_01_000150_create_ai_tables.go; cascade conversation deletion, use ON DELETE SET NULL for the specified message/agent/profile/model references, and index (tenant_id, conversation_id, created_at DESC) and (tenant_id, created_at DESC).
 Register both new forward-only migrations in database/migrations/migrations.go using the existing registry convention.
+
+
+## Updated PG16 SQL Precision Notes
+- Use PG15+ `ON DELETE SET NULL (<col>)` on any nullable composite FK (do not null `tenant_id`).
+- Enforce `CHECK (NOT jev_enabled OR decision_model_id IS NOT NULL)` on `ai_profiles` (backs `ACK008`).
+- Exact `ai_turn_logs` columns: `primary_prompt_tokens`, `primary_completion_tokens`, `decision_prompt_tokens`, `decision_completion_tokens`, `total_tokens`, `primary_latency_ms`, `decision_latency_ms`, `total_latency_ms`, `primary_credit_tier`, `decision_credit_tier`, `retry_count`, `outcome`, `jev_verdict`, `reason`, `last_error`.
+- Register migrations in `database/migrations/migrations.go`.
