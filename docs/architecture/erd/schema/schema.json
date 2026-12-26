@@ -1,0 +1,2986 @@
+{
+  "name": "krm_desk",
+  "tables": [
+    {
+      "name": "public.agents",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "display_name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('agents_id_seq'::regclass)"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "nullable": false,
+          "default": "true"
+        },
+        {
+          "name": "kind",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "agents_pkey",
+          "def": "CREATE UNIQUE INDEX agents_pkey ON public.agents USING btree (id)",
+          "table": "public.agents",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "agents_tenant_id_user_id_unique",
+          "def": "CREATE UNIQUE INDEX agents_tenant_id_user_id_unique ON public.agents USING btree (tenant_id, user_id) WHERE (user_id IS NOT NULL)",
+          "table": "public.agents",
+          "columns": [
+            "tenant_id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "agents_uuid_unique",
+          "def": "CREATE UNIQUE INDEX agents_uuid_unique ON public.agents USING btree (uuid)",
+          "table": "public.agents",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "agents_kind_user_check",
+          "type": "CHECK",
+          "def": "CHECK ((((kind = 'human'::text) AND (user_id IS NOT NULL)) OR ((kind = 'ai'::text) AND (user_id IS NULL))))",
+          "table": "public.agents",
+          "referenced_table": "",
+          "columns": [
+            "kind",
+            "user_id"
+          ]
+        },
+        {
+          "name": "agents_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.agents",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "agents_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.agents",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "agents_tenant_user_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id, user_id) REFERENCES tenant_users(tenant_id, user_id) ON DELETE CASCADE",
+          "table": "public.agents",
+          "referenced_table": "public.tenant_users",
+          "columns": [
+            "tenant_id",
+            "user_id"
+          ],
+          "referenced_columns": [
+            "tenant_id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "agents_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.agents",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.attachments",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "conversation_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "nullable": false,
+          "default": "now()"
+        },
+        {
+          "name": "external_media_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "last_error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "message_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "mime_type",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "original_filename",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "size_bytes",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "default": "'ready'::text"
+        },
+        {
+          "name": "storage_disk",
+          "type": "text",
+          "nullable": false,
+          "default": "'local'::text"
+        },
+        {
+          "name": "storage_path",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "nullable": false,
+          "default": "now()"
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "attachments_pkey",
+          "def": "CREATE UNIQUE INDEX attachments_pkey ON public.attachments USING btree (id)",
+          "table": "public.attachments",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "attachments_tenant_id_conversation_id_created_at_index",
+          "def": "CREATE INDEX attachments_tenant_id_conversation_id_created_at_index ON public.attachments USING btree (tenant_id, conversation_id, created_at)",
+          "table": "public.attachments",
+          "columns": [
+            "tenant_id",
+            "conversation_id",
+            "created_at"
+          ]
+        },
+        {
+          "name": "attachments_tenant_id_external_media_id_unique",
+          "def": "CREATE UNIQUE INDEX attachments_tenant_id_external_media_id_unique ON public.attachments USING btree (tenant_id, external_media_id) WHERE (external_media_id IS NOT NULL)",
+          "table": "public.attachments",
+          "columns": [
+            "tenant_id",
+            "external_media_id"
+          ]
+        },
+        {
+          "name": "attachments_tenant_id_message_id_index",
+          "def": "CREATE INDEX attachments_tenant_id_message_id_index ON public.attachments USING btree (tenant_id, message_id)",
+          "table": "public.attachments",
+          "columns": [
+            "tenant_id",
+            "message_id"
+          ]
+        },
+        {
+          "name": "attachments_uuid_unique",
+          "def": "CREATE UNIQUE INDEX attachments_uuid_unique ON public.attachments USING btree (uuid)",
+          "table": "public.attachments",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "attachments_conversation_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE",
+          "table": "public.attachments",
+          "referenced_table": "public.conversations",
+          "columns": [
+            "conversation_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "attachments_message_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE",
+          "table": "public.attachments",
+          "referenced_table": "public.messages",
+          "columns": [
+            "message_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "attachments_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.attachments",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "attachments_size_bytes_check",
+          "type": "CHECK",
+          "def": "CHECK ((size_bytes \u003e= 0))",
+          "table": "public.attachments",
+          "referenced_table": "",
+          "columns": [
+            "size_bytes"
+          ]
+        },
+        {
+          "name": "attachments_status_check",
+          "type": "CHECK",
+          "def": "CHECK ((status = ANY (ARRAY['pending'::text, 'ready'::text, 'failed'::text])))",
+          "table": "public.attachments",
+          "referenced_table": "",
+          "columns": [
+            "status"
+          ]
+        },
+        {
+          "name": "attachments_storage_disk_check",
+          "type": "CHECK",
+          "def": "CHECK ((storage_disk = ANY (ARRAY['local'::text, 's3'::text])))",
+          "table": "public.attachments",
+          "referenced_table": "",
+          "columns": [
+            "storage_disk"
+          ]
+        },
+        {
+          "name": "attachments_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.attachments",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "attachments_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.attachments",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.cache",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "expiration",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "type": "text",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "cache_expiration_index",
+          "def": "CREATE INDEX cache_expiration_index ON public.cache USING btree (expiration)",
+          "table": "public.cache",
+          "columns": [
+            "expiration"
+          ]
+        },
+        {
+          "name": "cache_pkey",
+          "def": "CREATE UNIQUE INDEX cache_pkey ON public.cache USING btree (key)",
+          "table": "public.cache",
+          "columns": [
+            "key"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "cache_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (key)",
+          "table": "public.cache",
+          "referenced_table": "",
+          "columns": [
+            "key"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.cache_locks",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "expiration",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "key",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "owner",
+          "type": "varchar(255)",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "cache_locks_expiration_index",
+          "def": "CREATE INDEX cache_locks_expiration_index ON public.cache_locks USING btree (expiration)",
+          "table": "public.cache_locks",
+          "columns": [
+            "expiration"
+          ]
+        },
+        {
+          "name": "cache_locks_pkey",
+          "def": "CREATE UNIQUE INDEX cache_locks_pkey ON public.cache_locks USING btree (key)",
+          "table": "public.cache_locks",
+          "columns": [
+            "key"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "cache_locks_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (key)",
+          "table": "public.cache_locks",
+          "referenced_table": "",
+          "columns": [
+            "key"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.contact_notes",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "author_user_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "contact_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('contact_notes_id_seq'::regclass)"
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "contact_notes_pkey",
+          "def": "CREATE UNIQUE INDEX contact_notes_pkey ON public.contact_notes USING btree (id)",
+          "table": "public.contact_notes",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "contact_notes_author_user_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (author_user_id) REFERENCES users(id)",
+          "table": "public.contact_notes",
+          "referenced_table": "public.users",
+          "columns": [
+            "author_user_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contact_notes_contact_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE",
+          "table": "public.contact_notes",
+          "referenced_table": "public.contacts",
+          "columns": [
+            "contact_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contact_notes_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.contact_notes",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contact_notes_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.contact_notes",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.contacts",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "email",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "external_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('contacts_id_seq'::regclass)"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "phone",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "contacts_pkey",
+          "def": "CREATE UNIQUE INDEX contacts_pkey ON public.contacts USING btree (id)",
+          "table": "public.contacts",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contacts_tenant_id_email_unique",
+          "def": "CREATE UNIQUE INDEX contacts_tenant_id_email_unique ON public.contacts USING btree (tenant_id, email) WHERE (email IS NOT NULL)",
+          "table": "public.contacts",
+          "columns": [
+            "tenant_id",
+            "email"
+          ]
+        },
+        {
+          "name": "contacts_tenant_id_phone_unique",
+          "def": "CREATE UNIQUE INDEX contacts_tenant_id_phone_unique ON public.contacts USING btree (tenant_id, phone) WHERE (phone IS NOT NULL)",
+          "table": "public.contacts",
+          "columns": [
+            "tenant_id",
+            "phone"
+          ]
+        },
+        {
+          "name": "contacts_uuid_unique",
+          "def": "CREATE UNIQUE INDEX contacts_uuid_unique ON public.contacts USING btree (uuid)",
+          "table": "public.contacts",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "contacts_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.contacts",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contacts_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.contacts",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "contacts_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.contacts",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.conversations",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "assigned_agent_id",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "channel_metadata",
+          "type": "jsonb",
+          "nullable": false,
+          "default": "'{}'::jsonb"
+        },
+        {
+          "name": "contact_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "external_thread_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('conversations_id_seq'::regclass)"
+        },
+        {
+          "name": "inbox_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "interaction_type",
+          "type": "text",
+          "nullable": false,
+          "default": "'direct_message'::text"
+        },
+        {
+          "name": "last_message_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "messaging_window_expires_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "status",
+          "type": "text",
+          "nullable": false,
+          "default": "'open'::text"
+        },
+        {
+          "name": "subject",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "conversations_pkey",
+          "def": "CREATE UNIQUE INDEX conversations_pkey ON public.conversations USING btree (id)",
+          "table": "public.conversations",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "conversations_tenant_id_assigned_agent_id_index",
+          "def": "CREATE INDEX conversations_tenant_id_assigned_agent_id_index ON public.conversations USING btree (tenant_id, assigned_agent_id) WHERE (assigned_agent_id IS NOT NULL)",
+          "table": "public.conversations",
+          "columns": [
+            "tenant_id",
+            "assigned_agent_id"
+          ]
+        },
+        {
+          "name": "conversations_tenant_id_inbox_id_external_thread_id_index",
+          "def": "CREATE INDEX conversations_tenant_id_inbox_id_external_thread_id_index ON public.conversations USING btree (tenant_id, inbox_id, external_thread_id) WHERE (external_thread_id IS NOT NULL)",
+          "table": "public.conversations",
+          "columns": [
+            "tenant_id",
+            "inbox_id",
+            "external_thread_id"
+          ]
+        },
+        {
+          "name": "conversations_tenant_id_status_last_message_at_index",
+          "def": "CREATE INDEX conversations_tenant_id_status_last_message_at_index ON public.conversations USING btree (tenant_id, status, last_message_at DESC)",
+          "table": "public.conversations",
+          "columns": [
+            "tenant_id",
+            "status",
+            "last_message_at"
+          ]
+        },
+        {
+          "name": "conversations_uuid_unique",
+          "def": "CREATE UNIQUE INDEX conversations_uuid_unique ON public.conversations USING btree (uuid)",
+          "table": "public.conversations",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "conversations_assigned_agent_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (assigned_agent_id) REFERENCES agents(id) ON DELETE SET NULL",
+          "table": "public.conversations",
+          "referenced_table": "public.agents",
+          "columns": [
+            "assigned_agent_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "conversations_contact_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (contact_id) REFERENCES contacts(id)",
+          "table": "public.conversations",
+          "referenced_table": "public.contacts",
+          "columns": [
+            "contact_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "conversations_inbox_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (inbox_id) REFERENCES inboxes(id)",
+          "table": "public.conversations",
+          "referenced_table": "public.inboxes",
+          "columns": [
+            "inbox_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "conversations_interaction_type_check",
+          "type": "CHECK",
+          "def": "CHECK ((interaction_type = ANY (ARRAY['direct_message'::text, 'post_comment'::text, 'public_question'::text, 'email'::text, 'livechat'::text])))",
+          "table": "public.conversations",
+          "referenced_table": "",
+          "columns": [
+            "interaction_type"
+          ]
+        },
+        {
+          "name": "conversations_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.conversations",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "conversations_status_check",
+          "type": "CHECK",
+          "def": "CHECK ((status = ANY (ARRAY['open'::text, 'abandoned'::text, 'resolved'::text])))",
+          "table": "public.conversations",
+          "referenced_table": "",
+          "columns": [
+            "status"
+          ]
+        },
+        {
+          "name": "conversations_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.conversations",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "conversations_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.conversations",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.failed_jobs",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "connection",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "error",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "failed_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('failed_jobs_id_seq'::regclass)"
+        },
+        {
+          "name": "job_id",
+          "type": "varchar(36)",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "queue",
+          "type": "varchar(255)",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "failed_jobs_connection_queue_failed_at_index",
+          "def": "CREATE INDEX failed_jobs_connection_queue_failed_at_index ON public.failed_jobs USING btree (connection, queue, failed_at)",
+          "table": "public.failed_jobs",
+          "columns": [
+            "connection",
+            "queue",
+            "failed_at"
+          ]
+        },
+        {
+          "name": "failed_jobs_job_id_unique",
+          "def": "CREATE UNIQUE INDEX failed_jobs_job_id_unique ON public.failed_jobs USING btree (job_id)",
+          "table": "public.failed_jobs",
+          "columns": [
+            "job_id"
+          ]
+        },
+        {
+          "name": "failed_jobs_pkey",
+          "def": "CREATE UNIQUE INDEX failed_jobs_pkey ON public.failed_jobs USING btree (id)",
+          "table": "public.failed_jobs",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "failed_jobs_job_id_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (job_id)",
+          "table": "public.failed_jobs",
+          "referenced_table": "",
+          "columns": [
+            "job_id"
+          ]
+        },
+        {
+          "name": "failed_jobs_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.failed_jobs",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.inboxes",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "category",
+          "type": "text",
+          "nullable": false,
+          "default": "'general'::text"
+        },
+        {
+          "name": "channel",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "deleted_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "encrypted_config",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "from_address",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "from_name_template",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('inboxes_id_seq'::regclass)"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "nullable": false,
+          "default": "true"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "reply_to_address",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "webhook_secret",
+          "type": "text",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "inboxes_pkey",
+          "def": "CREATE UNIQUE INDEX inboxes_pkey ON public.inboxes USING btree (id)",
+          "table": "public.inboxes",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "inboxes_tenant_id_category_index",
+          "def": "CREATE INDEX inboxes_tenant_id_category_index ON public.inboxes USING btree (tenant_id, category) WHERE (deleted_at IS NULL)",
+          "table": "public.inboxes",
+          "columns": [
+            "tenant_id",
+            "category"
+          ]
+        },
+        {
+          "name": "inboxes_tenant_id_channel_index",
+          "def": "CREATE INDEX inboxes_tenant_id_channel_index ON public.inboxes USING btree (tenant_id, channel) WHERE (deleted_at IS NULL)",
+          "table": "public.inboxes",
+          "columns": [
+            "tenant_id",
+            "channel"
+          ]
+        },
+        {
+          "name": "inboxes_uuid_unique",
+          "def": "CREATE UNIQUE INDEX inboxes_uuid_unique ON public.inboxes USING btree (uuid)",
+          "table": "public.inboxes",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "inboxes_channel_check",
+          "type": "CHECK",
+          "def": "CHECK ((channel = ANY (ARRAY['email'::text, 'livechat'::text, 'whatsapp'::text, 'meta'::text, 'mercadolibre'::text])))",
+          "table": "public.inboxes",
+          "referenced_table": "",
+          "columns": [
+            "channel"
+          ]
+        },
+        {
+          "name": "inboxes_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.inboxes",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "inboxes_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.inboxes",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "inboxes_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.inboxes",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "triggers": [
+        {
+          "name": "inboxes_sync_webhook_endpoint",
+          "def": "CREATE TRIGGER inboxes_sync_webhook_endpoint AFTER INSERT OR UPDATE ON public.inboxes FOR EACH ROW EXECUTE FUNCTION sync_webhook_endpoint()"
+        }
+      ]
+    },
+    {
+      "name": "public.job_batch_jobs",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "batch_id",
+          "type": "varchar(36)",
+          "nullable": false
+        },
+        {
+          "name": "job_id",
+          "type": "varchar(36)",
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "type": "varchar(16)",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "job_batch_jobs_pkey",
+          "def": "CREATE UNIQUE INDEX job_batch_jobs_pkey ON public.job_batch_jobs USING btree (batch_id, job_id)",
+          "table": "public.job_batch_jobs",
+          "columns": [
+            "batch_id",
+            "job_id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "job_batch_jobs_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (batch_id, job_id)",
+          "table": "public.job_batch_jobs",
+          "referenced_table": "",
+          "columns": [
+            "batch_id",
+            "job_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.job_batches",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "cancelled_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "failed_jobs",
+          "type": "integer",
+          "nullable": false
+        },
+        {
+          "name": "finished_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "varchar(36)",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "type": "varchar(255)",
+          "nullable": true
+        },
+        {
+          "name": "options",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "pending_jobs",
+          "type": "integer",
+          "nullable": false
+        },
+        {
+          "name": "total_jobs",
+          "type": "integer",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "job_batches_pkey",
+          "def": "CREATE UNIQUE INDEX job_batches_pkey ON public.job_batches USING btree (id)",
+          "table": "public.job_batches",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "job_batches_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.job_batches",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.jobs",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "attempts",
+          "type": "integer",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "available_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('jobs_id_seq'::regclass)"
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "queue",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "reserved_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "jobs_pkey",
+          "def": "CREATE UNIQUE INDEX jobs_pkey ON public.jobs USING btree (id)",
+          "table": "public.jobs",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "jobs_queue_id_index",
+          "def": "CREATE INDEX jobs_queue_id_index ON public.jobs USING btree (queue, id)",
+          "table": "public.jobs",
+          "columns": [
+            "queue",
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "jobs_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.jobs",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.messages",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "attempts",
+          "type": "integer",
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "body",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "channel_metadata",
+          "type": "jsonb",
+          "nullable": false,
+          "default": "'{}'::jsonb"
+        },
+        {
+          "name": "conversation_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "delivery_status",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "direction",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "external_message_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('messages_id_seq'::regclass)"
+        },
+        {
+          "name": "last_error",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "sender_agent_id",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "sender_type",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "messages_pkey",
+          "def": "CREATE UNIQUE INDEX messages_pkey ON public.messages USING btree (id)",
+          "table": "public.messages",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "messages_tenant_id_conversation_id_created_at_index",
+          "def": "CREATE INDEX messages_tenant_id_conversation_id_created_at_index ON public.messages USING btree (tenant_id, conversation_id, created_at)",
+          "table": "public.messages",
+          "columns": [
+            "tenant_id",
+            "conversation_id",
+            "created_at"
+          ]
+        },
+        {
+          "name": "messages_tenant_id_conversation_id_external_message_id_unique",
+          "def": "CREATE UNIQUE INDEX messages_tenant_id_conversation_id_external_message_id_unique ON public.messages USING btree (tenant_id, conversation_id, external_message_id) WHERE (external_message_id IS NOT NULL)",
+          "table": "public.messages",
+          "columns": [
+            "tenant_id",
+            "conversation_id",
+            "external_message_id"
+          ]
+        },
+        {
+          "name": "messages_tenant_id_external_message_id_index",
+          "def": "CREATE INDEX messages_tenant_id_external_message_id_index ON public.messages USING btree (tenant_id, external_message_id) WHERE (external_message_id IS NOT NULL)",
+          "table": "public.messages",
+          "columns": [
+            "tenant_id",
+            "external_message_id"
+          ]
+        },
+        {
+          "name": "messages_uuid_unique",
+          "def": "CREATE UNIQUE INDEX messages_uuid_unique ON public.messages USING btree (uuid)",
+          "table": "public.messages",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "messages_conversation_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE",
+          "table": "public.messages",
+          "referenced_table": "public.conversations",
+          "columns": [
+            "conversation_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "messages_delivery_status_check",
+          "type": "CHECK",
+          "def": "CHECK ((delivery_status = ANY (ARRAY['pending'::text, 'processing'::text, 'sent'::text, 'failed'::text])))",
+          "table": "public.messages",
+          "referenced_table": "",
+          "columns": [
+            "delivery_status"
+          ]
+        },
+        {
+          "name": "messages_direction_check",
+          "type": "CHECK",
+          "def": "CHECK ((direction = ANY (ARRAY['inbound'::text, 'outbound'::text, 'internal_note'::text])))",
+          "table": "public.messages",
+          "referenced_table": "",
+          "columns": [
+            "direction"
+          ]
+        },
+        {
+          "name": "messages_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.messages",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "messages_sender_agent_check",
+          "type": "CHECK",
+          "def": "CHECK ((((sender_type = 'agent'::text) AND (sender_agent_id IS NOT NULL)) OR ((sender_type = ANY (ARRAY['contact'::text, 'system'::text])) AND (sender_agent_id IS NULL))))",
+          "table": "public.messages",
+          "referenced_table": "",
+          "columns": [
+            "sender_type",
+            "sender_agent_id"
+          ]
+        },
+        {
+          "name": "messages_sender_agent_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (sender_agent_id) REFERENCES agents(id)",
+          "table": "public.messages",
+          "referenced_table": "public.agents",
+          "columns": [
+            "sender_agent_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "messages_sender_type_check",
+          "type": "CHECK",
+          "def": "CHECK ((sender_type = ANY (ARRAY['contact'::text, 'agent'::text, 'system'::text])))",
+          "table": "public.messages",
+          "referenced_table": "",
+          "columns": [
+            "sender_type"
+          ]
+        },
+        {
+          "name": "messages_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.messages",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "messages_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.messages",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.migrations",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "batch",
+          "type": "integer",
+          "nullable": false
+        },
+        {
+          "name": "id",
+          "type": "integer",
+          "nullable": false,
+          "default": "nextval('migrations_id_seq'::regclass)"
+        },
+        {
+          "name": "migration",
+          "type": "varchar(255)",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "migrations_pkey",
+          "def": "CREATE UNIQUE INDEX migrations_pkey ON public.migrations USING btree (id)",
+          "table": "public.migrations",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "migrations_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.migrations",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.sessions",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "id",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "ip_address",
+          "type": "varchar(45)",
+          "nullable": true
+        },
+        {
+          "name": "last_activity",
+          "type": "timestamp(6) without time zone",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "user_agent",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "type": "bigint",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "sessions_last_activity_index",
+          "def": "CREATE INDEX sessions_last_activity_index ON public.sessions USING btree (last_activity)",
+          "table": "public.sessions",
+          "columns": [
+            "last_activity"
+          ]
+        },
+        {
+          "name": "sessions_pkey",
+          "def": "CREATE UNIQUE INDEX sessions_pkey ON public.sessions USING btree (id)",
+          "table": "public.sessions",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "sessions_user_id_index",
+          "def": "CREATE INDEX sessions_user_id_index ON public.sessions USING btree (user_id)",
+          "table": "public.sessions",
+          "columns": [
+            "user_id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "sessions_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.sessions",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.tenant_users",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "availability",
+          "type": "text",
+          "nullable": false,
+          "default": "'offline'::text"
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('tenant_users_id_seq'::regclass)"
+        },
+        {
+          "name": "last_active_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "role",
+          "type": "text",
+          "nullable": false,
+          "default": "'agent'::text"
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "user_id",
+          "type": "bigint",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "tenant_users_pkey",
+          "def": "CREATE UNIQUE INDEX tenant_users_pkey ON public.tenant_users USING btree (id)",
+          "table": "public.tenant_users",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "tenant_users_tenant_id_user_id_unique",
+          "def": "CREATE UNIQUE INDEX tenant_users_tenant_id_user_id_unique ON public.tenant_users USING btree (tenant_id, user_id)",
+          "table": "public.tenant_users",
+          "columns": [
+            "tenant_id",
+            "user_id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "tenant_users_availability_check",
+          "type": "CHECK",
+          "def": "CHECK ((availability = ANY (ARRAY['online'::text, 'away'::text, 'offline'::text])))",
+          "table": "public.tenant_users",
+          "referenced_table": "",
+          "columns": [
+            "availability"
+          ]
+        },
+        {
+          "name": "tenant_users_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.tenant_users",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "tenant_users_role_check",
+          "type": "CHECK",
+          "def": "CHECK ((role = ANY (ARRAY['admin'::text, 'agent'::text])))",
+          "table": "public.tenant_users",
+          "referenced_table": "",
+          "columns": [
+            "role"
+          ]
+        },
+        {
+          "name": "tenant_users_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.tenant_users",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "tenant_users_tenant_id_user_id_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (tenant_id, user_id)",
+          "table": "public.tenant_users",
+          "referenced_table": "",
+          "columns": [
+            "tenant_id",
+            "user_id"
+          ]
+        },
+        {
+          "name": "tenant_users_user_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
+          "table": "public.tenant_users",
+          "referenced_table": "public.users",
+          "columns": [
+            "user_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.tenants",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "brand_accent",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "brand_primary",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('tenants_id_seq'::regclass)"
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "nullable": false,
+          "default": "true"
+        },
+        {
+          "name": "logo_url",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "slug",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "tenants_pkey",
+          "def": "CREATE UNIQUE INDEX tenants_pkey ON public.tenants USING btree (id)",
+          "table": "public.tenants",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "tenants_slug_unique",
+          "def": "CREATE UNIQUE INDEX tenants_slug_unique ON public.tenants USING btree (slug)",
+          "table": "public.tenants",
+          "columns": [
+            "slug"
+          ]
+        },
+        {
+          "name": "tenants_uuid_unique",
+          "def": "CREATE UNIQUE INDEX tenants_uuid_unique ON public.tenants USING btree (uuid)",
+          "table": "public.tenants",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "tenants_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.tenants",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "tenants_slug_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (slug)",
+          "table": "public.tenants",
+          "referenced_table": "",
+          "columns": [
+            "slug"
+          ]
+        },
+        {
+          "name": "tenants_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.tenants",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "triggers": [
+        {
+          "name": "tenants_sync_webhook_tenant",
+          "def": "CREATE TRIGGER tenants_sync_webhook_tenant AFTER INSERT OR UPDATE ON public.tenants FOR EACH ROW EXECUTE FUNCTION sync_webhook_tenant()"
+        }
+      ]
+    },
+    {
+      "name": "public.users",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "created_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": true
+        },
+        {
+          "name": "email",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "email_verified_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('users_id_seq'::regclass)"
+        },
+        {
+          "name": "name",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "password",
+          "type": "varchar(255)",
+          "nullable": false
+        },
+        {
+          "name": "remember_token",
+          "type": "varchar(100)",
+          "nullable": true
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) without time zone",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "users_email_unique",
+          "def": "CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (email)",
+          "table": "public.users",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "users_pkey",
+          "def": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)",
+          "table": "public.users",
+          "columns": [
+            "id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "users_email_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (email)",
+          "table": "public.users",
+          "referenced_table": "",
+          "columns": [
+            "email"
+          ]
+        },
+        {
+          "name": "users_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.users",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.visitors",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "contact_id",
+          "type": "bigint",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "default": "nextval('visitors_id_seq'::regclass)"
+        },
+        {
+          "name": "last_seen_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": "timestamp(6) with time zone",
+          "nullable": true
+        },
+        {
+          "name": "uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "visitors_pkey",
+          "def": "CREATE UNIQUE INDEX visitors_pkey ON public.visitors USING btree (id)",
+          "table": "public.visitors",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "visitors_uuid_unique",
+          "def": "CREATE UNIQUE INDEX visitors_uuid_unique ON public.visitors USING btree (uuid)",
+          "table": "public.visitors",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "visitors_contact_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE SET NULL",
+          "table": "public.visitors",
+          "referenced_table": "public.contacts",
+          "columns": [
+            "contact_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "visitors_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (id)",
+          "table": "public.visitors",
+          "referenced_table": "",
+          "columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "visitors_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.visitors",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "visitors_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (uuid)",
+          "table": "public.visitors",
+          "referenced_table": "",
+          "columns": [
+            "uuid"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.webhook_endpoints",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "channel",
+          "type": "text",
+          "nullable": false
+        },
+        {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "nullable": true
+        },
+        {
+          "name": "inbox_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "inbox_uuid",
+          "type": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "webhook_endpoints_inbox_uuid_unique",
+          "def": "CREATE UNIQUE INDEX webhook_endpoints_inbox_uuid_unique ON public.webhook_endpoints USING btree (inbox_uuid)",
+          "table": "public.webhook_endpoints",
+          "columns": [
+            "inbox_uuid"
+          ]
+        },
+        {
+          "name": "webhook_endpoints_pkey",
+          "def": "CREATE UNIQUE INDEX webhook_endpoints_pkey ON public.webhook_endpoints USING btree (inbox_id)",
+          "table": "public.webhook_endpoints",
+          "columns": [
+            "inbox_id"
+          ]
+        },
+        {
+          "name": "webhook_endpoints_tenant_id_index",
+          "def": "CREATE INDEX webhook_endpoints_tenant_id_index ON public.webhook_endpoints USING btree (tenant_id)",
+          "table": "public.webhook_endpoints",
+          "columns": [
+            "tenant_id"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "webhook_endpoints_inbox_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (inbox_id) REFERENCES inboxes(id) ON DELETE CASCADE",
+          "table": "public.webhook_endpoints",
+          "referenced_table": "public.inboxes",
+          "columns": [
+            "inbox_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "webhook_endpoints_inbox_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (inbox_uuid)",
+          "table": "public.webhook_endpoints",
+          "referenced_table": "",
+          "columns": [
+            "inbox_uuid"
+          ]
+        },
+        {
+          "name": "webhook_endpoints_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (inbox_id)",
+          "table": "public.webhook_endpoints",
+          "referenced_table": "",
+          "columns": [
+            "inbox_id"
+          ]
+        },
+        {
+          "name": "webhook_endpoints_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.webhook_endpoints",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "public.webhook_tenants",
+      "type": "BASE TABLE",
+      "columns": [
+        {
+          "name": "is_active",
+          "type": "boolean",
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": "bigint",
+          "nullable": false
+        },
+        {
+          "name": "tenant_uuid",
+          "type": "uuid",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "webhook_tenants_pkey",
+          "def": "CREATE UNIQUE INDEX webhook_tenants_pkey ON public.webhook_tenants USING btree (tenant_id)",
+          "table": "public.webhook_tenants",
+          "columns": [
+            "tenant_id"
+          ]
+        },
+        {
+          "name": "webhook_tenants_tenant_uuid_unique",
+          "def": "CREATE UNIQUE INDEX webhook_tenants_tenant_uuid_unique ON public.webhook_tenants USING btree (tenant_uuid)",
+          "table": "public.webhook_tenants",
+          "columns": [
+            "tenant_uuid"
+          ]
+        }
+      ],
+      "constraints": [
+        {
+          "name": "webhook_tenants_pkey",
+          "type": "PRIMARY KEY",
+          "def": "PRIMARY KEY (tenant_id)",
+          "table": "public.webhook_tenants",
+          "referenced_table": "",
+          "columns": [
+            "tenant_id"
+          ]
+        },
+        {
+          "name": "webhook_tenants_tenant_id_foreign",
+          "type": "FOREIGN KEY",
+          "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE",
+          "table": "public.webhook_tenants",
+          "referenced_table": "public.tenants",
+          "columns": [
+            "tenant_id"
+          ],
+          "referenced_columns": [
+            "id"
+          ]
+        },
+        {
+          "name": "webhook_tenants_tenant_uuid_unique",
+          "type": "UNIQUE",
+          "def": "UNIQUE (tenant_uuid)",
+          "table": "public.webhook_tenants",
+          "referenced_table": "",
+          "columns": [
+            "tenant_uuid"
+          ]
+        }
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "table": "public.agents",
+      "columns": [
+        "tenant_id",
+        "user_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenant_users",
+      "parent_columns": [
+        "tenant_id",
+        "user_id"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "FOREIGN KEY (tenant_id, user_id) REFERENCES tenant_users(tenant_id, user_id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.agents",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.attachments",
+      "columns": [
+        "conversation_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.conversations",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.attachments",
+      "columns": [
+        "message_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.messages",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.attachments",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.contact_notes",
+      "columns": [
+        "contact_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.contacts",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.contact_notes",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.contact_notes",
+      "columns": [
+        "author_user_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.users",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (author_user_id) REFERENCES users(id)"
+    },
+    {
+      "table": "public.contacts",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.conversations",
+      "columns": [
+        "assigned_agent_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.agents",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "FOREIGN KEY (assigned_agent_id) REFERENCES agents(id) ON DELETE SET NULL"
+    },
+    {
+      "table": "public.conversations",
+      "columns": [
+        "contact_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.contacts",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (contact_id) REFERENCES contacts(id)"
+    },
+    {
+      "table": "public.conversations",
+      "columns": [
+        "inbox_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.inboxes",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (inbox_id) REFERENCES inboxes(id)"
+    },
+    {
+      "table": "public.conversations",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.inboxes",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.messages",
+      "columns": [
+        "sender_agent_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.agents",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "FOREIGN KEY (sender_agent_id) REFERENCES agents(id)"
+    },
+    {
+      "table": "public.messages",
+      "columns": [
+        "conversation_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.conversations",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.messages",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.tenant_users",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.tenant_users",
+      "columns": [
+        "user_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.users",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.visitors",
+      "columns": [
+        "contact_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.contacts",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "zero_or_one",
+      "def": "FOREIGN KEY (contact_id) REFERENCES contacts(id) ON DELETE SET NULL"
+    },
+    {
+      "table": "public.visitors",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.webhook_endpoints",
+      "columns": [
+        "inbox_id"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "public.inboxes",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (inbox_id) REFERENCES inboxes(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.webhook_endpoints",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_more",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    },
+    {
+      "table": "public.webhook_tenants",
+      "columns": [
+        "tenant_id"
+      ],
+      "cardinality": "zero_or_one",
+      "parent_table": "public.tenants",
+      "parent_columns": [
+        "id"
+      ],
+      "parent_cardinality": "exactly_one",
+      "def": "FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE"
+    }
+  ],
+  "functions": [
+    {
+      "name": "public.armor",
+      "return_type": "text",
+      "arguments": "bytea",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.armor",
+      "return_type": "text",
+      "arguments": "bytea, text[], text[]",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.crypt",
+      "return_type": "text",
+      "arguments": "text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.dearmor",
+      "return_type": "bytea",
+      "arguments": "text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.decrypt",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.decrypt_iv",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.digest",
+      "return_type": "bytea",
+      "arguments": "bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.digest",
+      "return_type": "bytea",
+      "arguments": "text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.encrypt",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.encrypt_iv",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.gen_random_bytes",
+      "return_type": "bytea",
+      "arguments": "integer",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.gen_random_uuid",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.gen_salt",
+      "return_type": "text",
+      "arguments": "text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.gen_salt",
+      "return_type": "text",
+      "arguments": "text, integer",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.hmac",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.hmac",
+      "return_type": "bytea",
+      "arguments": "text, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_armor_headers",
+      "return_type": "record",
+      "arguments": "text, OUT key text, OUT value text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_key_id",
+      "return_type": "text",
+      "arguments": "bytea",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_decrypt",
+      "return_type": "text",
+      "arguments": "bytea, bytea",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_decrypt",
+      "return_type": "text",
+      "arguments": "bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_decrypt",
+      "return_type": "text",
+      "arguments": "bytea, bytea, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_decrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_decrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_decrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_encrypt",
+      "return_type": "bytea",
+      "arguments": "text, bytea",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_encrypt",
+      "return_type": "bytea",
+      "arguments": "text, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_encrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_pub_encrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_decrypt",
+      "return_type": "text",
+      "arguments": "bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_decrypt",
+      "return_type": "text",
+      "arguments": "bytea, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_decrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_decrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_encrypt",
+      "return_type": "bytea",
+      "arguments": "text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_encrypt",
+      "return_type": "bytea",
+      "arguments": "text, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_encrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.pgp_sym_encrypt_bytea",
+      "return_type": "bytea",
+      "arguments": "bytea, text, text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.sync_webhook_endpoint",
+      "return_type": "trigger",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.sync_webhook_tenant",
+      "return_type": "trigger",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_generate_v1",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_generate_v1mc",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_generate_v3",
+      "return_type": "uuid",
+      "arguments": "namespace uuid, name text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_generate_v4",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_generate_v5",
+      "return_type": "uuid",
+      "arguments": "namespace uuid, name text",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_nil",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_ns_dns",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_ns_oid",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_ns_url",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    },
+    {
+      "name": "public.uuid_ns_x500",
+      "return_type": "uuid",
+      "arguments": "",
+      "type": "FUNCTION"
+    }
+  ],
+  "driver": {
+    "name": "postgres",
+    "database_version": "PostgreSQL 16.16 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+    "meta": {
+      "current_schema": "public",
+      "search_paths": [
+        "krm_migrator",
+        "public"
+      ],
+      "dict": {
+        "Functions": "Stored procedures and functions"
+      }
+    }
+  }
+}
