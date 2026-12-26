@@ -102,7 +102,7 @@ func Update(r *web.Request) *web.Response {
 					return err
 				}
 				values["encrypted_config"] = encryptedCfg
-			} else if form.Channel.Present && target.Channel != models.InboxChannelWhatsApp {
+			} else {
 				if err := validateStoredWhatsAppConfig(txCtx, target.EncryptedConfig); err != nil {
 					return err
 				}

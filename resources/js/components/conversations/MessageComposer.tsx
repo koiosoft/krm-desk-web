@@ -271,6 +271,7 @@ export function MessageComposer({
     useEffect(() => {
         activeConversationRef.current = conversationUuid;
         typingDisabledRef.current = false;
+        setDraft('');
         setError(null);
         clearSelectedFile();
         setMode(outboundDisabled ? 'internal_note' : defaultMode);

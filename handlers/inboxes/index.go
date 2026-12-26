@@ -254,6 +254,11 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 			}
 		}
 
+		webhookURL := ""
+		if row.Channel == models.InboxChannelWhatsApp {
+			webhookURL = fmt.Sprintf("/webhooks/%s/%s/%s", row.Channel, tenantUUID, row.UUID)
+		}
+
 		inboxes = append(inboxes, InboxProp{
 			UUID:             row.UUID,
 			Name:             row.Name,
@@ -264,7 +269,7 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 			ReplyToAddress:   row.ReplyToAddress,
 			IsActive:         row.IsActive,
 			HasSecret:        row.HasSecret,
-			WebhookURL:       fmt.Sprintf("/webhooks/%s/%s/%s", row.Channel, tenantUUID, row.UUID),
+			WebhookURL:       webhookURL,
 			WhatsAppConfig:   waCfg,
 			CreatedAt:        row.CreatedAt,
 			UpdatedAt:        row.UpdatedAt,

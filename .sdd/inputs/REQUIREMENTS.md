@@ -57,7 +57,7 @@ Leer `.sdd/inputs/FOLLOW_UP.md` como referencia detallada de archivos, líneas y
 ---
 
 ## 4. Guardrails
-- **Testing UI:** `run_ui: false` (no instalar Playwright ni vitest/jsdom).
+- **Testing UI:** `run_ui: true` (vitest + jsdom + @testing-library/react instalados; alineado con `.sdd/instructions/FEATURE.md` y `.sdd/config.json`).
 - **Aislamiento de tests:** Prohibido `FlushDB` sobre Redis DB 0. Todos los tests deben correr 100% offline usando `httptest.Server` y `t.TempDir()`.
 - **RLS y secretos:** Mantener `krm_app` con `rolbypassrls = false` y no filtrar `id`, `agent_id`, `user_id`, `access_token`, `app_secret` ni `webhook_secret` en respuestas, logs, broadcasts ni `last_error`.
 - **Limpieza de `FOLLOW_UP.md` al cierre:** Una vez completado y verificado el ciclo, actualizar `.sdd/inputs/FOLLOW_UP.md` removiendo los ítems resueltos y conservando únicamente los ítems diferidos de la sección 3 como insumos para Sprint 2B.

@@ -238,10 +238,13 @@ function stubFetch(): void {
 }
 
 beforeEach(() => {
+    vi.useFakeTimers();
     stubFetch();
 });
 
 afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
     cleanup();
     vi.unstubAllGlobals();
 });

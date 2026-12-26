@@ -20,7 +20,7 @@ import {
     X,
     type LucideIcon,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -298,16 +298,30 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
     const form = useForm<InboxFormState>(INITIAL_FORM_STATE);
     const activeFilter = getActiveFilter(url);
     const activeEditingInbox =
-        editingInbox && inboxes.some((item) => item.uuid === editingInbox.uuid) ? editingInbox : null;
+        editingInbox ? (inboxes.find((item) => item.uuid === editingInbox.uuid) ?? null) : null;
     const isEditing = activeEditingInbox !== null;
     const visibleRevealedSecret =
         revealedWebhookSecret !== null && revealedWebhookSecret !== dismissedSecret ? revealedWebhookSecret : null;
+    const copyTimerRef = useRef<number | null>(null);
+
+    useEffect(() => {
+        return () => {
+            if (copyTimerRef.current !== null) {
+                window.clearTimeout(copyTimerRef.current);
+                copyTimerRef.current = null;
+            }
+        };
+    }, []);
 
     async function handleCopy(key: string, value: string) {
         try {
             await navigator.clipboard.writeText(value);
             setCopiedKey(key);
-            window.setTimeout(() => {
+            if (copyTimerRef.current !== null) {
+                window.clearTimeout(copyTimerRef.current);
+            }
+            copyTimerRef.current = window.setTimeout(() => {
+                copyTimerRef.current = null;
                 setCopiedKey((current) => (current === key ? null : current));
             }, 2000);
         } catch {
@@ -809,7 +823,7 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
                                                                 API Version
                                                             </dt>
                                                             <dd className="truncate font-mono text-foreground">
-                                                                {inbox.whatsapp_config?.api_version || 'v21.0'}
+                                                                {inbox.whatsapp_config?.api_version || '—'}
                                                             </dd>
                                                         </div>
                                                     </dl>

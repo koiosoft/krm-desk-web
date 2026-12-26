@@ -413,8 +413,8 @@ func TestInboxesIndexListsOnlyActiveTenantNonDeletedInboxesWithoutSecrets(t *tes
 	if first["uuid"] != activeUUID || first["is_active"] != true || first["has_secret"] != true {
 		t.Fatalf("unexpected first inbox item (expected active first): %#v", first)
 	}
-	if wantURL := fmt.Sprintf("/webhooks/email/%s/%s", tenant1.UUID, activeUUID); first["webhook_url"] != wantURL {
-		t.Fatalf("first webhook_url = %#v, want %q", first["webhook_url"], wantURL)
+	if first["webhook_url"] != "" {
+		t.Fatalf("first webhook_url = %#v, want empty string for email channel", first["webhook_url"])
 	}
 	if second["uuid"] != inactiveUUID || second["is_active"] != false || second["has_secret"] != true {
 		t.Fatalf("unexpected second inbox item (expected inactive second): %#v", second)
@@ -662,11 +662,11 @@ func TestInboxesUpdateMetadataConfigAndEmailValidation(t *testing.T) {
 		"name": "   ",
 	}).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("name")
 
-	// Non-email channel skips email format validation unless switching to email channel.
+	// Omitting config on a WhatsApp inbox validates the effective stored config.
 	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
 		"name":         "Renamed WhatsApp",
 		"from_address": "still-not-an-email",
-	}).AssertStatus(http.StatusSeeOther)
+	}).AssertStatus(http.StatusUnprocessableEntity).AssertInvalid("phone_number_id")
 
 	authed.PutJSON("/inboxes/"+waInbox.UUID, map[string]any{
 		"channel": "email",
