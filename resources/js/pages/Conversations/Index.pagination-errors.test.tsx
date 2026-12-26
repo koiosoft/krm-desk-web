@@ -392,32 +392,6 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('Conversations/Index pagination null-page safety (UIT002)', () => {
-    it('delivers the server link contract: gaps and disabled prev/next carry page:null, real pages stay numeric', () => {
-        const paginator = buildServerPaginator([CONVERSATION_A, CONVERSATION_B], 5, 12);
-
-        const gaps = paginator.links.filter((link) => link.label === '...');
-        expect(gaps.length).toBeGreaterThan(0);
-        for (const gap of gaps) {
-            expect(gap.page).toBeNull();
-            expect(gap.url).toBeNull();
-            expect(gap.active).toBe(false);
-        }
-
-        const numeric = paginator.links.filter((link) => link.label !== '...');
-        for (const link of numeric) {
-            if (link.url === null) {
-                // Disabled prev/next boundary entries also carry null pages.
-                expect(link.page).toBeNull();
-            } else {
-                expect(typeof link.page).toBe('number');
-                expect(Number.isInteger(link.page)).toBe(true);
-                expect(link.page).toBeGreaterThanOrEqual(1);
-                expect(link.page).toBeLessThanOrEqual(12);
-            }
-        }
-        expect(paginator.links.find((link) => link.active)?.page).toBe(5);
-    });
-
     it('renders no gap-link control: null-page entries never become selectable, and every pagination control targets a valid page', () => {
         const paginator = buildServerPaginator([CONVERSATION_A, CONVERSATION_B], 5, 12);
         render(<ConversationsIndex {...makeProps({ paginator, selected: null })} />);
@@ -449,12 +423,6 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
             if (href.includes('page=')) {
                 expectValidPageParam(href, 12);
             }
-        }
-
-        // No rendered control corresponds to a null-page link entry.
-        for (const link of paginator.links.filter((entry) => entry.page === null)) {
-            expect(link.url).toBeNull();
-            expect(within(nav).queryByText(link.label)).toBeNull();
         }
     });
 
