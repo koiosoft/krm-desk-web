@@ -41,7 +41,8 @@ Flujo: el handler resuelve `tenant_id` e `inbox_id` vía estas tablas sin RLS, v
 
 ## 5. FKs compuestas y políticas `ON DELETE`
 
-- `agents_tenant_user_foreign`: FK compuesta `(tenant_id, user_id) -> tenant_users(tenant_id, user_id) MATCH SIMPLE ON DELETE CASCADE`. *(Nota: la migración real usa `CASCADE`, no `NO ACTION`.)*
+- `agents_tenant_user_foreign`: FK compuesta `(tenant_id, user_id) -> tenant_users(tenant_id, user_id) MATCH SIMPLE ON DELETE CASCADE` (`database/migrations/2024_01_01_000070_create_agents_table.go`). *(Nota: la migración real usa `CASCADE`, no `NO ACTION`.)*
+- **Efecto combinado actual:** borrar un registro en `tenant_users` sin mensajes elimina su fila en `agents` (`ON DELETE CASCADE`), mientras que si existen mensajes asociados el `ON DELETE NO ACTION` en `messages.sender_agent_id` frena el borrado (pendiente decidir en Sprint 2B si se usa desactivación lógica o migración a `ON DELETE NO ACTION`).
 - `ON DELETE NO ACTION` (preserva historial):
   - `conversations.inbox_id -> inboxes(id)`
   - `conversations.contact_id -> contacts(id)`

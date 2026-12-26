@@ -14,8 +14,8 @@ Este documento coordina los tres contratos de frontend y transporte de KRM-Desk:
 
 ## Recorrido extremo a extremo
 
-- **Acción de usuario (ej. respuesta de agente):** `MessageComposer.tsx` → `POST /conversations/{uuid}/messages` → `middleware.TenantContextTx` (`WithTenantTx`) → `handlers/conversations.StoreMessage` → `messages` / `attachments` en PostgreSQL bajo RLS → job `send_outgoing_message` → Reverb `.message.sent` → `subscribeConversation` en `realtime.ts`. Ver [flows/agent-reply.mmd](flows/agent-reply.mmd).
-- **Mensaje entrante:** proveedor externo → `POST /webhooks/{channel}/{tenant_uuid}/{inbox_uuid}` → `webhook_tenants` / `webhook_endpoints` (sin RLS) → `WithTenantOnlyTx` → `jobs/process_incoming_message` → `contacts` / `conversations` / `messages` / `attachments` → Reverb `.message.received` → `realtime.ts`. Ver [flows/inbound-webhook.mmd](flows/inbound-webhook.mmd).
+- **Acción de usuario (ej. respuesta de agente):** `MessageComposer.tsx` → `POST /conversations/{uuid}/messages` → `middleware.TenantContextTx` (`WithTenantTx`) → `handlers/conversations.StoreMessage` → `messages` / `attachments` en PostgreSQL bajo RLS → job `send_outgoing_message` → Reverb `.message.sent` → `subscribeConversation` en `realtime.ts`. Ver [flows/agent-reply.md](flows/agent-reply.md).
+- **Mensaje entrante:** proveedor externo → `POST /webhooks/{channel}/{tenant_uuid}/{inbox_uuid}` → `webhook_tenants` / `webhook_endpoints` (sin RLS) → `WithTenantOnlyTx` → `jobs/process_incoming_message` → `contacts` / `conversations` / `messages` / `attachments` → Reverb `.message.received` → `realtime.ts`. Ver [flows/inbound-webhook.md](flows/inbound-webhook.md).
 - **Modelo de datos:** [erd/erd-summary.md](erd/erd-summary.md) y [erd/erd-notes.md](erd/erd-notes.md).
 
 ## Regla de mantenimiento

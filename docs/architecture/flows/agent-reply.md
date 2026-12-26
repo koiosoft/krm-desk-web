@@ -1,3 +1,9 @@
+# Flujo — Respuesta de Agente
+
+> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Secuencia de respuesta de agente, validación, envío saliente y broadcast Reverb.  
+> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+
+```mermaid
 sequenceDiagram
     participant UI as React (MessageComposer.tsx)
     participant H as handlers/conversations.StoreMessage
@@ -11,7 +17,7 @@ sequenceDiagram
     UI->>H: POST /conversations/{uuid}/messages
     H->>MW: WithTenantTx(tenant_id, user_id)
     opt Adjunto o media
-        H->>Val: Valida MIME, tamaño y compatibilidad con inbox/supports_vision
+        H->>Val: Valida MIME, tamaño y compatibilidad con inbox (supports_vision [PLANNED])
         Val-->>H: OK o error de validación
     end
     H->>DB: Inserta message (sender_type='agent', sender_agent_id, status='pending')
@@ -27,3 +33,6 @@ sequenceDiagram
     end
     Q->>WS: Broadcast .message.sent (actualiza delivery_status)
     WS-->>UI: Actualiza hilo en tiempo real
+```
+
+[← Volver a ARCHITECTURE.md](../../../ARCHITECTURE.md)

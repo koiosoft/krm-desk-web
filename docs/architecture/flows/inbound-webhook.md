@@ -1,3 +1,9 @@
+# Flujo — Webhook Entrante
+
+> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Secuencia de webhook entrante, resolución pre-RLS, adjuntos y broadcast Reverb.  
+> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+
+```mermaid
 sequenceDiagram
     participant Ext as Proveedor Externo (WhatsApp)
     participant WH as handlers/webhook (POST)
@@ -23,3 +29,6 @@ sequenceDiagram
     end
     Q->>WS: Broadcast .message.received / .conversation.updated
     WS-->>UI: Evento en canal privado tenant.{uuid}.inboxes / conversation.{uuid}
+```
+
+[← Volver a ARCHITECTURE.md](../../../ARCHITECTURE.md)

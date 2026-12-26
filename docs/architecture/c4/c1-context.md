@@ -1,3 +1,9 @@
+# C1 — Diagrama de Contexto
+
+> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Contexto de sistema y canales externos de KRM-Desk.  
+> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+
+```mermaid
 flowchart LR
     agent["Agente Humano / Admin<br/>[IMPLEMENTED]"]
     contact["Contacto Externo<br/>[IMPLEMENTED]"]
@@ -16,3 +22,6 @@ flowchart LR
     livechat -.-> krm
     meta -.-> krm
     meli -.-> krm
+```
+
+[← Volver a ARCHITECTURE.md](../../../ARCHITECTURE.md)
