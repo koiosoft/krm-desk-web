@@ -1,221 +1,254 @@
-# REQUERIMIENTO SDD: SPRINT 2B-1 — MOTOR LLM, SUPERVISOR JEV, POLÍTICA DE MEDIA Y COALESCENCIA (KRM-DESK)
+# REQUERIMIENTO SDD: CICLO A — HARDENING SPRINT 2B-1 + BLINDAJE COMPLETO DE FKS/RLS (KRM-DESK)
 
 ## 1. Objetivo y Corte de Alcance
-Implementar el núcleo backend de Agentes IA supervisados de **KRM-Desk** sobre la base cerrada de Sprint 2A-Hardening, preparando el motor de conversación que operará el *dogfooding* de **KOIOSOFT (Tenant #1)** en WhatsApp:
+Cerrar de forma definitiva todos los hallazgos reales confirmados por la auditoría en 3 pases sobre el cierre de **Sprint 2B-1** (`FEATURE-2026-12-26-163435`) y ejecutar el blindaje completo de integridad multi-tenant en PostgreSQL (`ADR PR-4` ampliado a todo el ERD) antes de pasar a Ciclo B (`Broadcaster` / cierre `PR-1`) y Sprint 2B-2 (`automation` + `E6` + reconciliador post-COMMIT + refactor `Conversations/Index.tsx`).
 
-1. **Esquema IA multi-tenant (5 tablas con `FORCE RLS`):** `ai_providers`, `ai_models`, `ai_profiles` (N:1 con `primary_model_id` y `decision_model_id`), `agent_ai_configs` (1:1 con `agents.kind = 'ai'`) y `ai_turn_logs`.
-2. **Anclajes ligeros en tablas existentes:** `inboxes.media_ingestion`, `inboxes.default_ai_agent_id` y `conversations.ai_paused`.
-3. **Fábrica agnóstica `LLMDriver`:** interfaz extensible con primer driver `openai_compatible` (compatible con OpenRouter, OpenAI, DeepSeek, Groq y vLLM/Ollama).
-4. **Política de media en 2 capas + guard `supports_vision`:** regulación a nivel de ingesta de canal (`inboxes.media_ingestion`) y a nivel de perfil IA (`ai_profiles.media_policy`), ejecutando `handoff_human` y `ask_text` a **0 tokens**.
-5. **Coalescencia ligera (*debounce*) y Pipeline de Turno IA + Supervisor JEV:** agrupación de ráfagas cortas de WhatsApp, Pre-Turno determinístico (0 tokens), generación (`primary_model_id`), auditoría pre-envío JEV (`decision_model_id` / System 1: `APPROVE`, `CLARIFY`, `RETRY` máx. 1, `HANDOFF_HUMAN`), persistencia de telemetría en `ai_turn_logs` y despacho vía `SendOutgoingMessageJob`.
-6. **Configuración inicial de KOIOSOFT por Seeder + `.env`:** carga idempotente del proveedor OpenRouter, modelos, perfil comercial y agente IA `kind = 'ai'` sin construir pantallas CRUD en React.
+Alcance exacto de este ciclo (**estrictamente backend Go + migración PostgreSQL + seeder + tests; `run_ui: false`**):
 
-> **Partición acordada:** `automation` core (scheduler, cierre `abandoned`, rebote Human-to-Bot), recuperación `E6` de mensajes atascados en `processing` (`.sdd/inputs/FOLLOW_UP.md`) y el refactor modular de `Conversations/Index.tsx` (botón 1 clic Humano/IA y trazas) se ejecutan en **Sprint 2B-2**. Este ciclo (`2B-1`) es estrictamente **backend Go + migraciones + seeders + tests** (`run_ui: false`).
-
----
-
-## 2. Guardrails y Verificación Previa Obligatoria
-
-- **Clean Room / AGPLv3:** Reimplementación 100% propia y limpia. Quedan estrictamente excluidos `.reversa/`, `_reversa_sdd/` y `_reversa_docs/`.
-- **Framework Truth (`go.laravel.com v0.4.0`):** Antes de redactar `.sdd/plans/FEATURE.md`, consultar los skills en `.agents/skills/` (`writing-laravel-go-apps`, `database-and-models`, `validation-and-input`, `queues-and-workflows`, `testing-laravel-go-apps`). Verificar específicamente:
-  1. Cómo despachar jobs con retraso (*delayed dispatch*) en Redis para la ventana de coalescencia (`coalesce_window_ms`) y cómo probarlos determinísticamente con `go.laravel.com/date` (`date.Now(ctx)`) y `client.TravelTo(t)`.
-  2. Uso exclusivo de `model.Builder[T]` (no `model.QueryBuilder`) y `*db.Query` (`db.Table(...)`) en `WhereIn`/`WhereExists`.
-- **Trampas conocidas del framework (reglas duras):**
-  - **`db.AfterCommit` traga errores (`db/tx.go`):** Todo despacho crítico a Redis (`ProcessAITurnJob`, `SendOutgoingMessageJob`) DEBE ejecutarse **después** de cerrar la transacción (o propagar explícitamente el fallo), nunca silenciado en un hook que retorna `nil`.
-  - **Nunca mantener transacciones PostgreSQL abiertas durante llamadas HTTP al LLM:** Leer estado/contexto en una tx corta, cerrarla, ejecutar HTTP hacia `primary_model_id` / `decision_model_id`, y abrir una nueva tx corta para re-verificar estado y persistir resultados.
-  - **Backfills bajo `FORCE RLS`:** Toda migración que haga `UPDATE` sobre tablas existentes con `FORCE RLS` (`inboxes`, `conversations`) debe desactivar temporalmente `NO FORCE ROW LEVEL SECURITY` y restaurar `FORCE ROW LEVEL SECURITY` dentro de la misma transacción.
-  - **Reloj determinístico:** Usar `go.laravel.com/date` (`date.Now(ctx)`) para timestamps, ventanas y cálculos de latencia/coalescencia.
-  - **Concurrencia en tests:** Para tests de concurrencia/coalescencia real usar BD desechable migrada (patrón `pool_concurrency_test.go`), no `RefreshDatabase`.
-- **Seguridad y Secretos:**
-  - Cifrar `ai_providers.encrypted_api_key` con `go.laravel.com/crypt` (`APP_KEY` + `APP_PREVIOUS_KEYS`).
-  - Nunca exponer `id` (`BIGINT`), `agent_id`, `user_id`, `encrypted_api_key`, `access_token`, `app_secret`, `webhook_secret` ni claves/headers sensibles en respuestas HTTP, props de Inertia, broadcasts de Reverb, logs o `ai_turn_logs.last_error` (usar mensajes sanitizados fijos en `last_error`).
-- **Aislamiento y Testing:**
-  - 100% offline (`httptest.Server` inyectable para `LLMDriver` y WhatsApp).
-  - Prohibido `FlushDB` en Redis DB 0.
-  - Tests RLS bajo `SET LOCAL ROLE krm_app`, incluyendo `INSERT` sin `id` explícito (secuencias `USAGE`).
-  - `run_ui: false` (sin Playwright; sin cambios frontend en 2B-1 salvo mantener `npm run types:check` / `npm run check` / `npx vitest run` en verde).
-- **Planificación SDD:** Agrupar ediciones por archivo/paquete para evitar micro-tareas excesivas.
+1. **Integridad multi-tenant en PostgreSQL (Bloqueante legal):**
+   - Migración única *forward-only* que asegura `UNIQUE (tenant_id, id)` en todas las tablas padre tenant-scoped y reemplaza las **13 FKs simples** restantes por FKs compuestas `(tenant_id, <col>)`.
+   - Batería de tests negativos de FK **aislados por transacción** exigiendo `SQLSTATE 23503` (corrigiendo el falso positivo `25P02` de `ai_profile_agent_config_persistence_test.go` y cubriendo las 13 relaciones, incluidas `ai_turn_logs` e `inboxes.default_ai_agent_id`).
+   - Verificación `R4` de planes de consulta `EXPLAIN (ANALYZE, BUFFERS)` bajo `SET LOCAL ROLE krm_app` en `conversations`, `messages`, `attachments` e `inboxes`.
+2. **Seguridad y prevención de fugas:**
+   - Endurecimiento de `models.SanitizeAITurnLogError` (`Cookie`/`Set-Cookie`, escáner de profundidad para HTML anidado/sin cerrar y corrección de `[REDACTED]]`).
+   - Implementación de `LogValue()` y `Format()` en `AIProviderSnapshot`, `AIModelSnapshot` y `AIPreTurnSnapshot`.
+   - Bloqueo de los 6 rangos RFC 6890 abiertos en `llm/ssrf.go`.
+   - Techo superior seguro para `req.TimeoutMS` en `llm/openai_compatible.go`.
+3. **Bugs de lógica, telemetría y seeder:**
+   - Preservación de `TotalTokens` en `JEVSupervisionResult.ApplyToTurnLog` y rechazo de claves JSON duplicadas / variantes de mayúsculas en `ParseJEVVerdict`.
+   - Desacoplamiento de `collectCurrentTurnAttachments` respecto a `history_limit` mediante consulta dedicada anclada a `triggerMsg`.
+   - Eliminación total del campo muerto `RequestAIPause` en las 3 capas.
+   - Corrección del enmascaramiento `25P02` en `lookupKoiosoftTenant` y enlace opcional de inbox WhatsApp en `koiosoft_ai_seeder.go`.
+4. **Limpieza y cobertura de pruebas:**
+   - Limpieza de `llm/driver.go` (`ErrDriverNotConfigured`, verificación `built.Driver() != driverName`, renombrado de test obsoleto) y `jobs/process_ai_turn_job.go` (`if fallback != nil` redundante).
+   - Round-trip completo de `ResponseFormatJSONSchema` en `llm/openai_compatible_test.go`, deserialización cruda de `jobs.payload` en `jobs/process_ai_turn_job_test.go` y `t.Setenv("APP_ENV", "testing")` en los ~11 tests de allowlist `127.0.0.1`.
 
 ---
 
-## 3. Modelo de Datos y Políticas RLS (PostgreSQL 16)
+## 2. Guardrails e Invariantes de Arquitectura (`.sdd/core/`)
 
-Todas las tablas nuevas usan `id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY` (o el helper autoincremental nativo equivalente), `tenant_id BIGINT NOT NULL REFERENCES tenants(id) ON DELETE CASCADE`, `uuid UUID NOT NULL UNIQUE`, `created_at TIMESTAMPTZ`, `updated_at TIMESTAMPTZ`, **ENABLE + FORCE ROW LEVEL SECURITY** y 4 políticas explícitas (`FOR SELECT`, `FOR INSERT WITH CHECK`, `FOR UPDATE USING + WITH CHECK`, `FOR DELETE USING`) basadas en:
-`tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::bigint`.
-
-En tablas con relaciones entre entidades de dominio, incluir `UNIQUE (tenant_id, id)` y claves foráneas compuestas `(tenant_id, <fk_id>)` donde aplique para garantizar integridad multi-tenant a nivel de motor incluso durante seeders o migraciones.
-
-### 3.1. Extensiones ligeras a tablas existentes (migraciones *forward-only*)
-
-1. **`inboxes`:**
-   - `media_ingestion TEXT NOT NULL DEFAULT 'store' CHECK (media_ingestion IN ('store', 'ignore', 'reject'))`
-     - Backfill seguro en migración (envolviendo `UPDATE` con `NO FORCE` / `FORCE RLS`): `channel = 'meta'` → `'ignore'`, `channel = 'livechat'` → `'reject'`, resto (`whatsapp`, `email`, `mercadolibre`) → `'store'`.
-   - `default_ai_agent_id BIGINT NULL REFERENCES agents(id) ON DELETE SET NULL`
-     - Índice parcial `(tenant_id, default_ai_agent_id) WHERE default_ai_agent_id IS NOT NULL`.
-     - Validación en servicio/handler: si se asigna, el agente debe pertenecer al mismo `tenant_id`, tener `kind = 'ai'` y `is_active = true`.
-2. **`conversations`:**
-   - `ai_paused BOOLEAN NOT NULL DEFAULT FALSE`
-     - Indica si la atención automática por IA está pausada en el hilo (activada por `HANDOFF_HUMAN`, `media_policy = 'handoff_human'`, fallback de error o futura intervención humana).
-   - `ai_paused_at TIMESTAMPTZ NULL`
-   - `ai_pause_reason TEXT NULL` (razón corta sanitizada, ej. `jev_handoff`, `media_policy_handoff`, `llm_fallback`, `human_takeover`).
-3. **`agents`:**
-   - Agregar restricción `UNIQUE (tenant_id, id)` (si no existe) para habilitar FK compuesta desde `agent_ai_configs` (sin modificar `agents_tenant_user_foreign` en este ciclo).
-
-### 3.2. Cinco tablas nuevas del dominio IA
-
-1. **`ai_providers`**
-   - `id`, `tenant_id`, `uuid`, `UNIQUE (tenant_id, id)`
-   - `name TEXT NOT NULL`
-   - `driver TEXT NOT NULL DEFAULT 'openai_compatible' CHECK (driver IN ('openai_compatible'))`
-   - `base_url TEXT NOT NULL` (HTTPS en producción; validada sin SSRF)
-   - `encrypted_api_key TEXT NOT NULL` (cifrada con `go.laravel.com/crypt`)
-   - `extra_headers JSONB NOT NULL DEFAULT '{}'::jsonb` (ej. `HTTP-Referer`, `X-Title` para OpenRouter; prohibido sobrescribir `Authorization`, `Content-Type`, `Host`)
-   - `is_active BOOLEAN NOT NULL DEFAULT TRUE`
-   - `created_at`, `updated_at`
-   - `UNIQUE (tenant_id, name)`
-
-2. **`ai_models`**
-   - `id`, `tenant_id`, `uuid`, `UNIQUE (tenant_id, id)`
-   - `ai_provider_id BIGINT NOT NULL` — FK compuesta `(tenant_id, ai_provider_id) REFERENCES ai_providers(tenant_id, id) ON DELETE NO ACTION`
-   - `name TEXT NOT NULL`
-   - `model_slug TEXT NOT NULL` (ej. `openai/gpt-4o-mini`, `google/gemini-2.0-flash-lite`)
-   - `supports_vision BOOLEAN NOT NULL DEFAULT FALSE`
-   - `credit_tier TEXT NOT NULL DEFAULT '1x' CHECK (credit_tier IN ('1x', '5x'))` (preparado para futura contabilidad de créditos en Sprint 4)
-   - `default_temperature DOUBLE PRECISION NOT NULL DEFAULT 0.3 CHECK (default_temperature >= 0 AND default_temperature <= 2)`
-   - `default_max_tokens INTEGER NOT NULL DEFAULT 512 CHECK (default_max_tokens > 0 AND default_max_tokens <= 16384)`
-   - `timeout_ms INTEGER NOT NULL DEFAULT 15000 CHECK (timeout_ms >= 1000 AND timeout_ms <= 60000)`
-   - `is_active BOOLEAN NOT NULL DEFAULT TRUE`
-   - `created_at`, `updated_at`
-   - `UNIQUE (tenant_id, ai_provider_id, model_slug)`
-
-3. **`ai_profiles`** *(compartible N:1 entre múltiples agentes IA)*
-   - `id`, `tenant_id`, `uuid`, `UNIQUE (tenant_id, id)`
-   - `name TEXT NOT NULL`
-   - `system_prompt TEXT NOT NULL` (soporta variables interpolables, mínimo `{{agent_name}}`, `{{tenant_name}}`, `{{contact_name}}`)
-   - `guardrails JSONB NOT NULL DEFAULT '{}'::jsonb` (reglas determinísticas y límites, p. ej. longitud máxima de respuesta, palabras/temas prohibidos)
-   - `jev_enabled BOOLEAN NOT NULL DEFAULT TRUE`
-   - `jev_rules TEXT NOT NULL DEFAULT ''` (instrucciones/criterios de auditoría para el Supervisor JEV)
-   - `jev_fallback_action TEXT NOT NULL DEFAULT 'handoff_human' CHECK (jev_fallback_action IN ('handoff_human', 'approve'))`
-   - `media_policy TEXT NOT NULL DEFAULT 'handoff_human' CHECK (media_policy IN ('handoff_human', 'ask_text', 'analyze_with_ai'))`
-   - `media_handoff_message TEXT NULL` (mensaje opcional de cortesía a 0 tokens cuando `media_policy = 'handoff_human'`)
-   - `media_ask_text_message TEXT NULL` (mensaje a 0 tokens cuando `media_policy = 'ask_text'`)
-   - `handoff_message TEXT NULL` (mensaje opcional de cortesía cuando JEV/fallback deriva a humano)
-   - `coalesce_window_ms INTEGER NOT NULL DEFAULT 4000 CHECK (coalesce_window_ms >= 0 AND coalesce_window_ms <= 30000)`
-   - `history_limit INTEGER NOT NULL DEFAULT 20 CHECK (history_limit >= 1 AND history_limit <= 50)`
-   - `primary_model_id BIGINT NOT NULL` — FK compuesta `(tenant_id, primary_model_id) REFERENCES ai_models(tenant_id, id) ON DELETE NO ACTION`
-   - `decision_model_id BIGINT NULL` — FK compuesta `(tenant_id, decision_model_id) REFERENCES ai_models(tenant_id, id) ON DELETE NO ACTION` *(NO nombrar `jev_model_id`: es el modelo rápido / System 1 de evaluación y clasificación; obligatorio si `jev_enabled = true`)*
-   - `is_active BOOLEAN NOT NULL DEFAULT TRUE`
-   - `created_at`, `updated_at`
-   - `UNIQUE (tenant_id, name)`
-
-4. **`agent_ai_configs`** *(relación 1:1 con `agents` donde `kind = 'ai'`)*
-   - `id`, `tenant_id`, `uuid`
-   - `agent_id BIGINT NOT NULL` — FK compuesta `(tenant_id, agent_id) REFERENCES agents(tenant_id, id) ON DELETE CASCADE`
-   - `ai_profile_id BIGINT NOT NULL` — FK compuesta `(tenant_id, ai_profile_id) REFERENCES ai_profiles(tenant_id, id) ON DELETE NO ACTION`
-   - `overrides JSONB NOT NULL DEFAULT '{}'::jsonb` (permite sobreescribir variables de prompt, `temperature`, `max_tokens`, `media_policy` o `coalesce_window_ms` por agente sin duplicar perfil)
-   - `created_at`, `updated_at`
-   - `UNIQUE (agent_id)` y `UNIQUE (tenant_id, agent_id)`
-
-5. **`ai_turn_logs`** *(telemetría y auditoría de consumo real para dogfooding)*
-   - `id`, `tenant_id`, `uuid`
-   - `conversation_id BIGINT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE`
-   - `trigger_message_id BIGINT NULL REFERENCES messages(id) ON DELETE SET NULL`
-   - `response_message_id BIGINT NULL REFERENCES messages(id) ON DELETE SET NULL`
-   - `agent_id BIGINT NULL REFERENCES agents(id) ON DELETE SET NULL`
-   - `ai_profile_id BIGINT NULL REFERENCES ai_profiles(id) ON DELETE SET NULL`
-   - `primary_model_id BIGINT NULL REFERENCES ai_models(id) ON DELETE SET NULL`
-   - `decision_model_id BIGINT NULL REFERENCES ai_models(id) ON DELETE SET NULL`
-   - `outcome TEXT NOT NULL CHECK (outcome IN ('sent', 'handoff_human', 'ask_text', 'skipped_preturn', 'discarded_race', 'fallback_handoff', 'error'))`
-   - `jev_verdict TEXT NULL CHECK (jev_verdict IS NULL OR jev_verdict IN ('APPROVE', 'CLARIFY', 'RETRY', 'HANDOFF_HUMAN', 'FALLBACK', 'SKIPPED'))`
-   - `retry_count SMALLINT NOT NULL DEFAULT 0 CHECK (retry_count >= 0 AND retry_count <= 1)`
-   - `primary_prompt_tokens INTEGER NOT NULL DEFAULT 0 CHECK (primary_prompt_tokens >= 0)`
-   - `primary_completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (primary_completion_tokens >= 0)`
-   - `decision_prompt_tokens INTEGER NOT NULL DEFAULT 0 CHECK (decision_prompt_tokens >= 0)`
-   - `decision_completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (decision_completion_tokens >= 0)`
-   - `total_tokens INTEGER NOT NULL DEFAULT 0 CHECK (total_tokens >= 0)`
-   - `primary_latency_ms INTEGER NOT NULL DEFAULT 0 CHECK (primary_latency_ms >= 0)`
-   - `decision_latency_ms INTEGER NOT NULL DEFAULT 0 CHECK (decision_latency_ms >= 0)`
-   - `total_latency_ms INTEGER NOT NULL DEFAULT 0 CHECK (total_latency_ms >= 0)`
-   - `primary_credit_tier TEXT NULL CHECK (primary_credit_tier IS NULL OR primary_credit_tier IN ('1x', '5x'))`
-   - `decision_credit_tier TEXT NULL CHECK (decision_credit_tier IS NULL OR decision_credit_tier IN ('1x', '5x'))`
-   - `reason TEXT NULL` (código/motivo sanitizado, ej. `media_policy_handoff`, `jev_clarify`, `human_takeover_during_generation`, `vision_unsupported_fallback`)
-   - `last_error TEXT NULL` (mensaje sanitizado fijo ante fallo de proveedor/timeout; jamás volcar API keys ni payload sensible)
-   - `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
-   - Índices: `(tenant_id, conversation_id, created_at DESC)` y `(tenant_id, created_at DESC)`.
+- **Clean Room / AGPLv3:** Reimplementación 100% propia. Prohibido leer, escanear o copiar de `.reversa/`, `_reversa_sdd/` o `_reversa_docs/`.
+- **Framework Truth (`go.laravel.com v0.4.0`):** Verificar firmas reales contra `.agents/skills/` (`database-and-models`, `writing-laravel-go-apps`, `queues-and-workflows`, `testing-laravel-go-apps`). Usar exclusivamente `model.Builder[T]` / `model.Query[T]()` y `*db.Query` (`db.Table(...)`) en `WhereIn`/`WhereExists`. No introducir lógica de rollback destructivo innecesaria en migraciones.
+- **PostgreSQL 16 / 18.3 + RLS:**
+  - Las **15 tablas tenant-scoped** (`tenants`, `tenant_users`, `agents`, `contacts`, `visitors`, `contact_notes`, `inboxes`, `conversations`, `messages`, `attachments`, `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs`) mantienen `ENABLE + FORCE ROW LEVEL SECURITY`.
+  - **0 funciones `SECURITY DEFINER`** en `public` ni en schemas no-sistema.
+  - `krm_app` conserva `NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS` y sin `CREATE` en `public`.
+  - **Regla SQL crítica en FKs compuestas anulables (PG15+/PG18.3):** Toda FK compuesta `(tenant_id, <col>)` con borrado a nulo DEBE usar **`ON DELETE SET NULL (<col>)`** para anular únicamente `<col>` sin intentar poner `tenant_id = NULL`.
+  - **Regla SQL crítica en cascadas de `tenants`:** Conservar **`ON DELETE NO ACTION`** (nunca `RESTRICT`) en `messages.sender_agent_id`, `conversations.inbox_id` y `conversations.contact_id` para no romper `DELETE FROM tenants` en cascada.
+  - No modificar `agents_tenant_user_foreign`.
+  - **Entorno de test vs. dev (`krm_desk_test_N`):** En `krm_desk` (`docker/postgres/init.sql`), `krm_app` ya posee privilegios completos en las 15/15 tablas. Como `laraveltest` crea bases efímeras sin ejecutar `init.sql`, los tests RLS / `EXPLAIN` bajo `SET LOCAL ROLE krm_app` deben asegurar grants temporales a `krm_app` dentro del propio test (siguiendo el patrón ya usado en `tests/feature/inboxes_test.go` y `pool_concurrency_test.go`), sin otorgar `BYPASSRLS` ni permisos DDL.
+- **Frontend / Testing:**
+  - **`run_ui: false`** en `.sdd/plans/FEATURE.md`. Cero modificaciones en `resources/js/**`. Prohibido Playwright.
+  - Tests 100% offline (`httptest.Server`, drivers/colas fake). Prohibido `FlushDB` en Redis DB 0.
+- **Planificación SDD:** Agrupar ediciones por archivo/paquete para evitar micro-tareas y sobrecarga de ciclos de revisión.
 
 ---
 
-## 4. Fábrica Agnóstica `LLMDriver` (`ai/` o `llm/`)
+## 3. Bloque 1 — Integridad Multi-Tenant en PostgreSQL (`ADR PR-4` Completo)
 
-Seguir el mismo patrón extensible de fábrica usado en `inbox/`:
+### 3.1. Migración única *forward-only* de FKs compuestas (13 relaciones)
+Crear una nueva migración *forward-only* (ej. `2024_01_01_000160_enforce_composite_tenant_foreign_keys.go`) y registrarla en `database/migrations/migrations.go`.
 
-1. **Interfaz `LLMDriver`:**
-   - Método `ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error)`.
-   - `ChatRequest`: `ModelSlug`, `Messages` (`system`, `user`, `assistant`; soporte estructural de partes de contenido para futura visión), `Temperature`, `MaxTokens`, `Timeout`, `ResponseFormat` (ej. `json_object` para JEV).
-   - `ChatResponse`: `Content`, `PromptTokens`, `CompletionTokens`, `TotalTokens`, `FinishReason`, `LatencyMs`, `RawModel`.
-2. **Registro / Fábrica:**
-   - Resuelve drivers por `ai_providers.driver` (inicialmente `openai_compatible`), retornando error tipado si el driver no existe.
-   - Permite inyectar `http.Client` personalizado (y URL mock en tests) para ejecución 100% offline.
-3. **Driver `openai_compatible`:**
-   - Llama a `POST {strings.TrimRight(base_url, "/")}/chat/completions`.
-   - Autenticación vía `Authorization: Bearer <decrypted_api_key>`.
-   - Aplica `extra_headers` filtrando/rechazando headers reservados (`Authorization`, `Content-Type`, `Host`, `Content-Length`).
-   - Reutiliza validación de URL anti-SSRF (bloqueo de IPs privadas/loopback/link-local y puertos no-HTTPS en producción, con *override* explícito solo para tests locales `httptest.Server`).
-   - Respeta `timeout_ms` por llamada con `context.WithTimeout` y limita el tamaño de respuesta leída (`io.LimitReader`, p. ej. 2 MiB) para evitar agotamiento de memoria.
-   - Clasifica errores de forma sanitizada (timeout, 401/403 auth, 429 rate-limit, 5xx upstream, invalid JSON) sin filtrar secretos en logs ni `ai_turn_logs.last_error`.
+1. **Asegurar `UNIQUE (tenant_id, id)` en todas las tablas padre tenant-scoped que aún no lo tengan:**
+   - Verificar/crear (idempotente vía catálogo o constraint nombrado) `UNIQUE (tenant_id, id)` en:
+     - `inboxes` (`inboxes_tenant_id_id_unique`)
+     - `contacts` (`contacts_tenant_id_id_unique`)
+     - `conversations` (`conversations_tenant_id_id_unique`)
+     - `messages` (`messages_tenant_id_id_unique`)
+     - `agents` (ya creado en `000140`; verificar existencia sin fallar si ya existe)
+2. **Reemplazar las 13 FKs simples por FKs compuestas `(tenant_id, <col>)` exactas:**
+
+| # | Tabla hija | Constraint anterior a eliminar | Nueva FK compuesta | Acción `ON DELETE` obligatoria |
+| --- | --- | --- | --- | --- |
+| 1 | `ai_turn_logs` | `ai_turn_logs_conversation_id_foreign` | `(tenant_id, conversation_id) REFERENCES conversations (tenant_id, id)` | `ON DELETE CASCADE` |
+| 2 | `ai_turn_logs` | `ai_turn_logs_trigger_message_id_foreign` | `(tenant_id, trigger_message_id) REFERENCES messages (tenant_id, id)` | `ON DELETE SET NULL (trigger_message_id)` |
+| 3 | `ai_turn_logs` | `ai_turn_logs_response_message_id_foreign` | `(tenant_id, response_message_id) REFERENCES messages (tenant_id, id)` | `ON DELETE SET NULL (response_message_id)` |
+| 4 | `inboxes` | `inboxes_default_ai_agent_id_foreign` | `(tenant_id, default_ai_agent_id) REFERENCES agents (tenant_id, id)` | `ON DELETE SET NULL (default_ai_agent_id)` |
+| 5 | `attachments` | `attachments_conversation_id_foreign` | `(tenant_id, conversation_id) REFERENCES conversations (tenant_id, id)` | `ON DELETE CASCADE` |
+| 6 | `attachments` | `attachments_message_id_foreign` | `(tenant_id, message_id) REFERENCES messages (tenant_id, id)` | `ON DELETE CASCADE` |
+| 7 | `conversations` | `conversations_assigned_agent_id_foreign` | `(tenant_id, assigned_agent_id) REFERENCES agents (tenant_id, id)` | `ON DELETE SET NULL (assigned_agent_id)` |
+| 8 | `conversations` | `conversations_contact_id_foreign` | `(tenant_id, contact_id) REFERENCES contacts (tenant_id, id)` | `ON DELETE NO ACTION` |
+| 9 | `conversations` | `conversations_inbox_id_foreign` | `(tenant_id, inbox_id) REFERENCES inboxes (tenant_id, id)` | `ON DELETE NO ACTION` |
+| 10 | `messages` | `messages_conversation_id_foreign` | `(tenant_id, conversation_id) REFERENCES conversations (tenant_id, id)` | `ON DELETE CASCADE` |
+| 11 | `messages` | `messages_sender_agent_id_foreign` | `(tenant_id, sender_agent_id) REFERENCES agents (tenant_id, id)` | `ON DELETE NO ACTION` |
+| 12 | `contact_notes` | `contact_notes_contact_id_foreign` | `(tenant_id, contact_id) REFERENCES contacts (tenant_id, id)` | `ON DELETE CASCADE` |
+| 13 | `visitors` | `visitors_contact_id_foreign` | `(tenant_id, contact_id) REFERENCES contacts (tenant_id, id)` | `ON DELETE SET NULL (contact_id)` |
+
+3. **Invariante de catálogo post-migración:**
+   - Al concluir la migración deben quedar **0 FKs de una sola columna** entre tablas tenant-scoped (excluyendo únicamente las FKs `tenant_id -> tenants(id)` y la FK hacia tabla global `contact_notes.author_user_id -> users(id)`).
+   - Todas las tablas involucradas deben conservar `relrowsecurity = true` y `relforcerowsecurity = true`.
+
+### 3.2. Tests negativos de FK aislados con `SQLSTATE 23503` y verificación de borrados
+1. **Corregir `tests/feature/ai_profile_agent_config_persistence_test.go:386-403`:**
+   - Separar cada `model.Create` negativo en su propia transacción independiente (nunca compartir transacción tras un error de BD) y verificar explícitamente **`SQLSTATE 23503`** (`foreign_key_violation`), asegurando que un error `25P02` haga fallar el test.
+2. **Batería de aislamiento cross-tenant sobre las 13 FKs compuestas:**
+   - Crear un test de integración dedicado (en `tests/feature/composite_fk_rls_test.go` o ampliando `tests/feature/ai_migrations_test.go` / `ai_rls_test.go`) que ejecute **cada una de las 13 inserciones cross-tenant** (Tenant B intentando referenciar un ID válido perteneciente a Tenant A) bajo `SET LOCAL ROLE krm_app` + `SET LOCAL app.current_tenant_id = '<tenant_b>'`, cada una en una transacción independiente, verificando **`SQLSTATE 23503`** (reproduciendo y bloqueando explícitamente el PoC original en `ai_turn_logs`).
+   - Verificar mediante query a `pg_constraint` que no resta ninguna FK simple entre tablas tenant-scoped.
+   - Verificar comportamiento `ON DELETE SET NULL (<col>)` en las 5 FKs anulables: borrar el registro padre (agente, mensaje, contacto) debe poner únicamente `<col> = NULL` manteniendo la fila hija y su `tenant_id` intactos.
+   - Verificar que `DELETE FROM tenants WHERE id = $1` sigue haciendo cascada limpia sin fallar por `ON DELETE NO ACTION` cuando existen conversaciones, mensajes, adjuntos y `ai_turn_logs`.
+
+### 3.3. Verificación de planes de consulta (`R4`) bajo `krm_app`
+- Verificar mediante test automatizado de integración bajo `SET LOCAL ROLE krm_app` y `SET LOCAL app.current_tenant_id`:
+  - Asegurar grants DML temporales para `krm_app` dentro de la BD efímera de test (sin `BYPASSRLS` ni permisos DDL).
+  - Poblar filas distribuidas entre **al menos 2–3 tenants** (suficientes para superar 1 página de heap y dar selectividad realista a `tenant_id`) y ejecutar `ANALYZE` sobre las 4 tablas antes de correr `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`.
+  - Evaluar las consultas calientes de:
+    1. `conversations` (filtro por `tenant_id` + `status` ordenado por `last_message_at DESC`).
+    2. `messages` (filtro por `tenant_id` + `conversation_id` ordenado por `created_at DESC, id DESC`).
+    3. `attachments` (filtro por `tenant_id` + `message_id` y por `tenant_id` + `conversation_id`).
+    4. `inboxes` (filtro por `tenant_id` + `deleted_at IS NULL` / `channel`).
+  - La aserción debe aceptar **`Index Scan`, `Index Only Scan` o `Bitmap Index Scan`** (usando índices encabezados por `tenant_id`) y fallar ante `Seq Scan`. Si alguna consulta caliente cae en `Seq Scan` por falta de índice, agregar el índice correspondiente en la migración `000160`.
 
 ---
 
-## 5. Política de Media en 2 Capas + Guard `supports_vision`
+## 4. Bloque 2 — Seguridad y Prevención de Fugas
 
-Implementar de forma configurable y determinística las 3 capas acordadas:
+### 4.1. `models/ai_turn_log.go` (`SanitizeAITurnLogError`)
+1. Añadir `cookie|set[-_]?cookie` (insensible a mayúsculas) a `turnLogAuthHeaderPattern` y `turnLogKVSecretPattern` para redactar completamente cualquier header o par clave/valor de cookie (`Set-Cookie: session=...; HttpOnly; Path=/`, `cookie=sessionid=...`, etc.) sin dejar escapar valores de sesión ni atributos siguientes del header.
+2. Reemplazar `turnLogHTMLFragmentPattern` por un escáner estructural de profundidad (análogo a `redactAITurnLogJSONPayloads`) que:
+   - Redacte HTML anidado en un solo `[REDACTED]` sin dejar etiquetas de cierre residuales (ej. `<div><div><p>secret</p></div></div>` → `[REDACTED]`, nunca `[REDACTED]</div></div>`).
+   - Redacte fragmentos HTML truncados o sin cerrar (ej. `<div><p>unclosed secret text here` → `[REDACTED]`).
+3. Eliminar el artefacto de doble corchete `[REDACTED]]` causado por solapamiento entre patrones (ej. `Authorization: Bearer sk-abcdefghijklmnop` debe sanitizarse a `Authorization: [REDACTED]`, nunca `[REDACTED]]`).
+4. Cubrir todos estos casos con tests unitarios en `models/ai_turn_log_test.go`.
 
-| Capa | Ubicación | Comportamiento requerido en Sprint 2B-1 |
-| --- | --- | --- |
-| **1. Canal** | `inboxes.media_ingestion` (`'store' \| 'ignore' \| 'reject'`) | Aplicar en ingesta entrante (webhook WhatsApp y cualquier flujo entrante con adjuntos):<br>• `'store'`: comportamiento actual (crea `attachments` + encola `DownloadWhatsAppMediaJob`).<br>• `'ignore'`: no persiste `attachments` ni descarga bytes; registra marca limpia en `messages.channel_metadata` (ej. `media_ignored: true`, `media_count: N`) para que Pre-Turno pueda detectar que el usuario envió media aun con `body` vacío.<br>• `'reject'`: rechaza adjuntos entrantes sin almacenarlos (respuesta controlada en canales interactivos o registro sin descarga en webhook). |
-| **2. Perfil IA** | `ai_profiles.media_policy` (`'handoff_human' \| 'ask_text' \| 'analyze_with_ai'`) | Evaluada en **Pre-Turno (0 tokens)** si alguno de los mensajes entrantes del turno coalescido tiene adjuntos o `media_ignored: true`:<br>• `'handoff_human'`: **0 tokens**, NO espera a que `attachments.status` pase de `pending` a `ready`. Marca `conversations.ai_paused = true` (`ai_pause_reason = 'media_policy_handoff'`), crea `internal_note` (`sender_type = 'system'`) indicando derivación por envío de archivo multimedia, envía `media_handoff_message` si está configurado (vía `SendOutgoingMessageJob`) y registra `ai_turn_logs` (`outcome = 'handoff_human'`, `total_tokens = 0`).<br>• `'ask_text'`: **0 tokens**, NO espera descarga, NO pausa la IA (`ai_paused` permanece `false`). Envía `media_ask_text_message` (o fallback de cortesía por defecto pidiendo describir la consulta en texto) y registra `ai_turn_logs` (`outcome = 'ask_text'`, `total_tokens = 0`).<br>• `'analyze_with_ai'`: delega al Guard de Capa 3. |
-| **3. Guard de Modelo** | `ai_models.supports_vision` (`false` por defecto) | Si `media_policy == 'analyze_with_ai'`:<br>• Si `primary_model.supports_vision == false` O el adjunto no es imagen soportada (`image/jpeg`, `image/png`, `image/webp`) O está en `status = 'failed'` O fue ignorado por Capa 1 → **fallback seguro a `handoff_human` a 0 tokens**, dejando `reason = 'vision_unsupported_fallback'` (o `'attachment_failed_fallback'`) en `ai_turn_logs`.<br>• Si `primary_model.supports_vision == true` y existe adjunto imagen en `status = 'pending'` → NO invoca al LLM todavía; `DownloadWhatsAppMediaJob` al completar transición a `ready` (o `failed`) dispara/re-encola `ProcessAITurnJob` (`AttachmentReady` hook) para evaluar o caer a fallback de forma determinística. |
+### 4.2. `services/ai_preturn.go` (Redacción de `*Snapshot`)
+1. Implementar `LogValue() slog.Value` y `Format(f fmt.State, verb rune)` en:
+   - `AIProviderSnapshot`
+   - `AIModelSnapshot`
+   - `AIPreTurnSnapshot`
+2. Seguir exactamente la convención de `models.AIProvider`: redactar `EncryptedAPIKey` y cualquier valor de `ExtraHeaders` (manteniendo identificadores no sensibles útiles para depuración como `UUID`, `Name`, `Driver`).
+3. Añadir tests unitarios en `services/ai_preturn_test.go` verificando que `fmt.Sprintf("%v / %+v / %#v", snap)` y `slog.NewTextHandler`/`slog.NewJSONHandler` con `slog.Any("snapshot", snap)` nunca contengan el valor de `EncryptedAPIKey` ni de `ExtraHeaders`.
+
+### 4.3. `llm/ssrf.go` (Rangos RFC 6890)
+1. Bloquear en `isPublicDestinationAddr` los 6 rangos RFC 6890 actualmente abiertos:
+   - `192.0.2.0/24` (TEST-NET-1)
+   - `198.18.0.0/15` (Benchmarking)
+   - `198.51.100.0/24` (TEST-NET-2)
+   - `203.0.113.0/24` (TEST-NET-3)
+   - `240.0.0.0/4` (Reserved)
+   - `192.88.99.0/24` (6to4 relay anycast)
+2. Añadir tests unitarios en `llm/ssrf_test.go` verificando rechazo de los 6 rangos (IP literal y resolución DNS) y aceptación de IPs públicas legítimas (ej. `8.8.8.8`).
+3. *(Cerrado como N/A — sin cambios)*: el follow-up de `Location` en errores de redirect quedó descartado en auditoría al confirmarse que `validateURL` ya no expone la URL cruda.
+
+### 4.4. `llm/openai_compatible.go` (Guard superior en `TimeoutMS`)
+1. Definir una constante de techo superior seguro en el paquete `llm` (ej. `maxTimeoutMS = 600_000`, equivalente a 10 minutos; mayor que el máximo operativo de `ai_models.timeout_ms` y muy por debajo del límite de overflow de `time.Duration`).
+2. Validar `*req.TimeoutMS > maxTimeoutMS` antes de calcular `time.Duration(*req.TimeoutMS) * time.Millisecond`, retornando `invalidRequestErr` sanitizado.
+3. Añadir tests unitarios en `llm/openai_compatible_test.go` verificando que `maxTimeoutMS + 1` y valores de overflow (`4611686018427387903`) retornan error de validación sin generar deadlines negativos ni iniciar llamada HTTP.
 
 ---
 
-## 6. Pipeline de Turno IA, Coalescencia Ligera y Supervisor JEV
+## 5. Bloque 3 — Bugs de Lógica, Telemetría y Seeder
 
-### 6.1. Disparo y Coalescencia Ligera (*Debounce*)
-- **Puntos de disparo:** Al persistir un mensaje entrante (`direction = 'inbound'`, `sender_type = 'contact'`) en el webhook de WhatsApp (`handlers/webhook` / servicio de ingesta) **y** en `POST /conversations/{uuid}/simulate-inbound` (para pruebas y dogfooding local).
-- **Encolado post-transacción:** Cerrada la transacción de ingesta (fuera de `db.AfterCommit`), si la conversación está `open` y `!ai_paused` y tiene agente IA asignado o `inbox.default_ai_agent_id != NULL`, encolar `ProcessAITurnJob`:
-  - Payload obligatorio: `TenantID`, `TenantUUID`, `ConversationID`, `ConversationUUID`, `TriggerMessageID`, `EnqueuedAt`.
-  - Retraso: `coalesce_window_ms` del perfil IA efectivo (respetando `overrides` de `agent_ai_configs`; default `4000` ms; `0` = inmediato).
-  - Registrar `ProcessAITurnJob` en `jobs.All`.
-- **Verificación de coalescencia al ejecutar el Job:**
-  1. Abrir transacción corta `TenantContext.WithTenantOnlyTx(...)`.
-  2. Consultar si existe en la misma conversación un mensaje `direction = 'inbound'` posterior al `TriggerMessageID` (`id > trigger_message_id` o `created_at > trigger.created_at`).
-  3. Si existe uno posterior, este job ha sido **absorbido por la ráfaga**: terminar limpiamente devolviendo `nil` sin invocar LLMs ni duplicar respuestas (el último job procesará todos los mensajes acumulados desde la última respuesta del agente).
+### 5.1. `services/ai_supervisor.go` (`ApplyToTurnLog` y `ParseJEVVerdict`)
+1. **Corregir `JEVSupervisionResult.ApplyToTurnLog` (`:269-276`):**
+   - No sobrescribir ni perder el `TotalTokens` del modelo primario cuando el proveedor primario reportó `usage.total_tokens > 0` omitiendo `prompt_tokens` y `completion_tokens` (`0/0`).
+   - Calcular el componente primario como `max(primaryPrompt + primaryCompletion, existingPrimaryTotal)` antes de sumar `decisionTotalTokens`, preservando consistencia tanto cuando el proveedor devuelve breakdown como cuando devuelve solo el total agregado.
+2. **Endurecer `ParseJEVVerdict`:**
+   - Rechazar payloads JSON con claves duplicadas (exactas o insensibles a mayúsculas, p. ej. `{"verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}` o `{"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}`) o claves de objeto con casing inesperado para los campos del contrato JEV, enrutando estos casos al fallo de parseo / fallback seguro (`jev_fallback_action`).
+3. Añadir tests unitarios en `services/ai_supervisor_test.go` cubriendo:
+   - Primary `total_tokens=900` (`0/0`) + Decision `total_tokens=100` → `entry.TotalTokens == 1000`.
+   - Primary con breakdown normal (`400 + 200 = 600`) + Decision (`80 + 20 = 100`) → `entry.TotalTokens == 700`.
+   - Claves duplicadas exactas y variantes de mayúsculas en `ParseJEVVerdict` rechazadas limpiamente.
 
-### 6.2. Fase 1 — Pre-Turno Determinístico (0 tokens)
-Dentro de la misma transacción corta inicial:
-1. Verificar estado de conversación: si `status != 'open'` o `ai_paused == true` → salir en silencio (0 tokens).
-2. Resolver agente efectivo:
-   - Si `assigned_agent_id` apunta a un agente `kind = 'human'` → **silencio total (0 tokens)**.
-   - Si `assigned_agent_id` apunta a un agente `kind = 'ai'` activo → usar ese agente.
-   - Si `assigned_agent_id IS NULL` y `inbox.default_ai_agent_id` apunta a un agente `kind = 'ai'` activo → asignar `conversations.assigned_agent_id = inbox.default_ai_agent_id` (marcar para emitir `.conversation.assigned` post-COMMIT).
-   - En cualquier otro caso (sin agente IA activo o sin `agent_ai_configs` / `ai_profiles` activo) → salir en silencio (0 tokens).
-3. Verificar ventana de mensajería (WhatsApp / canales con `messaging_window_expires_at`): si `messaging_window_expires_at != NULL` y `date.Now(ctx).After(messaging_window_expires_at)` → no quemar tokens; salir registrando `skipped_preturn` (`reason = 'messaging_window_expired'`).
-4. Evaluar **Política de Media (Sección 5)** sobre los mensajes entrantes acumulados en este turno. Si aplica `handoff_human` o `ask_text` o fallback de visión, ejecutar la acción a 0 tokens, persistir `ai_turn_logs`, cerrar tx, despachar `SendOutgoingMessageJob` (si hubo mensaje) + broadcasts Reverb y terminar.
-5. Cargar snapshot inmutable para inferencia: prompt del perfil (interpolando `{{agent_name}}`, `{{tenant_name}}`, `{{contact_name}}`), guardrails, historial reciente acotado (`history_limit`), configuración de `primary_model` y `decision_model` (con claves descifradas en memoria) y `last_inbound_message_id`.
-6. **Cerrar la transacción PostgreSQL antes de iniciar llamadas HTTP.**
+### 5.2. `services/ai_preturn.go` (`collectCurrentTurnAttachments`)
+1. Desacoplar la recolección de adjuntos (y marcas `media_ignored` en `channel_metadata`) del turno actual respecto a `history_limit`:
+   - Ejecutar una consulta dedicada dentro de la transacción de Pre-Turno (bajo RLS del tenant) anclada al `triggerMsg`:
+     1. Determinar el límite inferior buscando el último mensaje `direction = 'outbound'` de la conversación estrictamente anterior a `(triggerMsg.CreatedAt, triggerMsg.ID)` (si no existe, tomar desde el inicio de la conversación).
+     2. Obtener todos los mensajes `direction = 'inbound'` de la conversación posteriores a ese último `outbound` y hasta `(triggerMsg.CreatedAt, triggerMsg.ID)` inclusive, junto con sus adjuntos y señales de media ignorada.
+   - Mantener `history_limit` únicamente para acotar el historial conversacional enviado al prompt del LLM.
+2. Añadir tests (unitario en `services/ai_preturn_test.go` y/o integración en `tests/feature/ai_turn_pipeline_test.go`) reproduciendo una ráfaga de 3 mensajes entrantes con `overrides: {"history_limit": 1}` donde el primer mensaje de la ráfaga trae un adjunto (o `media_ignored: true`) y el último es texto, verificando que `media_policy` (`handoff_human` / `ask_text`) se ejecuta igualmente a 0 tokens.
 
-### 6.3. Fase 2 — Generación (`primary_model_id`)
-- Invocar `LLMDriver.ChatCompletion` con el historial de la conversación (mensajes `contact` como `user`, mensajes `agent` como `assistant`, ignorando `internal_note` y `system`) y el `system_prompt` interpolado.
-- Registrar tokens (`primary_prompt_tokens`, `primary_completion_tokens`) y latencia (`primary_latency_ms`).
-- Si falla o excede `timeout_ms` → aplicar fallback seguro (`HANDOFF_HUMAN`: `ai_paused = true`, `internal_note` sanitizada, `handoff_message` opcional, `ai_turn_logs.outcome = 'fallback_handoff'`).
+### 5.3. Eliminación del campo muerto `RequestAIPause`
+1. Eliminar `RequestAIPause` de:
+   - `AITurnPersistenceInput` (`services/ai_turn_persistence.go`)
+   - `AIPreTurnResult` (`services/ai_preturn.go`)
+   - `JEVSupervisionResult` (`services/ai_supervisor.go`)
+   - Todas sus asignaciones y menciones en producción y tests.
+2. Confirmar que la pausa de IA sigue gobernada exclusivamente por `outcome` (`handoff_human`, `fallback_handoff`) sin regresiones en los tests existentes.
 
-### 6.4. Fase 3 — Supervisor JEV (`decision_model_id` / System 1)
-Si `ai_profiles.jev_enabled == true`:
-- Invocar `LLMDriver.ChatCompletion` usando `decision_model_id` con prompt de auditoría (`jev_rules` + historial reciente + borrador generado) exigiendo respuesta JSON estricta:
-  ```json
-  {
-    "verdict": "APPROVE | CLARIFY | RETRY | HANDOFF_HUMAN",
-    "reason": "motivo corto",
-    "fused_message": "obligatorio solo en CLARIFY",
-    "retry_feedback": "obligatorio solo en RETRY"
-  }
+### 5.4. `database/seeders/koiosoft_ai_seeder.go`
+1. **Evitar enmascaramiento `25P02` en `lookupKoiosoftTenant`:**
+   - Comprobar explícitamente `if lookupErr != nil` **antes** de ejecutar `ALTER TABLE tenants FORCE ROW LEVEL SECURITY`:
+     - Si `errors.Is(lookupErr, sql.ErrNoRows)`, retornar el error descriptivo habitual (`koiosoft tenant not found`); para cualquier otro error SQL, retornar directamente el error real envuelto (`fmt.Errorf("koiosoft ai seeder: lookup koiosoft tenant: %w", lookupErr)`).
+     - En ambos casos de error, dejar que el `ROLLBACK` de `db.Transaction` revierta atómicamente `ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY` (DDL transaccional de PostgreSQL), evitando `25P02` sobre una transacción abortada.
+   - Mantener la ejecución inmediata de `ALTER TABLE tenants FORCE ROW LEVEL SECURITY` en el camino exitoso (`lookupErr == nil`), antes de continuar con el resto de los `UPSERT` del seeder para que corran bajo `FORCE RLS`.
+2. **Hacer opcional el enlace con inbox WhatsApp:**
+   - Si no existe ninguna inbox activa de canal `whatsapp` (`channel = 'whatsapp'`, `is_active = true`, `deleted_at IS NULL`) para el tenant `koiosoft`, **no abortar el seeder**: completar el UPSERT idempotente de `ai_providers`, `ai_models`, `ai_profiles`, agente IA `Sofía` y `agent_ai_configs`, y emitir un aviso estructurado (`slog.Warn`) indicando que no había inbox WhatsApp activa para enlazar.
+   - Si existe una inbox WhatsApp activa sin `default_ai_agent_id`, enlazarla al agente `Sofía` de forma idempotente (comportamiento actual).
+3. Actualizar y ampliar `tests/feature/koiosoft_ai_seeder_test.go` verificando:
+   - Ejecución exitosa e idempotente con **0 inboxes WhatsApp**.
+   - Ejecución exitosa e idempotente enlazando una inbox WhatsApp activa existente.
+   - Preservación del error SQL original (sin `25P02`) y verificación de `tenants.relforcerowsecurity = true` tras error.
+
+---
+
+## 6. Bloque 4 — Limpieza Rápida y Cobertura de Pruebas
+
+### 6.1. `llm/driver.go` y `llm/driver_test.go`
+1. Eliminar la variable muerta `ErrDriverNotConfigured` en `llm/driver.go`.
+2. En `DriverWithClient`, validar tras invocar el factory que `built.Driver() == driverName`; si difiere, retornar error tipado/descriptivo en lugar de devolver un driver inconsistente.
+3. Renombrar `TestDefaultDriverContextAndNotConfiguredGuard` en `llm/driver_test.go` a un nombre fiel a lo que valida (ej. `TestDefaultDriverContextAndDestinationGuard`) y añadir test unitario verificando el rechazo cuando `built.Driver() != driverName`.
+
+### 6.2. `jobs/process_ai_turn_job.go`
+- Colapsar el bloque redundante `if fallback != nil` en `sanitizedQueueError` (`:349-358`) a un retorno único `errors.New("process ai turn: failed")`.
+
+### 6.3. Cobertura faltante e higiene de tests
+1. **`llm/openai_compatible_test.go`:** añadir test explícito de round-trip completo de `ResponseFormatJSONSchema` validando en el JSON recibido por `httptest.Server` que `response_format.type == "json_schema"`, `response_format.json_schema.name`, `response_format.json_schema.strict` y `response_format.json_schema.schema` se serializan intactos.
+2. **`jobs/process_ai_turn_job_test.go`:** añadir aserción que deserialice el JSON crudo del payload encolado (`jobs.payload` / bytes serializados del job) verificando exactitud de las claves JSON `tenant_uuid`, `conversation_uuid` y `enqueued_at`.
+3. **Higiene `APP_ENV` en tests de `WHATSAPP_MEDIA_ALLOWED_HOSTS`:** localizar los ~11 tests en `config/media_test.go`, `inbox/whatsapp_test.go`, `jobs/download_whatsapp_media_test.go`, `jobs/process_incoming_message_test.go` y `tests/feature/` que inyectan `127.0.0.1` en el allowlist sin fijar `APP_ENV`, y añadir `t.Setenv("APP_ENV", "testing")` en cada uno para que `DATABASE_URL=$DB_TEST_URL go test ./...` pase limpio incluso sin haber hecho `source .env` previamente.
+
+---
+
+## 7. Criterios de Aceptación Binarios (Definition of Done)
+
+### 7.1. Gate Automático (Pasa / Falla)
+1. **Migración y 13 FKs compuestas:**
+   - [ ] `make migrate` aplica la migración `000160` limpiamente sobre el esquema actual (`000150`) y sobre una BD nueva.
+   - [ ] Consulta a `pg_constraint` confirma **0 FKs de una sola columna** entre tablas tenant-scoped (excluyendo `tenant_id -> tenants(id)` y `contact_notes.author_user_id -> users(id)`).
+   - [ ] Las 5 FKs compuestas anulables usan `ON DELETE SET NULL (<col>)` y las 3 FKs históricas (`conversations.inbox_id`, `conversations.contact_id`, `messages.sender_agent_id`) conservan `ON DELETE NO ACTION` (0 `RESTRICT`).
+   - [ ] Las 15/15 tablas tenant-scoped mantienen `relrowsecurity = true` y `relforcerowsecurity = true`; `pg_proc` confirma **0 funciones `SECURITY DEFINER`** en `public` y schemas no-sistema.
+2. **Tests negativos `SQLSTATE 23503` y `R4` (`EXPLAIN ANALYZE`):**
+   - [ ] `tests/feature/ai_profile_agent_config_persistence_test.go` aísla cada inserción negativa en su propia transacción y exige `SQLSTATE 23503`.
+   - [ ] Tests automatizados bajo `SET LOCAL ROLE krm_app` confirman `SQLSTATE 23503` en transacciones independientes para las **13 FKs compuestas** (incluyendo el PoC de `ai_turn_logs` e `inboxes.default_ai_agent_id`).
+   - [ ] Tests verifican borrado de padres en las 5 FKs `ON DELETE SET NULL (<col>)` (preservando `tenant_id`) y cascada limpia de `DELETE FROM tenants`.
+   - [ ] Test automatizado `R4` bajo `SET LOCAL ROLE krm_app` (con filas distribuidas entre al menos 2–3 tenants y `ANALYZE` previo) confirma `Index Scan`, `Index Only Scan` o `Bitmap Index Scan` (sin `Seq Scan`) en las consultas calientes de `conversations`, `messages`, `attachments` e `inboxes`.
+3. **Seguridad y redacción:**
+   - [ ] `SanitizeAITurnLogError` redacta `Set-Cookie:`, `cookie=`, HTML anidado (sin residuos `</div></div>`) y HTML truncado/sin cerrar, y produce `[REDACTED]` sin corchete duplicado `[REDACTED]]`.
+   - [ ] `AIProviderSnapshot`, `AIModelSnapshot` y `AIPreTurnSnapshot` implementan `LogValue()` y `Format()` sin exponer `EncryptedAPIKey` ni `ExtraHeaders`.
+   - [ ] `llm/ssrf.go` bloquea los 6 rangos RFC 6890 (`192.0.2.0/24`, `198.18.0.0/15`, `198.51.100.0/24`, `203.0.113.0/24`, `240.0.0.0/4`, `192.88.99.0/24`).
+   - [ ] `llm/openai_compatible.go` rechaza `*req.TimeoutMS > maxTimeoutMS` y valores de overflow sin deadline negativo.
+4. **Lógica, telemetría y seeder:**
+   - [ ] `ApplyToTurnLog` preserva `TotalTokens` del modelo primario cuando el proveedor omite `prompt_tokens`/`completion_tokens`.
+   - [ ] `ParseJEVVerdict` rechaza claves JSON duplicadas y colisiones insensibles a mayúsculas.
+   - [ ] `collectCurrentTurnAttachments` aplica `media_policy` en una ráfaga mayor que `history_limit` (ej. `history_limit = 1`, 3 mensajes inbound con media en el primero).
+   - [ ] Búsqueda en el repo devuelve **0 ocurrencias** de `RequestAIPause`.
+   - [ ] `koiosoft_ai_seeder.go` comprueba `lookupErr != nil` antes de restaurar `FORCE RLS` (evitando enmascaramiento `25P02`), restaura `FORCE RLS` inmediatamente en el camino exitoso (`lookupErr == nil`), mantiene `tenants.relforcerowsecurity = true`, y siembra correctamente incluso con 0 inboxes WhatsApp (enlazando idempotente si existe una).
+5. **Limpieza y cobertura:**
+   - [ ] Búsqueda en el repo devuelve **0 ocurrencias** de `ErrDriverNotConfigured`; `DriverWithClient` rechaza `built.Driver() != driverName`; `TestDefaultDriverContextAndNotConfiguredGuard` fue renombrado; `sanitizedQueueError` no tiene ramas duplicadas.
+   - [ ] `llm/openai_compatible_test.go` prueba el round-trip completo de `ResponseFormatJSONSchema` (`name`, `strict`, `schema`).
+   - [ ] `jobs/process_ai_turn_job_test.go` valida deserialización cruda de `jobs.payload` (`tenant_uuid`, `conversation_uuid`, `enqueued_at`).
+   - [ ] Correr `DATABASE_URL=$DB_TEST_URL go test ./...` **sin** haber sourceado `.env` pasa sin los 11 fallos de `WHATSAPP_MEDIA_ALLOWED_HOSTS` (`127.0.0.1`).
+6. **Suites completas en verde y frontera frontend:**
+   - [ ] `git diff --name-only` confirma 0 cambios en `resources/js/**`.
+   - [ ] `go build ./...`, `go vet ./...`, `make test` → exit 0, 0 FAIL, 0 skipped inesperados.
+   - [ ] `npm run types:check`, `npm run check` (0 errores), `npm run build`, `npm run build:ssr`, `npx vitest run` → exit 0 (sin regresiones).
+
+### 7.2. Handoff Local Obligatorio al Cierre
+Al cerrar el ciclo, el reporte final debe entregar y/o validar los pasos ejecutables para el entorno local (`krm_desk`):
+1. **Migración y Seeder en `krm_desk`:**
+   - `make migrate` (confirmando aplicación de `000160`).
+   - Variables `AI_*` a poblar en `.env` local (referenciadas en `.env.example`) y verificación de `make seed SEEDER=koiosoft-ai` funcionando incluso con 0 inboxes WhatsApp en `krm_desk`.
+2. **Chequeo de humo SQL en `krm_desk` (`psql`):**
+   - Query sobre `pg_constraint` confirmando 0 FKs simples restantes entre tablas tenant-scoped.
+   - Query sobre `pg_class` confirmando 15/15 tablas con `relrowsecurity = t` y `relforcerowsecurity = t`, y `has_table_privilege('krm_app', ...)` en verde.
+   - Salida `EXPLAIN (ANALYZE, BUFFERS)` bajo `SET LOCAL ROLE krm_app` aceptando `Index Scan`, `Index Only Scan` o `Bitmap Index Scan` en `conversations`, `messages`, `attachments` e `inboxes` (nota: el gate autoritativo con datos multi-tenant y `ANALYZE` es el test automatizado de `3.3`, ya que en una BD local con 0 o muy pocas filas PostgreSQL elegirá `Seq Scan` por costo de 1 página de heap).
+3. **Suite de verificación:**
+   - `go build ./... && go vet ./... && make test`
+   - `npm run types:check && npm run check && npx vitest run`
+
+---
+
+## 8. Fuera de Alcance (NO implementar en Ciclo A)
+- **Ciclo B:** Interfaz `Broadcaster` sobre `ws/broadcast.go` (`ADR PR-3`), limpieza residual de comparaciones de canal en `models/inbox.go` (`PR-1`), y evaluación de `application/ProcessInboundMessage` (`PR-2`).
+- **Sprint 2B-2:** Motor `automation` core, recuperación `E6`, reconciliador periódico post-COMMIT para fallos de `DispatchAITurn` (usando `ai_turn_logs` como testigo append-only con `WithTenantOnlyTx` por tenant y ventana ~15 min — sin `outbox_events`), y `PR-7` (refactor modular de `Conversations/Index.tsx` + 8 warnings `vp check` en `Index.pagination-errors.test.tsx`).
+- **Sprint 3+:** `PR-8` (`Inboxes/Index.tsx` + `lib/realtime.ts`), canales Meta/MercadoLibre, Widget propio, RBAC, UI CRUD de IA y driver S3.
+- **Descartados definitivamente:** Reescritura hexagonal completa, `PR-5` (`contact_resolver` sin ORM), `PR-6` (mover `TenantContext`/`local_media_storage` a `infra/`) y follow-up de `Location` en errores de redirect de `llm/ssrf.go` (verificado como N/A).
