@@ -395,7 +395,7 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, nil)))
 	defer slog.SetDefault(prevDefault)
 
-	// Invalid strict JSON contract variants all fall back cleanly.
+	// Invalid strict JSON contract variants all fall back cleanly for both fallback actions.
 	invalidPayloads := []string{
 		`not json at all`,
 		"```json\n{\"verdict\":\"APPROVE\",\"reason\":\"ok\"}\n```",
@@ -406,51 +406,165 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 		`{"verdict":"APPROVE","reason":"   "}`,
 		`{"verdict":"CLARIFY","reason":"needs clarify","fused_message":"   "}`,
 		`{"verdict":"RETRY","reason":"needs retry","retry_feedback":null}`,
+		`{"verdict":"APPROVE","reason":"bad sk-or-v1-jsonsecret888 tenant_id=99",`,
+	}
+
+	assertFallbackResult := func(
+		t *testing.T,
+		res services.JEVSupervisionResult,
+		fallbackAction string,
+		wantReason string,
+		wantSanitizedErr string,
+		wantUsage llm.TokenUsage,
+		draft string,
+	) {
+		t.Helper()
+
+		if !res.FallbackApplied || res.FallbackAction != fallbackAction || res.Verdict != nil {
+			t.Fatalf("unexpected fallback metadata: %+v", res)
+		}
+		if res.Usage != wantUsage {
+			t.Fatalf("res.Usage = %+v, want %+v", res.Usage, wantUsage)
+		}
+		if res.LatencyMS != 40 {
+			t.Fatalf("res.LatencyMS = %d, want 40", res.LatencyMS)
+		}
+		if res.Reason == nil || *res.Reason != wantReason {
+			t.Fatalf("res.Reason = %v, want %q", res.Reason, wantReason)
+		}
+		if res.SanitizedError == nil || *res.SanitizedError != wantSanitizedErr {
+			t.Fatalf("res.SanitizedError = %v, want %q", res.SanitizedError, wantSanitizedErr)
+		}
+		for _, leaked := range []string{"sk-or-v1", "user:secret", "tenant_id=77", "tenant_id=99", "=77", "=99"} {
+			if strings.Contains(*res.Reason, leaked) {
+				t.Fatalf("res.Reason leaked %q: %q", leaked, *res.Reason)
+			}
+			if strings.Contains(*res.SanitizedError, leaked) {
+				t.Fatalf("res.SanitizedError leaked %q: %q", leaked, *res.SanitizedError)
+			}
+		}
+
+		if fallbackAction == models.AIProfileJEVFallbackActionApprove {
+			if res.Action != services.SupervisorActionSendGenerated ||
+				res.TurnLogOutcome != models.AITurnLogOutcomeSent ||
+				res.ResponseText != draft ||
+				res.HandoffMessage != nil ||
+				res.RequestAIPause || res.RequestSystemNote {
+				t.Fatalf("unexpected approve fallback result: %+v", res)
+			}
+			return
+		}
+
+		if res.Action != services.SupervisorActionHandoffHuman ||
+			res.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
+			res.ResponseText != "" ||
+			res.HandoffMessage == nil || *res.HandoffMessage != "Connecting you with a specialist now." ||
+			!res.RequestAIPause || !res.RequestSystemNote || res.SystemNoteBody == "" {
+			t.Fatalf("unexpected handoff_human fallback result: %+v", res)
+		}
 	}
 
 	handoffSnap := buildSupervisorTestSnapshot(true, models.AIProfileJEVFallbackActionHandoffHuman)
-	for i, payload := range invalidPayloads {
-		nextErr = nil
-		nextContent = payload
-		res, err := services.SuperviseResponse(ctx, services.JEVSupervisionInput{
-			Snapshot:          handoffSnap,
-			GeneratedResponse: "Draft reply",
-			RetryCount:        0,
-			Registry:          reg,
-		})
-		if err != nil {
-			t.Fatalf("case %d unexpected error: %v", i, err)
-		}
-		if !res.FallbackApplied || res.Action != services.SupervisorActionHandoffHuman ||
-			res.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
-			res.Verdict != nil || !res.RequestAIPause || !res.RequestSystemNote ||
-			res.Usage.TotalTokens != 50 || res.LatencyMS != 40 || res.SanitizedError == nil {
-			t.Fatalf("case %d unexpected fallback result: %+v", i, res)
-		}
-	}
-
-	// Decision-model timeout with jev_fallback_action = 'approve' sends generated draft.
 	approveSnap := buildSupervisorTestSnapshot(true, models.AIProfileJEVFallbackActionApprove)
-	nextContent = ""
-	nextErr = fmt.Errorf("timeout contacting https://user:secret@llm.local Authorization: Bearer sk-or-v1-secret999: %w", llm.ErrProviderTimeout)
-	approveFallback, err := services.SuperviseResponse(ctx, services.JEVSupervisionInput{
-		Snapshot:          approveSnap,
-		GeneratedResponse: "Safe fallback draft",
-		RetryCount:        0,
-		Registry:          reg,
-	})
-	if err != nil {
-		t.Fatalf("approve fallback error: %v", err)
-	}
-	if !approveFallback.FallbackApplied || approveFallback.FallbackAction != models.AIProfileJEVFallbackActionApprove ||
-		approveFallback.Action != services.SupervisorActionSendGenerated ||
-		approveFallback.ResponseText != "Safe fallback draft" ||
-		approveFallback.TurnLogOutcome != models.AITurnLogOutcomeSent ||
-		approveFallback.SanitizedError == nil {
-		t.Fatalf("unexpected approve fallback result: %+v", approveFallback)
+
+	fallbackSnapshots := []struct {
+		action       string
+		snap         services.AIPreTurnSnapshot
+		reasonPrefix string
+	}{
+		{
+			action:       models.AIProfileJEVFallbackActionApprove,
+			snap:         approveSnap,
+			reasonPrefix: "jev_fallback_approve: ",
+		},
+		{
+			action:       models.AIProfileJEVFallbackActionHandoffHuman,
+			snap:         handoffSnap,
+			reasonPrefix: "jev_fallback_handoff_human: ",
+		},
 	}
 
-	// Decision-model upstream error with jev_fallback_action = 'handoff_human' persists sanitized AITurnLog.
+	for _, fb := range fallbackSnapshots {
+		for i, payload := range invalidPayloads {
+			t.Run(fmt.Sprintf("%s/invalid_json_%d", fb.action, i), func(t *testing.T) {
+				nextErr = nil
+				nextContent = payload
+				res, err := services.SuperviseResponse(ctx, services.JEVSupervisionInput{
+					Snapshot:          fb.snap,
+					GeneratedResponse: "Draft reply",
+					RetryCount:        0,
+					Registry:          reg,
+				})
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				assertFallbackResult(
+					t,
+					res,
+					fb.action,
+					fb.reasonPrefix+"invalid_supervisor_output",
+					services.ErrInvalidSupervisorOutput.Error(),
+					llm.TokenUsage{PromptTokens: 40, CompletionTokens: 10, TotalTokens: 50},
+					"Draft reply",
+				)
+			})
+		}
+
+		t.Run(fb.action+"/timeout", func(t *testing.T) {
+			nextContent = ""
+			nextErr = fmt.Errorf("timeout contacting https://user:secret@llm.local Authorization: Bearer sk-or-v1-secret999: %w", llm.ErrProviderTimeout)
+			res, err := services.SuperviseResponse(ctx, services.JEVSupervisionInput{
+				Snapshot:          fb.snap,
+				GeneratedResponse: "Safe fallback draft",
+				RetryCount:        0,
+				Registry:          reg,
+			})
+			if err != nil {
+				t.Fatalf("timeout fallback error: %v", err)
+			}
+			assertFallbackResult(
+				t,
+				res,
+				fb.action,
+				fb.reasonPrefix+"provider_timeout",
+				"ai supervisor: decision provider timed out",
+				llm.TokenUsage{},
+				"Safe fallback draft",
+			)
+		})
+
+		t.Run(fb.action+"/provider_error", func(t *testing.T) {
+			nextContent = ""
+			nextErr = fmt.Errorf("upstream 502 Bearer sk-or-v1-supersecret123 tenant_id=77: %w", llm.ErrProviderUpstream)
+			res, err := services.SuperviseResponse(ctx, services.JEVSupervisionInput{
+				Snapshot:          fb.snap,
+				GeneratedResponse: "Safe fallback draft",
+				RetryCount:        0,
+				Registry:          reg,
+			})
+			if err != nil {
+				t.Fatalf("provider error fallback error: %v", err)
+			}
+			assertFallbackResult(
+				t,
+				res,
+				fb.action,
+				fb.reasonPrefix+"provider_upstream",
+				"ai supervisor: decision provider upstream error",
+				llm.TokenUsage{},
+				"Safe fallback draft",
+			)
+		})
+	}
+
+	if strings.Contains(logBuf.String(), "sk-or-v1-secret999") ||
+		strings.Contains(logBuf.String(), "sk-or-v1-supersecret123") ||
+		strings.Contains(logBuf.String(), "sk-or-v1-jsonsecret888") {
+		t.Fatalf("slog output leaked raw secret: %s", logBuf.String())
+	}
+
+	// Persist combined primary + fallback supervisor telemetry in ai_turn_logs.
+	nextContent = ""
 	nextErr = fmt.Errorf("upstream 502 Bearer sk-or-v1-supersecret123 tenant_id=77: %w", llm.ErrProviderUpstream)
 	handoffFallback, err := services.SuperviseResponse(ctx, services.JEVSupervisionInput{
 		Snapshot:          handoffSnap,
@@ -459,19 +573,9 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 		Registry:          reg,
 	})
 	if err != nil {
-		t.Fatalf("handoff fallback error: %v", err)
-	}
-	if !handoffFallback.FallbackApplied || handoffFallback.Action != services.SupervisorActionHandoffHuman ||
-		handoffFallback.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
-		handoffFallback.SanitizedError == nil {
-		t.Fatalf("unexpected handoff fallback result: %+v", handoffFallback)
+		t.Fatalf("handoff fallback persistence setup error: %v", err)
 	}
 
-	if strings.Contains(logBuf.String(), "sk-or-v1-secret999") || strings.Contains(logBuf.String(), "sk-or-v1-supersecret123") {
-		t.Fatalf("slog output leaked raw secret: %s", logBuf.String())
-	}
-
-	// Persist combined primary + fallback supervisor telemetry in ai_turn_logs.
 	persisted := persistTurnLogWithResults(t, client, services.PrimaryGenerationResult{
 		PrimaryModelID:    0, // set inside helper from seeded models
 		PrimaryCreditTier: models.AIModelCreditTier5x,
@@ -484,6 +588,7 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 		persisted.RetryCount != 0 ||
 		persisted.TotalTokens == nil || *persisted.TotalTokens != 130 ||
 		persisted.TotalLatencyMS == nil || *persisted.TotalLatencyMS != 240 ||
+		persisted.Reason == nil || *persisted.Reason != "jev_fallback_handoff_human: provider_upstream" ||
 		persisted.LastError == nil || strings.Contains(*persisted.LastError, "sk-or-v1") {
 		t.Fatalf("unexpected persisted turn log: %+v", persisted)
 	}

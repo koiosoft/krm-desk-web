@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -369,6 +371,214 @@ func TestChatRequestRedactsSecretsAndMediaBytes(t *testing.T) {
 	for _, secret := range []string{"sk-or-super-secret-token-value", "secret-header-value", "binary-image-bytes-secret"} {
 		if strings.Contains(formatted, secret) {
 			t.Fatalf("fmt output leaked %q: %s", secret, formatted)
+		}
+	}
+}
+
+type driverRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (fn driverRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return fn(req)
+}
+
+func TestIndependentPrimaryAndDecisionDriversWithoutCrossContamination(t *testing.T) {
+	type capturedCall struct {
+		url          string
+		authHeader   string
+		roleHeader   string
+		primaryOnly  string
+		decisionOnly string
+		payload      map[string]any
+	}
+
+	var (
+		mu            sync.Mutex
+		primaryCalls  []capturedCall
+		decisionCalls []capturedCall
+		primaryCount  atomic.Int32
+		decisionCount atomic.Int32
+	)
+
+	capture := func(r *http.Request) capturedCall {
+		body, _ := io.ReadAll(r.Body)
+		var payload map[string]any
+		_ = json.Unmarshal(body, &payload)
+		return capturedCall{
+			url:          r.URL.String(),
+			authHeader:   r.Header.Get("Authorization"),
+			roleHeader:   r.Header.Get("X-Driver-Role"),
+			primaryOnly:  r.Header.Get("X-Primary-Only"),
+			decisionOnly: r.Header.Get("X-Decision-Only"),
+			payload:      payload,
+		}
+	}
+
+	primaryClient := &http.Client{
+		Timeout: 8 * time.Second,
+		Transport: driverRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			n := primaryCount.Add(1)
+			mu.Lock()
+			primaryCalls = append(primaryCalls, capture(r))
+			mu.Unlock()
+			body := fmt.Sprintf(`{
+				"model": "anthropic/claude-3.5-sonnet",
+				"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "primary-reply-%d"}}],
+				"usage": {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+			}`, n)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+
+	decisionClient := &http.Client{
+		Timeout: 3 * time.Second,
+		Transport: driverRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			n := decisionCount.Add(1)
+			mu.Lock()
+			decisionCalls = append(decisionCalls, capture(r))
+			mu.Unlock()
+			body := fmt.Sprintf(`{
+				"model": "openai/gpt-4o-mini",
+				"choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": "{\"verdict\":\"APPROVE\",\"reason\":\"decision-ok-%d\"}"}}],
+				"usage": {"prompt_tokens": 55, "completion_tokens": 15, "total_tokens": 70}
+			}`, n)
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	}
+
+	reg := NewRegistry()
+	primaryDriver, err := reg.DriverWithClient(DriverOpenAICompatible, primaryClient)
+	if err != nil {
+		t.Fatalf("DriverWithClient(primary) error = %v", err)
+	}
+	decisionDriver, err := reg.DriverWithClient(DriverOpenAICompatible, decisionClient)
+	if err != nil {
+		t.Fatalf("DriverWithClient(decision) error = %v", err)
+	}
+
+	primaryImpl, ok := primaryDriver.(*OpenAICompatibleDriver)
+	if !ok {
+		t.Fatalf("primaryDriver = %T, want *OpenAICompatibleDriver", primaryDriver)
+	}
+	decisionImpl, ok := decisionDriver.(*OpenAICompatibleDriver)
+	if !ok {
+		t.Fatalf("decisionDriver = %T, want *OpenAICompatibleDriver", decisionDriver)
+	}
+	if primaryImpl == decisionImpl {
+		t.Fatal("primary and decision drivers must be distinct instances")
+	}
+	if primaryImpl.httpClient != primaryClient || decisionImpl.httpClient != decisionClient || primaryImpl.httpClient == decisionImpl.httpClient {
+		t.Fatal("primary and decision drivers must retain independent HTTP clients")
+	}
+
+	primaryTemp := 0.5
+	primaryMaxTokens := 512
+	primaryReq := ChatRequest{
+		BaseURL:      "https://primary.example.com/v1",
+		APIKey:       "sk-primary-role-secret",
+		ExtraHeaders: map[string]string{"X-Driver-Role": "primary", "X-Primary-Only": "primary-token"},
+		Model:        "anthropic/claude-3.5-sonnet",
+		SystemPrompt: "Primary assistant instructions",
+		Messages: []ChatMessage{
+			{Role: RoleUser, Content: "Where is my shipment?"},
+		},
+		Temperature: &primaryTemp,
+		MaxTokens:   &primaryMaxTokens,
+	}
+
+	decisionTemp := 0.0
+	decisionMaxTokens := 128
+	decisionReq := ChatRequest{
+		BaseURL:      "https://decision.example.com/v1",
+		APIKey:       "sk-decision-role-secret",
+		ExtraHeaders: map[string]string{"X-Driver-Role": "decision", "X-Decision-Only": "decision-token"},
+		Model:        "openai/gpt-4o-mini",
+		SystemPrompt: "JEV decision supervisor instructions",
+		Messages: []ChatMessage{
+			{Role: RoleUser, Content: "Audit draft reply"},
+		},
+		Temperature: &decisionTemp,
+		MaxTokens:   &decisionMaxTokens,
+		ResponseFormat: &ResponseFormat{
+			Type: ResponseFormatJSONSchema,
+			JSONSchema: map[string]any{
+				"name":   "jev_verdict",
+				"strict": true,
+				"schema": map[string]any{"type": "object"},
+			},
+		},
+	}
+
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			resp, err := primaryDriver.ChatCompletion(ctx, primaryReq)
+			if err != nil {
+				t.Errorf("primaryDriver.ChatCompletion error = %v", err)
+				return
+			}
+			if !strings.HasPrefix(resp.Content, "primary-reply-") || resp.Model != "anthropic/claude-3.5-sonnet" || resp.Usage.TotalTokens != 150 {
+				t.Errorf("unexpected primary ChatResponse: %+v", resp)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			resp, err := decisionDriver.ChatCompletion(ctx, decisionReq)
+			if err != nil {
+				t.Errorf("decisionDriver.ChatCompletion error = %v", err)
+				return
+			}
+			if !strings.Contains(resp.Content, `"verdict":"APPROVE"`) || resp.Model != "openai/gpt-4o-mini" || resp.Usage.TotalTokens != 70 {
+				t.Errorf("unexpected decision ChatResponse: %+v", resp)
+			}
+		}()
+	}
+	wg.Wait()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(primaryCalls) != 4 || len(decisionCalls) != 4 {
+		t.Fatalf("call counts primary=%d decision=%d, want 4 and 4", len(primaryCalls), len(decisionCalls))
+	}
+
+	for i, c := range primaryCalls {
+		if c.url != "https://primary.example.com/v1/chat/completions" {
+			t.Fatalf("primary call %d url = %q, want primary endpoint", i, c.url)
+		}
+		if c.authHeader != "Bearer sk-primary-role-secret" || c.roleHeader != "primary" || c.primaryOnly != "primary-token" || c.decisionOnly != "" {
+			t.Fatalf("primary call %d headers contaminated: %+v", i, c)
+		}
+		if c.payload["model"] != "anthropic/claude-3.5-sonnet" {
+			t.Fatalf("primary call %d model = %v", i, c.payload["model"])
+		}
+		if _, hasRF := c.payload["response_format"]; hasRF {
+			t.Fatalf("primary call %d unexpectedly received response_format: %v", i, c.payload["response_format"])
+		}
+	}
+
+	for i, c := range decisionCalls {
+		if c.url != "https://decision.example.com/v1/chat/completions" {
+			t.Fatalf("decision call %d url = %q, want decision endpoint", i, c.url)
+		}
+		if c.authHeader != "Bearer sk-decision-role-secret" || c.roleHeader != "decision" || c.decisionOnly != "decision-token" || c.primaryOnly != "" {
+			t.Fatalf("decision call %d headers contaminated: %+v", i, c)
+		}
+		if c.payload["model"] != "openai/gpt-4o-mini" {
+			t.Fatalf("decision call %d model = %v", i, c.payload["model"])
+		}
+		rf, _ := c.payload["response_format"].(map[string]any)
+		if rf == nil || rf["type"] != ResponseFormatJSONSchema {
+			t.Fatalf("decision call %d missing json_schema response_format: %v", i, c.payload["response_format"])
 		}
 	}
 }
