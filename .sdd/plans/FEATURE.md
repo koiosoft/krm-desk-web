@@ -1,5 +1,5 @@
 ---
-description: Feature plan — Ciclo A of KRM-Desk: Hardening Sprint 2B-1 close-out plus full multi-tenant integrity hardening (composite composite FKs across the ERD, 23503/R4 verification, sanitization & SSRF hardening, JEV/pretur logic fixes, seeder 25P02 fix, test hygiene). Single plan, 4 blocks, grouped cohesively by module/file.
+description: Feature plan — Ciclo A of KRM-Desk: Hardening Sprint 2B-1 close-out plus full multi-tenant integrity hardening (composite FKs across the ERD, 23503/R4 verification, sanitization & SSRF hardening, JEV/preturn logic fixes, seeder 25P02 fix, test hygiene). Single plan, 4 blocks, grouped cohesively by module/file.
 category: SDD
 run_ui: true
 ---
@@ -188,7 +188,7 @@ flowchart LR
   end
 
   M --> VER
-  RLS --> R4
+  RLS --> TR4
   M --> UI
   SEC --> VER
   LOGIC --> UI
