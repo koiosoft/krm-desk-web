@@ -1,5 +1,3 @@
 ## Specification: TASK007
-Add LLMDriver in llm/driver.go with ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error), replacing the absence of an LLM abstraction.
-Implement Registry in llm/driver.go to resolve drivers by ai_providers.driver, initially 'openai_compatible'; follow the inbox/channel_driver.go registry/factory pattern and allow injectable *http.Client instances.
-Add a typed unknown-driver error in llm/driver.go matching the inbox.ErrUnknownChannel pattern.
-Define ChatRequest and ChatResponse in llm/types.go to carry the history, system prompt, media inputs, model settings, generated content, and usage needed by the primary-generation and supervisor pipeline.
+Change JEVSupervisionResult.ApplyToTurnLog in services/ai_supervisor.go from recomputing away the primary aggregate total to max(primaryPrompt + primaryCompletion, existingPrimaryTotal) + decisionTotalTokens, retaining its public signature.
+Preserve token-breakdown composition in services/ai_supervisor.go while satisfying the required examples: primary total_tokens=900 with prompt/completion 0/0 plus decision total 100 yields 1000; primary breakdown 400+200 plus decision breakdown 80+20 yields 700.

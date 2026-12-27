@@ -1,8 +1,0 @@
-## Specification: TASK015
-Add Tx2 persistence in services/ai_turn_persistence.go to re-check conversation status, ai_paused, and newer inbound messages after generation and supervision and before persisting a response.
-Record discarded_race in services/ai_turn_persistence.go without creating or sending the generated reply when the conversation state changed or a newer inbound message arrived.
-Persist the selected outgoing message and append its ai_turn_logs row atomically in services/ai_turn_persistence.go; include trigger/response references, profile/model references, verdict, retry_count, token and latency values, both credit tiers, sanitized reason, and sanitized last_error.
-Persist zero-token handoff decisions in services/ai_turn_persistence.go by setting ai_paused true, assigning ai_paused_at through date.Now(ctx), storing ai_pause_reason, creating a system note, and optionally creating the configured handoff message.
-Persist zero-token ask_text decisions in services/ai_turn_persistence.go without pausing AI, and use the configured media_ask_text_message.
-Return committed outgoing-message and broadcast work from services/ai_turn_persistence.go for explicit post-transaction execution; do not use db.AfterCommit for critical Redis dispatches.
-Use the defined outcomes sent, handoff_human, ask_text, skipped_preturn, discarded_race, fallback_handoff, and error in services/ai_turn_persistence.go, with append-only telemetry and no raw secrets or provider errors.

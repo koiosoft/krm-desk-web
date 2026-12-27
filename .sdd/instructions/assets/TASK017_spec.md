@@ -1,2 +1,0 @@
-## Specification: TASK017
-Add jobs.ProcessAITurnJob to jobs.All in its existing registry source file, changing it from an unregistered type to a worker-resolvable job using the project's current queue serialization convention.

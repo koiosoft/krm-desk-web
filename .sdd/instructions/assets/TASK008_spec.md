@@ -1,4 +1,3 @@
 ## Specification: TASK008
-Add the anti-SSRF validator in llm/ssrf.go, changing unrestricted provider destinations to production HTTPS-only destinations that reject private, loopback, and link-local IP addresses.
-Validate the actual outbound destination in llm/ssrf.go so DNS resolution and redirect handling cannot bypass the production destination restrictions.
-Provide an explicit test-only override in llm/ssrf.go for httptest.Server, without enabling non-HTTPS or local destinations in production.
+Harden ParseJEVVerdict in services/ai_supervisor.go to reject duplicate keys and uppercase or case-colliding keys instead of accepting encoding/json overwrite or case-insensitive matching behavior; retain ParseJEVVerdict(raw string) (ParsedJEVVerdict, error).
+Route ambiguous inputs to the existing parse-failure and jev_fallback_action path in services/ai_supervisor.go. Reject both {"verdict":"HANDOFF_HUMAN","verdict":"APPROVE"} and {"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}.

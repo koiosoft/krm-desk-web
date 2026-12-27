@@ -1,7 +1,3 @@
 ## Specification: TASK012
-Add Tx1 snapshot and Pre-Turn logic in services/ai_preturn.go; replace immediate generation with a tenant-scoped check for active configuration, conversation state, ai_paused, applicable messaging windows, and newer inbound messages.
-Absorb stale jobs in services/ai_preturn.go when an inbound message has id greater than trigger_message_id or created_at greater than the trigger timestamp; return a no-op result so the job returns nil without an LLM call.
-Apply ai_profiles.media_policy in services/ai_preturn.go before attachment readiness: 'handoff_human' must use zero tokens and request AI pause, a system note, and an optional configured message; 'ask_text' must use zero tokens and leave ai_paused false.
-Guard 'analyze_with_ai' in services/ai_preturn.go with ai_models.supports_vision; fall back to handoff_human with zero tokens when supports_vision is false.
-Wait for attachment readiness only for 'analyze_with_ai' plus supports_vision true in services/ai_preturn.go; do not defer handoff_human or ask_text until download completion.
-Build an immutable history/configuration snapshot in services/ai_preturn.go using history_limit default 20 and date.Now(ctx) for window and coalescence calculations, then close Tx1 before any LLM HTTP request.
+Change lookupKoiosoftTenant in database/seeders/koiosoft_ai_seeder.go to check lookupErr != nil before issuing ALTER TABLE tenants FORCE ROW LEVEL SECURITY. On SQL error, return fmt.Errorf("koiosoft ai seeder: lookup koiosoft tenant: %w", lookupErr), letting transaction rollback restore the temporary RLS alteration instead of masking the cause with 25P02.
+Preserve the sql.ErrNoRows outcome 'koiosoft tenant not found' in database/seeders/koiosoft_ai_seeder.go, and restore FORCE ROW LEVEL SECURITY immediately on successful lookup before continuing the seeder.

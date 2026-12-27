@@ -1,4 +1,3 @@
 ## Specification: TASK003
-Add AIProvider in models/ai_provider.go for the ai_providers fields and relationships, replacing the absence of an AI provider model; keep encrypted_api_key out of HTTP, Inertia, Reverb, and logging serialization.
-Add AIModel in models/ai_model.go for ai_models, including supports_vision default false, credit tiers '1x' and '5x', generation defaults, timeout_ms, active state, and its tenant-scoped provider relationship.
-Use model.Builder[T] and *db.Query through db.Table(...) in models/ai_provider.go and models/ai_model.go; do not introduce model.QueryBuilder.
+Add pointer-receiver LogValue() slog.Value and Format(f fmt.State, verb rune) methods to AIProviderSnapshot, AIModelSnapshot, and AIPreTurnSnapshot in services/ai_preturn.go, replacing default structural logging/formatting with the redaction convention already used by models.AIProvider.
+Exclude EncryptedAPIKey and ExtraHeaders secrets from snapshot formatting in services/ai_preturn.go for %v, %+v, %#v, and slog.Any through both text and JSON handlers; ensure nested snapshots cannot reintroduce those values.
