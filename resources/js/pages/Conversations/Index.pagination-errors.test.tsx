@@ -232,9 +232,7 @@ function serverLink(page: number | null, label: string, active = false): Paginat
 function buildServerLinks(currentPage: number, lastPage: number): PaginationLink[] {
     const links: PaginationLink[] = [];
     links.push(
-        currentPage > 1
-            ? serverLink(currentPage - 1, '&laquo; Previous')
-            : serverLink(null, '&laquo; Previous'),
+        currentPage > 1 ? serverLink(currentPage - 1, '&laquo; Previous') : serverLink(null, '&laquo; Previous'),
     );
     const windowPages = new Set<number>([1, 2, lastPage - 1, lastPage]);
     for (let p = currentPage - 1; p <= currentPage + 1; p += 1) {
@@ -249,11 +247,7 @@ function buildServerLinks(currentPage: number, lastPage: number): PaginationLink
         links.push(serverLink(p, String(p), p === currentPage));
         previous = p;
     }
-    links.push(
-        currentPage < lastPage
-            ? serverLink(currentPage + 1, 'Next &raquo;')
-            : serverLink(null, 'Next &raquo;'),
-    );
+    links.push(currentPage < lastPage ? serverLink(currentPage + 1, 'Next &raquo;') : serverLink(null, 'Next &raquo;'));
     return links;
 }
 
@@ -453,10 +447,7 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         const disabledPrevious = within(nav).getByRole('button', { name: 'Previous' }) as HTMLButtonElement;
         expect(disabledPrevious.disabled).toBe(true);
         expect(disabledPrevious.getAttribute('href')).toBeNull();
-        expectValidPageParam(
-            within(nav).getByRole('link', { name: 'Next' }).getAttribute('href') ?? '',
-            12,
-        );
+        expectValidPageParam(within(nav).getByRole('link', { name: 'Next' }).getAttribute('href') ?? '', 12);
         fireEvent.click(disabledPrevious);
         expect(vi.mocked(router.visit)).not.toHaveBeenCalled();
         unmount();
@@ -469,10 +460,7 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         const disabledNext = within(nav).getByRole('button', { name: 'Next' }) as HTMLButtonElement;
         expect(disabledNext.disabled).toBe(true);
         expect(disabledNext.getAttribute('href')).toBeNull();
-        expectValidPageParam(
-            within(nav).getByRole('link', { name: 'Previous' }).getAttribute('href') ?? '',
-            12,
-        );
+        expectValidPageParam(within(nav).getByRole('link', { name: 'Previous' }).getAttribute('href') ?? '', 12);
         fireEvent.click(disabledNext);
         expect(vi.mocked(router.visit)).not.toHaveBeenCalled();
     });
@@ -502,12 +490,7 @@ const RAW_DANGEROUS_ERRORS: Array<{ name: string; raw: string; fragments: string
             '\tat WhatsAppSender.send (/app/internal/channels/whatsapp.go:214)\n' +
             '\tat runtime.gopanic (/usr/local/go/src/runtime/panic.go:88)\n' +
             'internal trace-id-7731 goroutine 42',
-        fragments: [
-            '/app/internal/channels/whatsapp.go:214',
-            'runtime.gopanic',
-            'panic.go:88',
-            'trace-id-7731',
-        ],
+        fragments: ['/app/internal/channels/whatsapp.go:214', 'runtime.gopanic', 'panic.go:88', 'trace-id-7731'],
     },
     {
         name: 'database credentials and internal host',

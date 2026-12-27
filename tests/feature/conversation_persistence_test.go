@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
@@ -197,11 +198,45 @@ func TestConversationsSchemaConstraintsAndModelPersistence(t *testing.T) {
 		if conv.Status != models.ConversationStatusOpen {
 			return fmt.Errorf("expected default status %q, got %q", models.ConversationStatusOpen, conv.Status)
 		}
+		if conv.AIPaused {
+			return fmt.Errorf("expected default ai_paused false, got true")
+		}
 		if conv.ChannelMetadata.V == nil || len(conv.ChannelMetadata.V) != 0 {
 			return fmt.Errorf("expected default channel_metadata {}, got %#v", conv.ChannelMetadata.V)
 		}
-		if conv.Subject != nil || conv.ExternalThreadID != nil || conv.LastMessageAt != nil {
+		if conv.Subject != nil || conv.ExternalThreadID != nil || conv.LastMessageAt != nil || conv.AIPausedAt != nil || conv.AIPauseReason != nil {
 			return fmt.Errorf("expected nullable fields nil, got %+v", conv)
+		}
+
+		// Verify ai_paused, ai_paused_at, and ai_pause_reason persist and clear via model.Save.
+		pausedAt := time.Date(2026, 12, 26, 19, 0, 0, 0, time.UTC)
+		pauseReason := "escalated_to_human"
+		conv.AIPaused = true
+		conv.AIPausedAt = &pausedAt
+		conv.AIPauseReason = &pauseReason
+		if err := model.Save(txCtx, &conv); err != nil {
+			return fmt.Errorf("save paused conversation: %w", err)
+		}
+		reloadedPaused, err := model.Query[models.Conversation]().WhereEq("id", convID).First(txCtx)
+		if err != nil {
+			return fmt.Errorf("reload paused conversation: %w", err)
+		}
+		if !reloadedPaused.AIPaused || reloadedPaused.AIPausedAt == nil || !reloadedPaused.AIPausedAt.Equal(pausedAt) || reloadedPaused.AIPauseReason == nil || *reloadedPaused.AIPauseReason != pauseReason {
+			return fmt.Errorf("unexpected paused conversation state: %+v", reloadedPaused)
+		}
+
+		reloadedPaused.AIPaused = false
+		reloadedPaused.AIPausedAt = nil
+		reloadedPaused.AIPauseReason = nil
+		if err := model.Save(txCtx, &reloadedPaused); err != nil {
+			return fmt.Errorf("save resumed conversation: %w", err)
+		}
+		reloadedResumed, err := model.Query[models.Conversation]().WhereEq("id", convID).First(txCtx)
+		if err != nil {
+			return fmt.Errorf("reload resumed conversation: %w", err)
+		}
+		if reloadedResumed.AIPaused || reloadedResumed.AIPausedAt != nil || reloadedResumed.AIPauseReason != nil {
+			return fmt.Errorf("expected cleared AI pause fields, got %+v", reloadedResumed)
 		}
 
 		// Valid statuses and metadata round-trip cleanly.

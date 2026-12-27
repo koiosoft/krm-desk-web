@@ -20,4 +20,6 @@ var All = []db.Migration{
 	{Name: "2024_01_01_000110_extend_conversations_for_external_messaging", Run: extendConversationsForExternalMessaging},
 	{Name: "2024_01_01_000120_create_attachments_table", Run: createAttachmentsTable},
 	{Name: "2024_01_01_000130_create_webhook_routing_indexes", Run: createWebhookRoutingIndexes},
+	{Name: "2024_01_01_000140_extend_agents_inboxes_conversations_for_ai", Run: extendAgentsInboxesConversationsForAI},
+	{Name: "2024_01_01_000150_create_ai_tables", Run: createAITables},
 }

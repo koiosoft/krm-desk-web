@@ -108,11 +108,70 @@ func TestInboxesSchemaConstraintsAndModelPersistence(t *testing.T) {
 			if inbox.Category != models.InboxCategoryGeneral {
 				return fmt.Errorf("expected default category %q, got %q", models.InboxCategoryGeneral, inbox.Category)
 			}
+			if inbox.MediaIngestion != models.InboxMediaIngestionStore {
+				return fmt.Errorf("expected default media_ingestion %q, got %q", models.InboxMediaIngestionStore, inbox.MediaIngestion)
+			}
 			if !inbox.IsActive {
 				return fmt.Errorf("expected default is_active true for %s", ch)
 			}
-			if inbox.DeletedAt != nil || inbox.FromAddress != nil || inbox.FromNameTemplate != nil || inbox.ReplyToAddress != nil {
+			if inbox.DeletedAt != nil || inbox.FromAddress != nil || inbox.FromNameTemplate != nil || inbox.ReplyToAddress != nil || inbox.DefaultAIAgentID != nil {
 				return fmt.Errorf("expected nullable fields nil for %s, got %+v", ch, inbox)
+			}
+		}
+
+		// Verify explicit media_ingestion modes and nullable default_ai_agent_id round-trip.
+		aiAgent := models.Agent{
+			TenantID:    tenantID,
+			UUID:        "00000000-0000-4000-8000-000000000701",
+			Kind:        models.AgentKindAI,
+			DisplayName: "Inbox Default AI",
+		}
+		if err := model.Create(txCtx, &aiAgent); err != nil {
+			return fmt.Errorf("create default AI agent: %w", err)
+		}
+
+		for idx, mode := range []string{
+			models.InboxMediaIngestionStore,
+			models.InboxMediaIngestionIgnore,
+			models.InboxMediaIngestionReject,
+		} {
+			inb := models.Inbox{
+				TenantID:         tenantID,
+				UUID:             fmt.Sprintf("00000000-0000-4000-8000-0000000008%02d", idx+1),
+				Name:             "AI Mode " + mode,
+				Channel:          models.InboxChannelWhatsApp,
+				EncryptedConfig:  "enc-ai-" + mode,
+				WebhookSecret:    "sec-ai-" + mode,
+				MediaIngestion:   mode,
+				DefaultAIAgentID: &aiAgent.ID,
+			}
+			if err := model.Create(txCtx, &inb); err != nil {
+				return fmt.Errorf("create inbox with media_ingestion %q: %w", mode, err)
+			}
+
+			loaded, err := model.Query[models.Inbox]().
+				With("default_ai_agent").
+				WhereEq("id", inb.ID).
+				First(txCtx)
+			if err != nil {
+				return fmt.Errorf("load inbox with default_ai_agent (%s): %w", mode, err)
+			}
+			if loaded.MediaIngestion != mode {
+				return fmt.Errorf("loaded MediaIngestion = %q, want %q", loaded.MediaIngestion, mode)
+			}
+			if loaded.DefaultAIAgentID == nil || *loaded.DefaultAIAgentID != aiAgent.ID {
+				return fmt.Errorf("loaded DefaultAIAgentID = %v, want %d", loaded.DefaultAIAgentID, aiAgent.ID)
+			}
+			if loaded.DefaultAIAgent == nil || loaded.DefaultAIAgent.ID != aiAgent.ID {
+				return fmt.Errorf("loaded DefaultAIAgent = %+v, want agent %d", loaded.DefaultAIAgent, aiAgent.ID)
+			}
+
+			queriedAgent, err := loaded.DefaultAIAgentQuery().First(txCtx)
+			if err != nil {
+				return fmt.Errorf("DefaultAIAgentQuery (%s): %w", mode, err)
+			}
+			if queriedAgent.ID != aiAgent.ID {
+				return fmt.Errorf("DefaultAIAgentQuery ID = %d, want %d", queriedAgent.ID, aiAgent.ID)
 			}
 		}
 

@@ -1,9 +1,11 @@
 package jobs
 
 import (
+	"net/http"
 	"time"
 
 	"app/inbox"
+	"app/llm"
 	"app/services"
 )
 
@@ -26,6 +28,24 @@ func WithMediaStorage(storage services.MediaStorage) func() {
 
 	return func() {
 		overrideMediaStorage = prev
+	}
+}
+
+func WithLLMRegistry(reg *llm.Registry) func() {
+	prev := overrideLLMRegistry
+	overrideLLMRegistry = reg
+
+	return func() {
+		overrideLLMRegistry = prev
+	}
+}
+
+func WithLLMHTTPClient(client *http.Client) func() {
+	prev := overrideLLMClient
+	overrideLLMClient = client
+
+	return func() {
+		overrideLLMClient = prev
 	}
 }
 

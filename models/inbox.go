@@ -20,6 +20,10 @@ const (
 	InboxChannelMercadoLibre = "mercadolibre"
 
 	InboxCategoryGeneral = "general"
+
+	InboxMediaIngestionStore  = "store"
+	InboxMediaIngestionIgnore = "ignore"
+	InboxMediaIngestionReject = "reject"
 )
 
 // WhatsAppConfigResponse exposes non-secret WhatsApp configuration identifiers
@@ -47,12 +51,15 @@ type Inbox struct {
 	FromAddress      *string    `json:"from_address" db:"from_address"`
 	FromNameTemplate *string    `json:"from_name_template" db:"from_name_template"`
 	ReplyToAddress   *string    `json:"reply_to_address" db:"reply_to_address"`
+	MediaIngestion   string     `json:"-" db:"media_ingestion,default"`
+	DefaultAIAgentID *int64     `json:"-" db:"default_ai_agent_id"`
 	DeletedAt        *time.Time `json:"deleted_at" db:"deleted_at"`
 	IsActive         bool       `json:"is_active" db:"is_active,default"`
 	CreatedAt        time.Time  `json:"created_at" db:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at" db:"updated_at"`
 
 	WhatsAppConfig *WhatsAppConfigResponse `json:"whatsapp_config,omitzero" db:"-"`
+	DefaultAIAgent *Agent                  `json:"-" model:"belongs_to,foreign_key=default_ai_agent_id"`
 }
 
 func (Inbox) TableName() string {
@@ -61,6 +68,23 @@ func (Inbox) TableName() string {
 
 func (Inbox) RouteKeyName() string {
 	return "uuid"
+}
+
+// IsValidInboxMediaIngestion reports whether mode is a supported inbox media ingestion value.
+func IsValidInboxMediaIngestion(mode string) bool {
+	return mode == InboxMediaIngestionStore ||
+		mode == InboxMediaIngestionIgnore ||
+		mode == InboxMediaIngestionReject
+}
+
+// DefaultAIAgentQuery returns a tenant-scoped model query for this inbox's optional default AI agent.
+func (i Inbox) DefaultAIAgentQuery() *model.Builder[Agent] {
+	q := model.Query[Agent]().WhereEq("tenant_id", i.TenantID)
+	if i.DefaultAIAgentID == nil {
+		return q.WhereNull("id")
+	}
+
+	return q.WhereEq("id", *i.DefaultAIAgentID)
 }
 
 // HasSecret reports whether the inbox has an encrypted webhook_secret configured.

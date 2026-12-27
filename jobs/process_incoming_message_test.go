@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	laravel "go.laravel.com"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
@@ -20,6 +22,7 @@ import (
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/str"
 
 	appconfig "app/config"
 	"app/conversation"
@@ -1365,4 +1368,643 @@ func TestProcessIncomingMessageJobAttachmentConflictSkipsDownloadDispatch(t *tes
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](4)
 	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](4)
+}
+
+func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testing.T) {
+	t.Run("ignore mode skips attachment creation download dispatch and reply", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+		fix := seedIncomingJobTenant(t, ctx, "incoming-wa-ignore", models.InboxChannelWhatsApp)
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.inbox, db.Values{
+				"media_ingestion": models.InboxMediaIngestionIgnore,
+			})
+		}); err != nil {
+			t.Fatalf("set media_ingestion=ignore: %v", err)
+		}
+
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+		queued := queuetest.New(client)
+
+		now := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
+		client.TravelTo(now)
+
+		phone := "15556660001"
+		wamid := "wamid.ignore-1"
+		client.Attempt(jobs.ProcessIncomingMessageJob{
+			TenantID:   fix.tenantID,
+			TenantUUID: fix.tenantUUID,
+			InboxID:    fix.inbox.ID,
+			Contact: services.ContactInput{
+				Name:  "Ignore Sender",
+				Phone: &phone,
+			},
+			ExternalThreadID:  &phone,
+			ExternalMessageID: &wamid,
+			Body:              "[image]",
+			ChannelMetadata: map[string]any{
+				"provider":                 "whatsapp",
+				"message_type":             "image",
+				"whatsapp_media_id":        "wa-ignore-media-1",
+				"whatsapp_media_mime_type": "image/jpeg",
+				"whatsapp_media_filename":  "photo.jpg",
+			},
+		}).AssertSucceeded()
+
+		var (
+			msgs []models.Message
+			atts []models.Attachment
+		)
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			msgs, err = model.Query[models.Message]().WhereEq("tenant_id", fix.tenantID).OrderBy("id").Get(txCtx)
+			if err != nil {
+				return err
+			}
+			atts, err = model.Query[models.Attachment]().WhereEq("tenant_id", fix.tenantID).Get(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("inspect state: %v", err)
+		}
+
+		if len(msgs) != 1 || msgs[0].Direction != models.MessageDirectionInbound || msgs[0].Body != "[image]" {
+			t.Fatalf("unexpected messages: %+v", msgs)
+		}
+		if len(atts) != 0 {
+			t.Fatalf("expected 0 attachments for ignore mode, got %d", len(atts))
+		}
+		queued.AssertNothingPushed()
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+			return ev.MessageUUID == msgs[0].UUID && len(ev.Attachments) == 0
+		})
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	})
+
+	t.Run("reject mode skips attachment creates system reply dispatches SendOutgoingMessageJob deduplicates and rolls back cleanly", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+		fix := seedIncomingJobTenant(t, ctx, "incoming-wa-reject", models.InboxChannelWhatsApp)
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.inbox, db.Values{
+				"media_ingestion": models.InboxMediaIngestionReject,
+			})
+		}); err != nil {
+			t.Fatalf("set media_ingestion=reject: %v", err)
+		}
+
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+		queued := queuetest.New(client)
+
+		now := time.Date(2026, 12, 26, 19, 0, 0, 0, time.UTC)
+		client.TravelTo(now)
+
+		phone := "15556660002"
+		wamid := "wamid.reject-1"
+		job := jobs.ProcessIncomingMessageJob{
+			TenantID:   fix.tenantID,
+			TenantUUID: fix.tenantUUID,
+			InboxID:    fix.inbox.ID,
+			Contact: services.ContactInput{
+				Name:  "Reject Sender",
+				Phone: &phone,
+			},
+			ExternalThreadID:  &phone,
+			ExternalMessageID: &wamid,
+			Body:              "[document]",
+			ChannelMetadata: map[string]any{
+				"provider":                 "whatsapp",
+				"message_type":             "document",
+				"whatsapp_media_id":        "wa-reject-media-1",
+				"whatsapp_media_mime_type": "application/pdf",
+				"whatsapp_media_filename":  "invoice.pdf",
+			},
+		}
+		client.Attempt(job).AssertSucceeded()
+
+		var (
+			msgs []models.Message
+			atts []models.Attachment
+			conv models.Conversation
+		)
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			msgs, err = model.Query[models.Message]().WhereEq("tenant_id", fix.tenantID).OrderBy("id").Get(txCtx)
+			if err != nil {
+				return err
+			}
+			atts, err = model.Query[models.Attachment]().WhereEq("tenant_id", fix.tenantID).Get(txCtx)
+			if err != nil {
+				return err
+			}
+			conv, err = model.Query[models.Conversation]().WhereEq("inbox_id", fix.inbox.ID).First(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("inspect state: %v", err)
+		}
+
+		if len(atts) != 0 {
+			t.Fatalf("expected 0 attachments for reject mode, got %d", len(atts))
+		}
+		if len(msgs) != 2 {
+			t.Fatalf("expected 2 messages (inbound + outbound system rejection), got %d", len(msgs))
+		}
+		inboundMsg, rejectionMsg := msgs[0], msgs[1]
+		if inboundMsg.Direction != models.MessageDirectionInbound {
+			t.Fatalf("msgs[0] direction = %q, want inbound", inboundMsg.Direction)
+		}
+		if rejectionMsg.Direction != models.MessageDirectionOutbound ||
+			rejectionMsg.SenderType != models.MessageSenderTypeSystem ||
+			rejectionMsg.SenderAgentID != nil ||
+			rejectionMsg.DeliveryStatus != models.MessageDeliveryStatusPending ||
+			rejectionMsg.Body != services.DefaultWhatsAppMediaRejectionMessage {
+			t.Fatalf("unexpected rejection message: %+v", rejectionMsg)
+		}
+		if conv.MessagingWindowExpiresAt == nil || !conv.MessagingWindowExpiresAt.Equal(now.Add(24*time.Hour)) {
+			t.Fatalf("messaging_window_expires_at = %v, want %v", conv.MessagingWindowExpiresAt, now.Add(24*time.Hour))
+		}
+
+		queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](0)
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+		queued.AssertPushed(func(pushed queuetest.Job[jobs.SendOutgoingMessageJob]) bool {
+			return pushed.Job.TenantID == fix.tenantID &&
+				pushed.Job.TenantUUID == fix.tenantUUID &&
+				pushed.Job.MessageID == rejectionMsg.ID
+		})
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+
+		// Duplicate wamid must not emit a second rejection message or job.
+		client.Attempt(job).AssertSucceeded()
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+
+		// Outer transaction rollback must not commit inbound/rejection messages or dispatch SendOutgoingMessageJob.
+		err := db.Transaction(ctx, func(txCtx context.Context) error {
+			rollbackWamid := "wamid.reject-rollback"
+			if err := (jobs.ProcessIncomingMessageJob{
+				TenantID:   fix.tenantID,
+				TenantUUID: fix.tenantUUID,
+				InboxID:    fix.inbox.ID,
+				Contact: services.ContactInput{
+					Name:  "Rollback Reject",
+					Phone: new("15556660099"),
+				},
+				ExternalThreadID:  new("15556660099"),
+				ExternalMessageID: &rollbackWamid,
+				Body:              "[image]",
+				ChannelMetadata: map[string]any{
+					"provider":          "whatsapp",
+					"message_type":      "image",
+					"whatsapp_media_id": "wa-reject-rollback",
+				},
+			}).Handle(txCtx); err != nil {
+				return err
+			}
+			return errors.New("abort outer transaction")
+		})
+		if err == nil {
+			t.Fatal("expected rollback error")
+		}
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	})
+
+	t.Run("reject mode delivers rejection message via SendOutgoingMessageJob on database queue", func(t *testing.T) {
+		appKey := crypt.GenerateKey(crypt.AES256CBC)
+		client := tests.New(t,
+			laraveltest.Env(map[string]string{"APP_KEY": appKey}),
+			laraveltest.Queue("database"),
+		)
+		ctx := client.Context()
+		fix := seedIncomingJobTenant(t, ctx, "incoming-wa-reject-e2e", models.InboxChannelWhatsApp)
+
+		encCfg, err := inbox.EncryptConfig(ctx, inbox.Config{
+			"phone_number_id": "11223399",
+			"access_token":    "EAA-reject-e2e-token",
+			"verify_token":    "reject-verify-token",
+			"api_version":     "v21.0",
+		})
+		if err != nil {
+			t.Fatalf("EncryptConfig: %v", err)
+		}
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.inbox, db.Values{
+				"encrypted_config": encCfg,
+				"media_ingestion":  models.InboxMediaIngestionReject,
+			})
+		}); err != nil {
+			t.Fatalf("update inbox: %v", err)
+		}
+
+		var sentBodies []string
+		reg := inbox.NewRegistry()
+		if err := reg.Register(stubTestDriver{
+			channel: models.InboxChannelWhatsApp,
+			sendFn: func(_ context.Context, msg inbox.OutboundMessage) (inbox.SendResult, error) {
+				sentBodies = append(sentBodies, msg.Message.Body)
+				extID := "wamid.out-reject-1"
+				return inbox.SendResult{
+					Channel:           models.InboxChannelWhatsApp,
+					ExternalMessageID: &extID,
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("register stub driver: %v", err)
+		}
+		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		phone := "15556660003"
+		wamid := "wamid.reject-e2e-1"
+		if _, err := queue.Dispatch(ctx, jobs.ProcessIncomingMessageJob{
+			TenantID:   fix.tenantID,
+			TenantUUID: fix.tenantUUID,
+			InboxID:    fix.inbox.ID,
+			Contact: services.ContactInput{
+				Name:  "Reject E2E",
+				Phone: &phone,
+			},
+			ExternalThreadID:  &phone,
+			ExternalMessageID: &wamid,
+			Body:              "[audio]",
+			ChannelMetadata: map[string]any{
+				"provider":          "whatsapp",
+				"message_type":      "audio",
+				"whatsapp_media_id": "wa-reject-e2e-1",
+			},
+		}); err != nil {
+			t.Fatalf("dispatch ProcessIncomingMessageJob: %v", err)
+		}
+
+		client.Command("queue:work --stop-when-empty").AssertSuccessful()
+		client.AssertDatabaseCount("jobs", 0)
+
+		if len(sentBodies) != 1 || sentBodies[0] != services.DefaultWhatsAppMediaRejectionMessage {
+			t.Fatalf("sentBodies = %#v, want [%q]", sentBodies, services.DefaultWhatsAppMediaRejectionMessage)
+		}
+
+		var (
+			attCount int
+			outMsg   models.Message
+		)
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			attCount, err = model.Query[models.Attachment]().WhereEq("tenant_id", fix.tenantID).Count(txCtx)
+			if err != nil {
+				return err
+			}
+			outMsg, err = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenantID).
+				WhereEq("direction", models.MessageDirectionOutbound).
+				First(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("inspect db: %v", err)
+		}
+
+		if attCount != 0 {
+			t.Fatalf("attCount = %d, want 0", attCount)
+		}
+		if outMsg.DeliveryStatus != models.MessageDeliveryStatusSent || outMsg.ExternalMessageID == nil || *outMsg.ExternalMessageID != "wamid.out-reject-1" {
+			t.Fatalf("unexpected delivered rejection message: %+v", outMsg)
+		}
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	})
+}
+
+type selectiveFailQueueDriver struct {
+	match  string
+	err    error
+	pushes []string
+}
+
+func (d *selectiveFailQueueDriver) Push(_ context.Context, _ string, payload []byte, _ time.Duration) error {
+	var envelope struct {
+		Job string `json:"job"`
+	}
+	_ = json.Unmarshal(payload, &envelope)
+	d.pushes = append(d.pushes, envelope.Job)
+	if d.match == "" || strings.Contains(string(payload), d.match) {
+		return d.err
+	}
+	return nil
+}
+
+func (*selectiveFailQueueDriver) Reserve(context.Context, []string) (queue.Reserved, error) {
+	return nil, nil
+}
+
+func (*selectiveFailQueueDriver) Clear(context.Context, string) (int64, error) {
+	return 0, nil
+}
+
+func TestProcessIncomingMessageJobDispatchesAITurnAfterCommitWithCoalesceDelay(t *testing.T) {
+	t.Run("enqueues ProcessAITurnJob with effective delay and date.Now, deduplicates, and respects eligibility", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "incoming-ai-dispatch")
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.assignedConfig, db.Values{
+				"overrides": db.NewJSON(map[string]any{"coalesce_window_ms": 2500}),
+			}); err != nil {
+				return err
+			}
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": fix.assignedAIAgent.ID,
+			})
+		}); err != nil {
+			t.Fatalf("configure assigned AI override: %v", err)
+		}
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		frozenNow := time.Date(2026, 12, 26, 21, 0, 0, 0, time.UTC)
+		client.TravelTo(frozenNow)
+
+		wamid := "wamid.ai-eligible-1"
+		job := jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    fix.conversation.ID,
+			ExternalMessageID: &wamid,
+			Body:              "Need help with my order",
+		}
+		client.Attempt(job).AssertSucceeded()
+
+		var createdMsg models.Message
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			createdMsg, err = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenantID).
+				WhereEq("external_message_id", wamid).
+				First(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("load inbound message: %v", err)
+		}
+
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+		queued.AssertPushed(func(pushed queuetest.Job[jobs.ProcessAITurnJob]) bool {
+			return pushed.Delay == 2500*time.Millisecond &&
+				pushed.Job.TenantID == fix.tenantID &&
+				pushed.Job.TenantUUID == fix.tenantUUID &&
+				pushed.Job.ConversationID == fix.conversation.ID &&
+				pushed.Job.ConversationUUID == fix.conversation.UUID &&
+				pushed.Job.TriggerMessageID == createdMsg.ID &&
+				pushed.Job.EnqueuedAt.Equal(frozenNow)
+		})
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+
+		// Duplicate wamid must not enqueue a second AI turn.
+		client.Attempt(job).AssertSucceeded()
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+
+		// Paused AI conversation must not enqueue an AI turn.
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"ai_paused": true,
+			})
+		}); err != nil {
+			t.Fatalf("pause AI: %v", err)
+		}
+		pausedWamid := "wamid.ai-paused-2"
+		client.Attempt(jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    fix.conversation.ID,
+			ExternalMessageID: &pausedWamid,
+			Body:              "Paused message",
+		}).AssertSucceeded()
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+
+		// Conversation assigned to a human agent must not enqueue an AI turn.
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			humanUserID, err := db.SelectOne[int64](txCtx, `
+				INSERT INTO users (name, email, password, created_at, updated_at)
+				VALUES ('Human Tester', 'human-ai-test@example.test', 'hash', NOW(), NOW())
+				RETURNING id
+			`)
+			if err != nil {
+				return err
+			}
+			if _, err := db.Exec(txCtx, `
+				INSERT INTO tenant_users (tenant_id, user_id, role, availability, created_at, updated_at)
+				VALUES (?, ?, 'agent', 'online', NOW(), NOW())
+			`, fix.tenantID, humanUserID); err != nil {
+				return err
+			}
+			human := models.Agent{
+				TenantID:    fix.tenantID,
+				UUID:        str.UUID7(),
+				Kind:        models.AgentKindHuman,
+				UserID:      &humanUserID,
+				DisplayName: "Human Agent",
+				IsActive:    true,
+			}
+			if err := model.Create(txCtx, &human); err != nil {
+				return err
+			}
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"ai_paused":         false,
+				"assigned_agent_id": human.ID,
+			})
+		}); err != nil {
+			t.Fatalf("assign human agent: %v", err)
+		}
+		humanWamid := "wamid.ai-human-3"
+		client.Attempt(jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    fix.conversation.ID,
+			ExternalMessageID: &humanWamid,
+			Body:              "Human handled message",
+		}).AssertSucceeded()
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+
+		// Outer transaction rollback must not enqueue ProcessAITurnJob.
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": nil,
+				"ai_paused":         false,
+			})
+		}); err != nil {
+			t.Fatalf("restore default AI eligibility: %v", err)
+		}
+		rollbackErr := db.Transaction(ctx, func(txCtx context.Context) error {
+			rbWamid := "wamid.ai-rollback-4"
+			if err := (jobs.ProcessIncomingMessageJob{
+				TenantID:          fix.tenantID,
+				TenantUUID:        fix.tenantUUID,
+				InboxID:           fix.inbox.ID,
+				ConversationID:    fix.conversation.ID,
+				ExternalMessageID: &rbWamid,
+				Body:              "Should rollback",
+			}).Handle(txCtx); err != nil {
+				return err
+			}
+			return errors.New("abort outer transaction")
+		})
+		if rollbackErr == nil {
+			t.Fatal("expected outer transaction rollback error")
+		}
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+	})
+
+	t.Run("layer 1 media ingestion store ignore reject interaction with AI turn dispatch", func(t *testing.T) {
+		for _, mode := range []string{
+			models.InboxMediaIngestionStore,
+			models.InboxMediaIngestionIgnore,
+			models.InboxMediaIngestionReject,
+		} {
+			t.Run(mode, func(t *testing.T) {
+				client := newAIJobTestClient(t)
+				ctx := client.Context()
+				fix := seedAIJobFixture(t, ctx, "incoming-ai-media-"+mode)
+
+				if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+					return model.Update(txCtx, &fix.inbox, db.Values{
+						"media_ingestion": mode,
+					})
+				}); err != nil {
+					t.Fatalf("set media_ingestion=%s: %v", mode, err)
+				}
+
+				queued := queuetest.New(client)
+				frozenNow := time.Date(2026, 12, 26, 21, 30, 0, 0, time.UTC)
+				client.TravelTo(frozenNow)
+
+				mediaWamid := "wamid.ai-media-" + mode
+				client.Attempt(jobs.ProcessIncomingMessageJob{
+					TenantID:          fix.tenantID,
+					TenantUUID:        fix.tenantUUID,
+					InboxID:           fix.inbox.ID,
+					ConversationID:    fix.conversation.ID,
+					ExternalMessageID: &mediaWamid,
+					Body:              "[image]",
+					ChannelMetadata: map[string]any{
+						"provider":                 "whatsapp",
+						"message_type":             "image",
+						"whatsapp_media_id":        "wa-ai-media-" + mode,
+						"whatsapp_media_mime_type": "image/jpeg",
+						"whatsapp_media_filename":  "photo.jpg",
+					},
+				}).AssertSucceeded()
+
+				switch mode {
+				case models.InboxMediaIngestionStore:
+					queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
+					queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](0)
+					queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+				case models.InboxMediaIngestionIgnore:
+					queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](0)
+					queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](0)
+					queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+				case models.InboxMediaIngestionReject:
+					queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](0)
+					queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+					queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
+
+					// Text-only inbound on a reject inbox still enqueues AI turn work.
+					textWamid := "wamid.ai-text-on-reject"
+					client.Attempt(jobs.ProcessIncomingMessageJob{
+						TenantID:          fix.tenantID,
+						TenantUUID:        fix.tenantUUID,
+						InboxID:           fix.inbox.ID,
+						ConversationID:    fix.conversation.ID,
+						ExternalMessageID: &textWamid,
+						Body:              "Plain text question",
+					}).AssertSucceeded()
+					queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+					queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+				}
+			})
+		}
+	})
+}
+
+func TestProcessIncomingMessageJobReturnsQueueDispatchErrorsDirectlyAfterCommit(t *testing.T) {
+	sentinelErr := errors.New("redis queue unavailable")
+	driver := &selectiveFailQueueDriver{
+		match: "ProcessAITurnJob",
+		err:   sentinelErr,
+	}
+
+	client := newAIJobTestClient(t,
+		laraveltest.OptionFunc(func(_ testing.TB, opts *laravel.Options) {
+			opts.QueueConnections = map[string]queue.Connection{
+				"failing-redis": {Driver: driver, Queue: "default"},
+			}
+		}),
+		laraveltest.Queue("failing-redis"),
+	)
+	ctx := client.Context()
+	fix := seedAIJobFixture(t, ctx, "incoming-ai-redis-err")
+
+	wamid := "wamid.ai-redis-err-1"
+	err := (jobs.ProcessIncomingMessageJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxID:           fix.inbox.ID,
+		ConversationID:    fix.conversation.ID,
+		ExternalMessageID: &wamid,
+		Body:              "[image]",
+		ChannelMetadata: map[string]any{
+			"provider":                 "whatsapp",
+			"message_type":             "image",
+			"whatsapp_media_id":        "wa-ai-redis-err-1",
+			"whatsapp_media_mime_type": "image/jpeg",
+			"whatsapp_media_filename":  "photo.jpg",
+		},
+	}).Handle(ctx)
+	if !errors.Is(err, sentinelErr) {
+		t.Fatalf("ProcessIncomingMessageJob.Handle error = %v, want %v", err, sentinelErr)
+	}
+	if len(driver.pushes) != 3 {
+		t.Fatalf("queue driver pushes = %v, want 3 pushes ending in ProcessAITurnJob", driver.pushes)
+	}
+	if !strings.Contains(driver.pushes[len(driver.pushes)-1], "ProcessAITurnJob") {
+		t.Fatalf("last pushed job = %q, want ProcessAITurnJob (pushes=%v)", driver.pushes[len(driver.pushes)-1], driver.pushes)
+	}
+
+	// Inbound message and pending attachment were already committed before the post-commit dispatch failure.
+	var (
+		msgCount int
+		attCount int
+	)
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var qErr error
+		msgCount, qErr = model.Query[models.Message]().
+			WhereEq("tenant_id", fix.tenantID).
+			WhereEq("external_message_id", wamid).
+			Count(txCtx)
+		if qErr != nil {
+			return qErr
+		}
+		attCount, qErr = model.Query[models.Attachment]().
+			WhereEq("tenant_id", fix.tenantID).
+			Count(txCtx)
+		return qErr
+	}); err != nil {
+		t.Fatalf("inspect committed rows: %v", err)
+	}
+	if msgCount != 1 || attCount != 1 {
+		t.Fatalf("committed rows msg=%d att=%d, want 1/1", msgCount, attCount)
+	}
 }

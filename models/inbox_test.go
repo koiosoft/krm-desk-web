@@ -69,7 +69,7 @@ func TestInboxSafeJSONSerializationNeverExposesSecretsOrInternalIDs(t *testing.T
 		t.Fatalf("json.Unmarshal error = %v", err)
 	}
 
-	for _, forbidden := range []string{"id", "tenant_id", "encrypted_config", "webhook_secret", "access_token", "verify_token", "app_secret", "whatsapp_config"} {
+	for _, forbidden := range []string{"id", "tenant_id", "encrypted_config", "webhook_secret", "access_token", "verify_token", "app_secret", "whatsapp_config", "media_ingestion", "default_ai_agent_id", "default_ai_agent"} {
 		if _, exists := decoded[forbidden]; exists {
 			t.Fatalf("forbidden field %q exposed in serialized Inbox: %s", forbidden, raw)
 		}
@@ -238,5 +238,69 @@ func TestInboxSafeWhatsAppConfigResponse(t *testing.T) {
 	corrupt.EncryptedConfig = "not-valid-ciphertext"
 	if _, err := corrupt.SafeWhatsAppConfig(rotatedCtx); err == nil {
 		t.Fatal("SafeWhatsAppConfig(corrupt) = nil, want error")
+	}
+}
+
+func TestInboxAIAnchorsStayInternalInJSONSerialization(t *testing.T) {
+	if models.InboxMediaIngestionStore != "store" ||
+		models.InboxMediaIngestionIgnore != "ignore" ||
+		models.InboxMediaIngestionReject != "reject" {
+		t.Fatal("unexpected InboxMediaIngestion constants")
+	}
+	if !models.IsValidInboxMediaIngestion(models.InboxMediaIngestionStore) ||
+		!models.IsValidInboxMediaIngestion(models.InboxMediaIngestionIgnore) ||
+		!models.IsValidInboxMediaIngestion(models.InboxMediaIngestionReject) ||
+		models.IsValidInboxMediaIngestion("archive") {
+		t.Fatal("unexpected IsValidInboxMediaIngestion result")
+	}
+
+	now := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
+	defaultAgentID := int64(501)
+	userID := int64(77)
+	in := models.Inbox{
+		ID:               42,
+		TenantID:         99,
+		UUID:             "00000000-0000-4000-8000-000000000789",
+		Name:             "AI Support",
+		Channel:          models.InboxChannelWhatsApp,
+		Category:         models.InboxCategoryGeneral,
+		MediaIngestion:   models.InboxMediaIngestionReject,
+		DefaultAIAgentID: &defaultAgentID,
+		IsActive:         true,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+		DefaultAIAgent: &models.Agent{
+			ID:          defaultAgentID,
+			TenantID:    99,
+			UUID:        "00000000-0000-4000-8000-000000000790",
+			Kind:        models.AgentKindAI,
+			UserID:      &userID,
+			DisplayName: "Hidden AI Agent",
+			IsActive:    true,
+		},
+	}
+
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatalf("json.Marshal(Inbox) error = %v", err)
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal error = %v", err)
+	}
+
+	for _, forbidden := range []string{
+		"id",
+		"tenant_id",
+		"encrypted_config",
+		"webhook_secret",
+		"media_ingestion",
+		"default_ai_agent_id",
+		"default_ai_agent",
+	} {
+		if _, exists := decoded[forbidden]; exists {
+			t.Fatalf("forbidden/internal field %q exposed in serialized Inbox: %s", forbidden, raw)
+		}
 	}
 }

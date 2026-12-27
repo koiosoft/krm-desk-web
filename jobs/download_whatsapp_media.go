@@ -100,10 +100,29 @@ func (j DownloadWhatsAppMediaJob) Handle(ctx context.Context) error {
 		resolvedInboxUUID = inboxUUID
 	}
 
+	callerInTx := db.InTransaction(persistCtx)
+
+	var (
+		committed  bool
+		updatedEv  *conversation.AttachmentUpdated
+		aiTurnPlan *aiTurnDispatchPlan
+	)
+
 	err = (services.TenantContext{}).WithTenantOnlyTx(persistCtx, j.TenantID, func(txCtx context.Context) error {
 		now := date.Now(txCtx)
+		var (
+			affected  int64
+			updateErr error
+			status    string
+			mimeType  string
+			sizeBytes int64
+		)
+
 		if downloadErr != nil {
-			affected, updateErr := db.Table("attachments").
+			status = models.AttachmentStatusFailed
+			mimeType = target.att.MimeType
+			sizeBytes = target.att.SizeBytes
+			affected, updateErr = db.Table("attachments").
 				WhereEq("tenant_id", j.TenantID).
 				WhereEq("id", target.att.ID).
 				WhereEq("status", models.AttachmentStatusPending).
@@ -115,70 +134,71 @@ func (j DownloadWhatsAppMediaJob) Handle(ctx context.Context) error {
 			if updateErr != nil {
 				return fmt.Errorf("download whatsapp media: mark attachment failed: %w", updateErr)
 			}
-			if affected == 0 || resolvedInboxUUID == "" {
+			if affected == 0 {
 				return nil
 			}
+		} else {
+			status = models.AttachmentStatusReady
+			mimeType = stored.mimeType
+			sizeBytes = stored.sizeBytes
+			affected, updateErr = db.Table("attachments").
+				WhereEq("tenant_id", j.TenantID).
+				WhereEq("id", target.att.ID).
+				WhereEq("status", models.AttachmentStatusPending).
+				Update(txCtx, db.Values{
+					"storage_disk": stored.disk,
+					"storage_path": stored.path,
+					"mime_type":    stored.mimeType,
+					"size_bytes":   stored.sizeBytes,
+					"status":       models.AttachmentStatusReady,
+					"last_error":   nil,
+					"updated_at":   now,
+				})
+			if updateErr != nil {
+				return fmt.Errorf("download whatsapp media: mark attachment ready: %w", updateErr)
+			}
+			if affected == 0 {
+				// Lost the attachment update race: another download already claimed this
+				// pending row, so remove the file just written to avoid an orphan.
+				if stored.storage != nil && stored.path != "" {
+					_ = stored.storage.Delete(context.WithoutCancel(ctx), stored.path)
+				}
 
-			updated := conversation.AttachmentUpdated{
+				return nil
+			}
+		}
+
+		if resolvedInboxUUID != "" {
+			ev := conversation.AttachmentUpdated{
 				TenantUUID:       tenantUUID,
 				ConversationUUID: target.conv.UUID,
 				InboxUUID:        resolvedInboxUUID,
 				MessageUUID:      target.msg.UUID,
 				AttachmentUUID:   target.att.UUID,
 				OriginalFilename: target.att.OriginalFilename,
-				MimeType:         target.att.MimeType,
-				SizeBytes:        target.att.SizeBytes,
+				MimeType:         mimeType,
+				SizeBytes:        sizeBytes,
 				ExternalMediaID:  target.att.ExternalMediaID,
-				Status:           models.AttachmentStatusFailed,
+				Status:           status,
 				UpdatedAt:        now,
 			}
+			updatedEv = &ev
+		}
+
+		plan, aiErr := resolveDownloadAITurnPlan(txCtx, j.TenantID, tenantUUID, target)
+		if aiErr != nil {
+			return aiErr
+		}
+		aiTurnPlan = plan
+		committed = true
+
+		if callerInTx {
 			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-				return publishAttachmentUpdated(afterCtx, updated)
+				return dispatchDownloadPostCommit(afterCtx, updatedEv, aiTurnPlan)
 			})
 		}
 
-		affected, updateErr := db.Table("attachments").
-			WhereEq("tenant_id", j.TenantID).
-			WhereEq("id", target.att.ID).
-			WhereEq("status", models.AttachmentStatusPending).
-			Update(txCtx, db.Values{
-				"storage_disk": stored.disk,
-				"storage_path": stored.path,
-				"mime_type":    stored.mimeType,
-				"size_bytes":   stored.sizeBytes,
-				"status":       models.AttachmentStatusReady,
-				"last_error":   nil,
-				"updated_at":   now,
-			})
-		if updateErr != nil {
-			return fmt.Errorf("download whatsapp media: mark attachment ready: %w", updateErr)
-		}
-		if affected == 0 {
-			// Lost the attachment update race: another download already claimed this
-			// pending row, so remove the file just written to avoid an orphan.
-			if stored.storage != nil && stored.path != "" {
-				_ = stored.storage.Delete(context.WithoutCancel(ctx), stored.path)
-			}
-
-			return nil
-		}
-
-		updated := conversation.AttachmentUpdated{
-			TenantUUID:       tenantUUID,
-			ConversationUUID: target.conv.UUID,
-			InboxUUID:        resolvedInboxUUID,
-			MessageUUID:      target.msg.UUID,
-			AttachmentUUID:   target.att.UUID,
-			OriginalFilename: target.att.OriginalFilename,
-			MimeType:         stored.mimeType,
-			SizeBytes:        stored.sizeBytes,
-			ExternalMediaID:  target.att.ExternalMediaID,
-			Status:           models.AttachmentStatusReady,
-			UpdatedAt:        now,
-		}
-		return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-			return publishAttachmentUpdated(afterCtx, updated)
-		})
+		return nil
 	})
 	if err != nil {
 		if downloadErr == nil && stored.storage != nil && stored.path != "" {
@@ -187,8 +207,115 @@ func (j DownloadWhatsAppMediaJob) Handle(ctx context.Context) error {
 		return err
 	}
 
+	if committed && !callerInTx {
+		if dispatchErr := dispatchDownloadPostCommit(persistCtx, updatedEv, aiTurnPlan); dispatchErr != nil {
+			return dispatchErr
+		}
+	}
+
 	if downloadErr != nil {
 		return queue.Fail(errors.New(sanitizedErr))
+	}
+
+	return nil
+}
+
+func resolveDownloadAITurnPlan(
+	txCtx context.Context,
+	tenantID int64,
+	tenantUUID string,
+	target downloadTarget,
+) (*aiTurnDispatchPlan, error) {
+	aiCfg, eligible, err := services.ResolveEligibleAITurnConfig(txCtx, tenantID, target.conv.ID)
+	if err != nil {
+		return nil, err
+	}
+	if !eligible {
+		return nil, nil
+	}
+	if aiCfg.EffectiveMediaPolicy != models.AIProfileMediaPolicyAnalyzeWithAI || !aiCfg.PrimaryModel.SupportsVision {
+		return nil, nil
+	}
+
+	triggerMessageID, inCurrentTurn, err := resolveCurrentTurnTriggerMessageID(txCtx, tenantID, target.conv.ID, target.msg)
+	if err != nil {
+		return nil, err
+	}
+	if !inCurrentTurn {
+		return nil, nil
+	}
+
+	return &aiTurnDispatchPlan{
+		input: services.AITurnDispatchInput{
+			TenantID:         tenantID,
+			TenantUUID:       tenantUUID,
+			ConversationID:   target.conv.ID,
+			ConversationUUID: target.conv.UUID,
+			TriggerMessageID: triggerMessageID,
+		},
+		cfg: aiCfg,
+	}, nil
+}
+
+func resolveCurrentTurnTriggerMessageID(
+	txCtx context.Context,
+	tenantID int64,
+	conversationID int64,
+	attachmentMsg models.Message,
+) (int64, bool, error) {
+	hasNewerOutbound, err := db.SelectOne[bool](txCtx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM messages
+			WHERE tenant_id = ?
+			  AND conversation_id = ?
+			  AND direction = ?
+			  AND (id > ? OR created_at > ?)
+		)
+	`, tenantID, conversationID, models.MessageDirectionOutbound, attachmentMsg.ID, attachmentMsg.CreatedAt)
+	if err != nil {
+		return 0, false, fmt.Errorf("download whatsapp media: check newer outbound messages: %w", err)
+	}
+	if hasNewerOutbound {
+		return 0, false, nil
+	}
+
+	latestInbound, err := model.Query[models.Message]().
+		WhereEq("tenant_id", tenantID).
+		WhereEq("conversation_id", conversationID).
+		WhereEq("direction", models.MessageDirectionInbound).
+		OrderByDesc("created_at").
+		OrderByDesc("id").
+		First(txCtx)
+	if err != nil {
+		if db.IsNotFound(err) {
+			return attachmentMsg.ID, true, nil
+		}
+		return 0, false, fmt.Errorf("download whatsapp media: load latest inbound message: %w", err)
+	}
+
+	if latestInbound.ID > 0 {
+		return latestInbound.ID, true, nil
+	}
+
+	return attachmentMsg.ID, true, nil
+}
+
+func dispatchDownloadPostCommit(
+	ctx context.Context,
+	updated *conversation.AttachmentUpdated,
+	aiTurnPlan *aiTurnDispatchPlan,
+) error {
+	if updated != nil {
+		if err := publishAttachmentUpdated(ctx, *updated); err != nil {
+			return err
+		}
+	}
+
+	if aiTurnPlan != nil {
+		if _, err := services.DispatchAITurn(ctx, aiTurnPlan.input, aiTurnPlan.cfg, buildProcessAITurnJob); err != nil {
+			return err
+		}
 	}
 
 	return nil

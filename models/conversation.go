@@ -36,6 +36,9 @@ type Conversation struct {
 	ChannelMetadata          db.JSON[map[string]any] `json:"channel_metadata" db:"channel_metadata,default"`
 	MessagingWindowExpiresAt *time.Time              `json:"messaging_window_expires_at" db:"messaging_window_expires_at"`
 	LastMessageAt            *time.Time              `json:"last_message_at" db:"last_message_at"`
+	AIPaused                 bool                    `json:"-" db:"ai_paused,default"`
+	AIPausedAt               *time.Time              `json:"-" db:"ai_paused_at"`
+	AIPauseReason            *string                 `json:"-" db:"ai_pause_reason"`
 	CreatedAt                time.Time               `json:"created_at" db:"created_at"`
 	UpdatedAt                time.Time               `json:"updated_at" db:"updated_at"`
 

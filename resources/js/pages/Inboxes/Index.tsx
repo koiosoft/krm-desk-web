@@ -297,8 +297,7 @@ export default function InboxesIndex({ active_tenant: activeTenant, inboxes = []
 
     const form = useForm<InboxFormState>(INITIAL_FORM_STATE);
     const activeFilter = getActiveFilter(url);
-    const activeEditingInbox =
-        editingInbox ? (inboxes.find((item) => item.uuid === editingInbox.uuid) ?? null) : null;
+    const activeEditingInbox = editingInbox ? (inboxes.find((item) => item.uuid === editingInbox.uuid) ?? null) : null;
     const isEditing = activeEditingInbox !== null;
     const visibleRevealedSecret =
         revealedWebhookSecret !== null && revealedWebhookSecret !== dismissedSecret ? revealedWebhookSecret : null;

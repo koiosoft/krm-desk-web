@@ -3,8 +3,10 @@ package conversations_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"go.laravel.com/hash"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/queuetest"
 	"go.laravel.com/routing"
 	"go.laravel.com/str"
@@ -308,6 +311,8 @@ func TestSimulateInboundEnvironmentGating(t *testing.T) {
 			fix := seedActionsFixture(t, client, "act-unit-allow-"+envName, "unit-allow-"+envName+"@example.test", true, true)
 			grantActionPrivileges(t, client.Context())
 			queued := queuetest.New(client)
+			dispatched := eventtest.New(client)
+			broadcasts := broadcasttest.New(client)
 
 			res := client.WithoutRedirects().
 				ActingAs(&fix.user).
@@ -317,12 +322,25 @@ func TestSimulateInboundEnvironmentGating(t *testing.T) {
 				})
 			res.AssertStatus(http.StatusAccepted)
 
-			queued.AssertPushedTimes[jobs.ProcessIncomingMessageJob](1)
-			queued.AssertPushed(func(job queuetest.Job[jobs.ProcessIncomingMessageJob]) bool {
-				return job.Job.TenantID == fix.tenant.ID &&
-					job.Job.ConversationID == fix.conv.ID &&
-					job.Job.Body == "Allowed in "+envName
-			})
+			queued.AssertNothingPushed()
+			dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+			broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+
+			var msgs []models.Message
+			if err := (services.TenantContext{}).WithTenantTx(client.Context(), fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+				var qErr error
+				msgs, qErr = model.Query[models.Message]().
+					WhereEq("tenant_id", fix.tenant.ID).
+					WhereEq("conversation_id", fix.conv.ID).
+					OrderBy("id").
+					Get(txCtx)
+				return qErr
+			}); err != nil {
+				t.Fatalf("load simulated message: %v", err)
+			}
+			if len(msgs) != 1 || msgs[0].Body != "Allowed in "+envName {
+				t.Fatalf("expected 1 persisted message with body %q, got %+v", "Allowed in "+envName, msgs)
+			}
 		})
 	}
 }
@@ -443,5 +461,383 @@ func TestTypingSuppressesEventsWithoutActiveHumanAgent(t *testing.T) {
 			ev.AgentKind == models.AgentKindHuman &&
 			ev.IsTyping &&
 			ev.SentAt.Equal(now)
+	})
+}
+
+type failingAITurnQueueDriver struct {
+	match string
+	err   error
+	count int
+}
+
+func (d *failingAITurnQueueDriver) Push(_ context.Context, _ string, payload []byte, _ time.Duration) error {
+	if strings.Contains(string(payload), d.match) {
+		d.count++
+		return d.err
+	}
+	return nil
+}
+
+func (d *failingAITurnQueueDriver) Reserve(context.Context, []string) (queue.Reserved, error) {
+	return nil, nil
+}
+
+func (d *failingAITurnQueueDriver) Clear(context.Context, string) (int64, error) {
+	return 0, nil
+}
+
+func seedSimulateInboundAIRuntime(
+	t *testing.T,
+	ctx context.Context,
+	fix actionsFixture,
+	coalesceOverrideMS int,
+	assignOnInbox bool,
+	assignOnConv bool,
+) models.Agent {
+	t.Helper()
+
+	var aiAgent models.Agent
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		provider := models.AIProvider{
+			TenantID: fix.tenant.ID,
+			Name:     "Simulate Provider",
+			BaseURL:  "https://api.example.com/v1",
+			IsActive: true,
+		}
+		if err := model.Create(txCtx, &provider); err != nil {
+			return err
+		}
+
+		aiModel := models.AIModel{
+			TenantID:     fix.tenant.ID,
+			AIProviderID: provider.ID,
+			Name:         "Simulate Model",
+			ModelSlug:    "openai/gpt-4o-mini",
+			IsActive:     true,
+		}
+		if err := model.Create(txCtx, &aiModel); err != nil {
+			return err
+		}
+
+		profile := models.AIProfile{
+			TenantID:         fix.tenant.ID,
+			Name:             "Simulate Profile",
+			PrimaryModelID:   aiModel.ID,
+			CoalesceWindowMS: models.AIProfileDefaultCoalesceWindowMS,
+			MediaPolicy:      models.AIProfileMediaPolicyHandoffHuman,
+			IsActive:         true,
+		}
+		if err := model.Create(txCtx, &profile); err != nil {
+			return err
+		}
+
+		aiAgent = models.Agent{
+			TenantID:    fix.tenant.ID,
+			UUID:        str.UUID7(),
+			Kind:        models.AgentKindAI,
+			DisplayName: "Simulate AI Agent",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &aiAgent); err != nil {
+			return err
+		}
+
+		cfg := models.AgentAIConfig{
+			TenantID:    fix.tenant.ID,
+			AgentID:     aiAgent.ID,
+			AIProfileID: profile.ID,
+			Overrides:   db.NewJSON(map[string]any{"coalesce_window_ms": coalesceOverrideMS}),
+		}
+		if err := model.Create(txCtx, &cfg); err != nil {
+			return err
+		}
+
+		if assignOnInbox {
+			if err := model.Update(txCtx, &fix.inbox, db.Values{
+				"default_ai_agent_id": aiAgent.ID,
+			}); err != nil {
+				return err
+			}
+		}
+		if assignOnConv {
+			if err := model.Update(txCtx, &fix.conv, db.Values{
+				"assigned_agent_id": aiAgent.ID,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed simulate inbound AI runtime: %v", err)
+	}
+
+	return aiAgent
+}
+
+func grantActionAIPrivileges(t *testing.T, ctx context.Context) {
+	t.Helper()
+
+	grantActionPrivileges(t, ctx)
+	if _, err := db.Exec(ctx, "GRANT SELECT ON agent_ai_configs, ai_profiles, ai_models, ai_providers TO krm_app"); err != nil {
+		t.Fatalf("grant AI select privileges to krm_app: %v", err)
+	}
+}
+
+func TestSimulateInboundDispatchesAITurnAfterCommitAndPropagatesQueueErrors(t *testing.T) {
+	t.Run("dispatches delayed ProcessAITurnJob after commit deduplicates and skips ineligible conversations", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "act-sim-ai", "sim-ai@example.test", true, true)
+		seedSimulateInboundAIRuntime(t, ctx, fix, 3200, true, false)
+		grantActionAIPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		frozenNow := time.Date(2026, 12, 26, 22, 0, 0, 0, time.UTC)
+		client.TravelTo(frozenNow)
+
+		authed := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID})
+
+		extID := "sim-ext-1"
+		res := authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+			"body":                "Customer asks about order status",
+			"external_message_id": extID,
+		})
+		res.AssertStatus(http.StatusAccepted)
+
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+			t.Fatalf("unmarshal simulate-inbound response: %v", err)
+		}
+		if len(payload) != 2 || payload["queued"] != true || payload["conversation_uuid"] != fix.conv.UUID {
+			t.Fatalf("unexpected simulate-inbound response contract: %#v", payload)
+		}
+
+		var createdMsg models.Message
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			var qErr error
+			createdMsg, qErr = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("external_message_id", extID).
+				First(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("load simulated message: %v", err)
+		}
+
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+		queued.AssertPushed(func(job queuetest.Job[jobs.ProcessAITurnJob]) bool {
+			return job.Delay == 3200*time.Millisecond &&
+				job.Job.TenantID == fix.tenant.ID &&
+				job.Job.TenantUUID == fix.tenant.UUID &&
+				job.Job.ConversationID == fix.conv.ID &&
+				job.Job.ConversationUUID == fix.conv.UUID &&
+				job.Job.TriggerMessageID == createdMsg.ID &&
+				job.Job.EnqueuedAt.Equal(frozenNow)
+		})
+
+		// Duplicate external_message_id must not create another message or enqueue another AI turn.
+		authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+			"body":                "Duplicate delivery",
+			"external_message_id": extID,
+		}).AssertStatus(http.StatusAccepted)
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+
+		// Paused AI conversation persists the simulated message without enqueueing an AI turn.
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{"ai_paused": true})
+		}); err != nil {
+			t.Fatalf("pause conversation AI: %v", err)
+		}
+		authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+			"body": "Paused message",
+		}).AssertStatus(http.StatusAccepted)
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+
+		// Human-assigned conversation persists the simulated message without enqueueing an AI turn.
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{
+				"ai_paused":         false,
+				"assigned_agent_id": fix.humanAgent.ID,
+			})
+		}); err != nil {
+			t.Fatalf("assign human agent: %v", err)
+		}
+		authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+			"body": "Human handled message",
+		}).AssertStatus(http.StatusAccepted)
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](3)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+	})
+
+	t.Run("propagates ProcessAITurnJob queue dispatch errors after commit", func(t *testing.T) {
+		sentinelErr := errors.New("simulated redis unavailable")
+		driver := &failingAITurnQueueDriver{
+			match: "ProcessAITurnJob",
+			err:   sentinelErr,
+		}
+
+		client := tests.New(t,
+			laraveltest.OptionFunc(func(_ testing.TB, opts *laravel.Options) {
+				opts.QueueConnections = map[string]queue.Connection{
+					"failing-sim-queue": {Driver: driver, Queue: "default"},
+				}
+			}),
+			laraveltest.Queue("failing-sim-queue"),
+		)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "act-sim-ai-fail", "sim-ai-fail@example.test", true, true)
+		seedSimulateInboundAIRuntime(t, ctx, fix, 1500, false, true)
+		grantActionAIPrivileges(t, ctx)
+
+		res := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body": "Should commit message then propagate 500",
+			})
+		res.AssertStatus(http.StatusInternalServerError)
+
+		if driver.count != 1 {
+			t.Fatalf("failing queue driver ProcessAITurnJob attempts = %d, want 1", driver.count)
+		}
+
+		var msgCount int
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			var qErr error
+			msgCount, qErr = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("conversation_id", fix.conv.ID).
+				Count(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("count committed messages: %v", err)
+		}
+		if msgCount != 1 {
+			t.Fatalf("committed messages = %d, want 1", msgCount)
+		}
+	})
+}
+
+func TestSimulateInboundRejectsSoftDeletedInboxAndRollsBackOnDatabaseError(t *testing.T) {
+	t.Run("soft-deleted inbox returns 422 and enqueues no ProcessAITurnJob", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "act-sim-del-inbox", "sim-del-inbox@example.test", true, true)
+		seedSimulateInboundAIRuntime(t, ctx, fix, 2000, true, false)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.inbox, db.Values{"deleted_at": time.Now()})
+		}); err != nil {
+			t.Fatalf("soft-delete inbox: %v", err)
+		}
+		grantActionAIPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		res := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body": "Inbound to deleted inbox",
+			})
+		res.AssertStatus(http.StatusUnprocessableEntity)
+
+		queued.AssertNothingPushed()
+		dispatched.AssertNotDispatched[conversation.MessageReceived]()
+		broadcasts.AssertNothingBroadcasted()
+
+		var msgCount int
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			var qErr error
+			msgCount, qErr = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("conversation_id", fix.conv.ID).
+				Count(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("count messages: %v", err)
+		}
+		if msgCount != 0 {
+			t.Fatalf("persisted messages = %d, want 0", msgCount)
+		}
+	})
+
+	t.Run("database error inside WithTenantTx rolls back message write and enqueues no ProcessAITurnJob", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "act-sim-tx-rollback", "sim-tx-rollback@example.test", true, true)
+		seedSimulateInboundAIRuntime(t, ctx, fix, 2000, true, false)
+		grantActionAIPrivileges(t, ctx)
+
+		// Revoke SELECT on agent_ai_configs so insertSimulatedInboundMessage and
+		// updateSimulatedConversationOnInbound succeed, then ResolveEligibleAITurnConfig
+		// fails inside WithTenantTx before commit.
+		if _, err := db.Exec(ctx, "RESET ROLE"); err != nil {
+			t.Fatalf("RESET ROLE: %v", err)
+		}
+		if _, err := db.Exec(ctx, "REVOKE SELECT ON agent_ai_configs FROM krm_app"); err != nil {
+			t.Fatalf("REVOKE SELECT ON agent_ai_configs: %v", err)
+		}
+		if _, err := db.Exec(ctx, "SET LOCAL ROLE krm_app"); err != nil {
+			t.Fatalf("SET LOCAL ROLE krm_app: %v", err)
+		}
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		res := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body": "Should roll back before commit",
+			})
+		res.AssertStatus(http.StatusInternalServerError)
+
+		queued.AssertNothingPushed()
+		dispatched.AssertNotDispatched[conversation.MessageReceived]()
+		broadcasts.AssertNothingBroadcasted()
+
+		var (
+			msgCount    int
+			updatedConv models.Conversation
+		)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			var qErr error
+			msgCount, qErr = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("conversation_id", fix.conv.ID).
+				Count(txCtx)
+			if qErr != nil {
+				return qErr
+			}
+			updatedConv, qErr = model.Query[models.Conversation]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("id", fix.conv.ID).
+				First(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("inspect rolled-back state: %v", err)
+		}
+		if msgCount != 0 {
+			t.Fatalf("committed messages = %d, want 0", msgCount)
+		}
+		if updatedConv.LastMessageAt != nil {
+			t.Fatalf("expected conversation last_message_at to remain nil after rollback, got %v", *updatedConv.LastMessageAt)
+		}
 	})
 }

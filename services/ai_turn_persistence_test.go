@@ -1,0 +1,1257 @@
+package services_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"go.laravel.com/db"
+	"go.laravel.com/eventtest"
+	"go.laravel.com/model"
+	"go.laravel.com/str"
+
+	"app/conversation"
+	"app/llm"
+	"app/models"
+	"app/services"
+	"app/tests"
+)
+
+func TestPersistAITurnGuardsAndPostCommitGuards(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	invalidCases := []struct {
+		name  string
+		ctx   context.Context
+		input services.AITurnPersistenceInput
+	}{
+		{
+			name: "nil context",
+			ctx:  nil,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				Outcome:        models.AITurnLogOutcomeError,
+			},
+		},
+		{
+			name: "missing tenant_id",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				Outcome:        models.AITurnLogOutcomeError,
+			},
+		},
+		{
+			name: "missing tenant_uuid",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				ConversationID: 2,
+				Outcome:        models.AITurnLogOutcomeError,
+			},
+		},
+		{
+			name: "missing conversation_id",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:   1,
+				TenantUUID: str.UUID7(),
+				Outcome:    models.AITurnLogOutcomeError,
+			},
+		},
+		{
+			name: "invalid retry_count",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				RetryCount:     2,
+				Outcome:        models.AITurnLogOutcomeError,
+			},
+		},
+		{
+			name: "invalid outcome",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				Outcome:        "unknown_outcome",
+			},
+		},
+		{
+			name: "empty response text for sent",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				Outcome:        models.AITurnLogOutcomeSent,
+				ResponseText:   "   ",
+			},
+		},
+		{
+			name: "incomplete JEV regenerate action",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				JEVTurn: &services.JEVTurnResult{
+					Action: services.SupervisorActionRegenerate,
+				},
+			},
+		},
+		{
+			name: "preturn proceed without generation",
+			ctx:  ctx,
+			input: services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				PreTurn: &services.AIPreTurnResult{
+					Decision: services.AIPreTurnDecisionProceed,
+				},
+			},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := services.PersistAITurn(tc.ctx, tc.input); err == nil {
+				t.Fatalf("expected error for %s", tc.name)
+			}
+		})
+	}
+
+	t.Run("rejects active database transaction on PersistAITurn and ExecuteAITurnPostCommitWork", func(t *testing.T) {
+		err := db.Transaction(ctx, func(txCtx context.Context) error {
+			_, persistErr := services.PersistAITurn(txCtx, services.AITurnPersistenceInput{
+				TenantID:       1,
+				TenantUUID:     str.UUID7(),
+				ConversationID: 2,
+				Outcome:        models.AITurnLogOutcomeError,
+			})
+			if !errors.Is(persistErr, services.ErrPersistenceInsideTransaction) {
+				t.Fatalf("PersistAITurn error = %v, want ErrPersistenceInsideTransaction", persistErr)
+			}
+
+			execErr := services.ExecuteAITurnPostCommitWork(txCtx, services.AITurnPostCommitWork{}, services.AITurnPostCommitDispatchers{})
+			if !errors.Is(execErr, services.ErrPersistenceInsideTransaction) {
+				t.Fatalf("ExecuteAITurnPostCommitWork error = %v, want ErrPersistenceInsideTransaction", execErr)
+			}
+
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("transaction wrapper: %v", err)
+		}
+	})
+
+	t.Run("requires DispatchOutgoingMessage when OutgoingMessage is present", func(t *testing.T) {
+		err := services.ExecuteAITurnPostCommitWork(ctx, services.AITurnPostCommitWork{
+			OutgoingMessage: &services.CommittedOutgoingMessage{
+				TenantID:   1,
+				TenantUUID: str.UUID7(),
+				MessageID:  10,
+			},
+		}, services.AITurnPostCommitDispatchers{})
+		if err == nil {
+			t.Fatal("expected error when DispatchOutgoingMessage is nil")
+		}
+	})
+}
+
+func TestPersistAITurnSentWithFullTelemetryAndExplicitPostCommit(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	fix := seedAITurnFixture(t, ctx, "persist-sent")
+	setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+	// Assign the JEV-enabled AI agent to the conversation.
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &fix.conversation, db.Values{
+			"assigned_agent_id": fix.assignedAIAgent.ID,
+		})
+	}); err != nil {
+		t.Fatalf("assign jev agent: %v", err)
+	}
+
+	preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+		TenantID:         fix.tenantID,
+		TenantUUID:       fix.tenantUUID,
+		ConversationID:   fix.conversation.ID,
+		ConversationUUID: fix.conversation.UUID,
+		TriggerMessageID: fix.triggerMessageID,
+	})
+	if err != nil {
+		t.Fatalf("EvaluateAIPreTurn: %v", err)
+	}
+	if preTurn.Decision != services.AIPreTurnDecisionProceed || preTurn.Snapshot == nil {
+		t.Fatalf("expected proceed snapshot, got %+v", preTurn)
+	}
+
+	t1 := t0.Add(2 * time.Second)
+	client.TravelTo(t1)
+
+	verdict := services.JEVVerdictClarify
+	reason := "Clarified order timeframe; raw secret sk-or-supersecret123456 redacted."
+	genResult := services.PrimaryGenerationResult{
+		PrimaryModelID:    fix.primaryModel.ID,
+		PrimaryModelUUID:  fix.primaryModel.UUID,
+		PrimaryCreditTier: models.AIModelCreditTier5x,
+		Content:           "Initial draft response.",
+		Usage: llm.TokenUsage{
+			PromptTokens:     120,
+			CompletionTokens: 45,
+			TotalTokens:      165,
+		},
+		LatencyMS:  410,
+		RetryCount: 1,
+	}
+	jevTurn := services.JEVTurnResult{
+		FinalGeneration: genResult,
+		Supervision: services.JEVSupervisionResult{
+			JEVEnabled:         true,
+			Bypassed:           false,
+			Action:             services.SupervisorActionSendFused,
+			TurnLogOutcome:     models.AITurnLogOutcomeSent,
+			Verdict:            &verdict,
+			ResponseText:       "Your order arrives tomorrow between 9am and 12pm.",
+			DecisionModelID:    fix.decisionModel.ID,
+			DecisionModelUUID:  fix.decisionModel.UUID,
+			DecisionCreditTier: models.AIModelCreditTier1x,
+			Usage: llm.TokenUsage{
+				PromptTokens:     80,
+				CompletionTokens: 25,
+				TotalTokens:      105,
+			},
+			LatencyMS:  190,
+			RetryCount: 1,
+			Reason:     &reason,
+		},
+		RegenerationCount:      1,
+		RetryCount:             1,
+		Action:                 services.SupervisorActionSendFused,
+		TurnLogOutcome:         models.AITurnLogOutcomeSent,
+		ResponseText:           "Your order arrives tomorrow between 9am and 12pm.",
+		TotalPrimaryUsage:      llm.TokenUsage{PromptTokens: 240, CompletionTokens: 90, TotalTokens: 330},
+		TotalPrimaryLatencyMS:  820,
+		TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 150, CompletionTokens: 40, TotalTokens: 190},
+		TotalDecisionLatencyMS: 380,
+		Reason:                 &reason,
+	}
+
+	persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+		PreTurn:    &preTurn,
+		Generation: &genResult,
+		JEVTurn:    &jevTurn,
+	})
+	if err != nil {
+		t.Fatalf("PersistAITurn: %v", err)
+	}
+
+	if persisted.Outcome != models.AITurnLogOutcomeSent ||
+		persisted.DiscardedRace ||
+		persisted.AIPaused ||
+		persisted.OutgoingMessage == nil ||
+		persisted.SystemNote != nil {
+		t.Fatalf("unexpected persisted result: %+v", persisted)
+	}
+	if !persisted.PostCommit.HasWork() ||
+		persisted.PostCommit.OutgoingMessage == nil ||
+		persisted.PostCommit.SystemNote != nil ||
+		persisted.PostCommit.ConversationUpdated != nil {
+		t.Fatalf("unexpected post-commit work: %+v", persisted.PostCommit)
+	}
+
+	// Verify DB state inside a fresh read transaction.
+	conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+	if conv.AIPaused || conv.LastMessageAt == nil || !conv.LastMessageAt.Equal(t1) {
+		t.Fatalf("conversation state = (ai_paused=%t, last_message_at=%v), want (false, %v)", conv.AIPaused, conv.LastMessageAt, t1)
+	}
+
+	var (
+		outMsg  models.Message
+		turnLog models.AITurnLog
+	)
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var loadErr error
+		outMsg, loadErr = model.Query[models.Message]().
+			WhereEq("tenant_id", fix.tenantID).
+			WhereEq("id", persisted.OutgoingMessage.ID).
+			First(txCtx)
+		if loadErr != nil {
+			return loadErr
+		}
+		turnLog, loadErr = model.Query[models.AITurnLog]().
+			WhereEq("tenant_id", fix.tenantID).
+			WhereEq("id", persisted.TurnLog.ID).
+			First(txCtx)
+		return loadErr
+	}); err != nil {
+		t.Fatalf("reload message and turn log: %v", err)
+	}
+
+	if outMsg.Direction != models.MessageDirectionOutbound ||
+		outMsg.SenderType != models.MessageSenderTypeAgent ||
+		outMsg.SenderAgentID == nil || *outMsg.SenderAgentID != fix.assignedAIAgent.ID ||
+		outMsg.DeliveryStatus != models.MessageDeliveryStatusPending ||
+		outMsg.Body != "Your order arrives tomorrow between 9am and 12pm." {
+		t.Fatalf("unexpected outgoing message: %+v", outMsg)
+	}
+
+	if turnLog.Outcome != models.AITurnLogOutcomeSent ||
+		turnLog.TriggerMessageID == nil || *turnLog.TriggerMessageID != fix.triggerMessageID ||
+		turnLog.ResponseMessageID == nil || *turnLog.ResponseMessageID != outMsg.ID ||
+		turnLog.AgentID == nil || *turnLog.AgentID != fix.assignedAIAgent.ID ||
+		turnLog.AIProfileID == nil || *turnLog.AIProfileID != fix.jevProfile.ID ||
+		turnLog.PrimaryModelID == nil || *turnLog.PrimaryModelID != fix.primaryModel.ID ||
+		turnLog.DecisionModelID == nil || *turnLog.DecisionModelID != fix.decisionModel.ID ||
+		turnLog.JEVVerdict == nil || *turnLog.JEVVerdict != string(services.JEVVerdictClarify) ||
+		turnLog.RetryCount != 1 ||
+		turnLog.PrimaryPromptTokens == nil || *turnLog.PrimaryPromptTokens != 240 ||
+		turnLog.PrimaryCompletionTokens == nil || *turnLog.PrimaryCompletionTokens != 90 ||
+		turnLog.DecisionPromptTokens == nil || *turnLog.DecisionPromptTokens != 150 ||
+		turnLog.DecisionCompletionTokens == nil || *turnLog.DecisionCompletionTokens != 40 ||
+		turnLog.TotalTokens == nil || *turnLog.TotalTokens != 520 ||
+		turnLog.PrimaryLatencyMS == nil || *turnLog.PrimaryLatencyMS != 820 ||
+		turnLog.DecisionLatencyMS == nil || *turnLog.DecisionLatencyMS != 380 ||
+		turnLog.TotalLatencyMS == nil || *turnLog.TotalLatencyMS != 1200 ||
+		turnLog.PrimaryCreditTier == nil || *turnLog.PrimaryCreditTier != models.AIModelCreditTier5x ||
+		turnLog.DecisionCreditTier == nil || *turnLog.DecisionCreditTier != models.AIModelCreditTier1x {
+		t.Fatalf("unexpected turn log fields: %+v", turnLog)
+	}
+	if turnLog.Reason == nil || strings.Contains(*turnLog.Reason, "sk-or-supersecret123456") || !strings.Contains(*turnLog.Reason, "[REDACTED]") {
+		t.Fatalf("expected sanitized reason, got %v", turnLog.Reason)
+	}
+
+	// Verify append-only enforcement on ai_turn_logs.
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &turnLog, db.Values{"outcome": models.AITurnLogOutcomeError})
+	}); !errors.Is(err, models.ErrAITurnLogImmutable) {
+		t.Fatalf("expected ErrAITurnLogImmutable on update, got %v", err)
+	}
+
+	// Verify explicit post-commit execution and Redis error propagation.
+	var dispatched []services.CommittedOutgoingMessage
+	if err := services.ExecuteAITurnPostCommitWork(ctx, persisted.PostCommit, services.AITurnPostCommitDispatchers{
+		DispatchOutgoingMessage: func(_ context.Context, msg services.CommittedOutgoingMessage) error {
+			dispatched = append(dispatched, msg)
+			return nil
+		},
+	}); err != nil {
+		t.Fatalf("ExecuteAITurnPostCommitWork: %v", err)
+	}
+	if len(dispatched) != 1 || dispatched[0].MessageID != outMsg.ID || dispatched[0].TenantUUID != fix.tenantUUID {
+		t.Fatalf("unexpected dispatched outgoing messages: %+v", dispatched)
+	}
+
+	redisErr := errors.New("redis unavailable")
+	if err := services.ExecuteAITurnPostCommitWork(ctx, persisted.PostCommit, services.AITurnPostCommitDispatchers{
+		DispatchOutgoingMessage: func(_ context.Context, _ services.CommittedOutgoingMessage) error {
+			return redisErr
+		},
+	}); !errors.Is(err, redisErr) {
+		t.Fatalf("expected redisErr propagation, got %v", err)
+	}
+}
+
+func TestPersistAITurnRaceDetectionAndDiscardedRace(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 26, 16, 15, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	raceCases := []struct {
+		name           string
+		mutateBetween  func(t *testing.T, txCtx context.Context, fix aiTurnTestFixture)
+		wantRaceReason string
+	}{
+		{
+			name: "conversation resolved between Tx1 and Tx2",
+			mutateBetween: func(_ *testing.T, txCtx context.Context, fix aiTurnTestFixture) {
+				if err := model.Update(txCtx, &fix.conversation, db.Values{
+					"status": models.ConversationStatusResolved,
+				}); err != nil {
+					t.Fatalf("resolve conversation: %v", err)
+				}
+			},
+			wantRaceReason: services.RaceReasonConversationNotOpen,
+		},
+		{
+			name: "ai_paused enabled between Tx1 and Tx2",
+			mutateBetween: func(_ *testing.T, txCtx context.Context, fix aiTurnTestFixture) {
+				if err := model.Update(txCtx, &fix.conversation, db.Values{
+					"ai_paused": true,
+				}); err != nil {
+					t.Fatalf("pause ai: %v", err)
+				}
+			},
+			wantRaceReason: services.RaceReasonAIPaused,
+		},
+		{
+			name: "newer inbound message arrived between Tx1 and Tx2",
+			mutateBetween: func(_ *testing.T, txCtx context.Context, fix aiTurnTestFixture) {
+				newer := models.Message{
+					TenantID:       fix.tenantID,
+					UUID:           str.UUID7(),
+					ConversationID: fix.conversation.ID,
+					Direction:      models.MessageDirectionInbound,
+					SenderType:     models.MessageSenderTypeContact,
+					Body:           "Wait, ignore that, new question!",
+					DeliveryStatus: models.MessageDeliveryStatusSent,
+				}
+				if err := model.Create(txCtx, &newer); err != nil {
+					t.Fatalf("insert newer inbound: %v", err)
+				}
+			},
+			wantRaceReason: services.RaceReasonNewerInboundMessage,
+		},
+	}
+
+	for i, tc := range raceCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fix := seedAITurnFixture(t, ctx, "persist-race-"+string(rune('a'+i)))
+			setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+			if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+				return model.Update(txCtx, &fix.conversation, db.Values{
+					"assigned_agent_id": fix.assignedAIAgent.ID,
+				})
+			}); err != nil {
+				t.Fatalf("assign jev agent: %v", err)
+			}
+
+			preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+				TenantID:         fix.tenantID,
+				TenantUUID:       fix.tenantUUID,
+				ConversationID:   fix.conversation.ID,
+				ConversationUUID: fix.conversation.UUID,
+				TriggerMessageID: fix.triggerMessageID,
+			})
+			if err != nil {
+				t.Fatalf("EvaluateAIPreTurn: %v", err)
+			}
+
+			if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+				tc.mutateBetween(t, txCtx, fix)
+				return nil
+			}); err != nil {
+				t.Fatalf("mutate between Tx1 and Tx2: %v", err)
+			}
+
+			verdict := services.JEVVerdictApprove
+			genRes := services.PrimaryGenerationResult{
+				PrimaryModelID:    fix.primaryModel.ID,
+				PrimaryModelUUID:  fix.primaryModel.UUID,
+				PrimaryCreditTier: models.AIModelCreditTier5x,
+				Content:           "Generated answer that must not be sent.",
+				Usage:             llm.TokenUsage{PromptTokens: 50, CompletionTokens: 20, TotalTokens: 70},
+				LatencyMS:         200,
+			}
+			jevTurn := services.JEVTurnResult{
+				FinalGeneration: genRes,
+				Supervision: services.JEVSupervisionResult{
+					JEVEnabled:         true,
+					Action:             services.SupervisorActionSendGenerated,
+					TurnLogOutcome:     models.AITurnLogOutcomeSent,
+					Verdict:            &verdict,
+					ResponseText:       genRes.Content,
+					DecisionModelID:    fix.decisionModel.ID,
+					DecisionCreditTier: models.AIModelCreditTier1x,
+					Usage:              llm.TokenUsage{PromptTokens: 30, CompletionTokens: 10, TotalTokens: 40},
+					LatencyMS:          90,
+				},
+				Action:                 services.SupervisorActionSendGenerated,
+				TurnLogOutcome:         models.AITurnLogOutcomeSent,
+				ResponseText:           genRes.Content,
+				TotalPrimaryUsage:      genRes.Usage,
+				TotalPrimaryLatencyMS:  200,
+				TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 30, CompletionTokens: 10, TotalTokens: 40},
+				TotalDecisionLatencyMS: 90,
+			}
+
+			persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+				PreTurn:    &preTurn,
+				Generation: &genRes,
+				JEVTurn:    &jevTurn,
+			})
+			if err != nil {
+				t.Fatalf("PersistAITurn: %v", err)
+			}
+
+			if persisted.Outcome != models.AITurnLogOutcomeDiscardedRace ||
+				!persisted.DiscardedRace ||
+				persisted.RaceReason != tc.wantRaceReason ||
+				persisted.OutgoingMessage != nil ||
+				persisted.SystemNote != nil ||
+				persisted.PostCommit.HasWork() {
+				t.Fatalf("unexpected discarded_race result: %+v", persisted)
+			}
+
+			var outboundCount int
+			if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+				var err error
+				outboundCount, err = model.Query[models.Message]().
+					WhereEq("tenant_id", fix.tenantID).
+					WhereEq("conversation_id", fix.conversation.ID).
+					WhereEq("direction", models.MessageDirectionOutbound).
+					Count(txCtx)
+				return err
+			}); err != nil {
+				t.Fatalf("count outbound messages: %v", err)
+			}
+			if outboundCount != 0 {
+				t.Fatalf("expected 0 outbound messages on discarded_race, got %d", outboundCount)
+			}
+
+			// Spent tokens/latencies and verdict must still be logged on discarded_race.
+			if persisted.TurnLog.ResponseMessageID != nil ||
+				persisted.TurnLog.Outcome != models.AITurnLogOutcomeDiscardedRace ||
+				persisted.TurnLog.JEVVerdict == nil || *persisted.TurnLog.JEVVerdict != string(services.JEVVerdictApprove) ||
+				persisted.TurnLog.TotalTokens == nil || *persisted.TurnLog.TotalTokens != 110 ||
+				persisted.TurnLog.TotalLatencyMS == nil || *persisted.TurnLog.TotalLatencyMS != 290 ||
+				persisted.TurnLog.PrimaryCreditTier == nil || *persisted.TurnLog.PrimaryCreditTier != models.AIModelCreditTier5x ||
+				persisted.TurnLog.DecisionCreditTier == nil || *persisted.TurnLog.DecisionCreditTier != models.AIModelCreditTier1x ||
+				persisted.TurnLog.Reason == nil || *persisted.TurnLog.Reason != tc.wantRaceReason {
+				t.Fatalf("unexpected discarded_race turn log: %+v", persisted.TurnLog)
+			}
+		})
+	}
+
+	t.Run("non-inbound internal note between Tx1 and Tx2 does not trigger discarded_race", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-non-inbound-ok")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			note := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInternalNote,
+				SenderType:     models.MessageSenderTypeSystem,
+				Body:           "Internal status note",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+			}
+			return model.Create(txCtx, &note)
+		}); err != nil {
+			t.Fatalf("insert internal note: %v", err)
+		}
+
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier1x,
+			Content:           "Safe to send reply.",
+			Usage:             llm.TokenUsage{PromptTokens: 10, CompletionTokens: 5, TotalTokens: 15},
+			LatencyMS:         50,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Generation: &genRes,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+		if persisted.Outcome != models.AITurnLogOutcomeSent || persisted.DiscardedRace || persisted.OutgoingMessage == nil {
+			t.Fatalf("expected sent without false race, got %+v", persisted)
+		}
+	})
+
+	t.Run("serializes against concurrent conversation row lock and discards after lock release", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-concurrent-lock")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		locked := make(chan struct{})
+		release := make(chan struct{})
+		txDone := make(chan error, 1)
+
+		go func() {
+			txDone <- (services.TenantContext{}).WithTenantOnlyTx(db.Concurrent(ctx), fix.tenantID, func(txCtx context.Context) error {
+				var id int64
+				if err := db.SelectOneInto(txCtx, &id, `
+					SELECT id FROM conversations WHERE tenant_id = ? AND id = ? FOR UPDATE
+				`, fix.tenantID, fix.conversation.ID); err != nil {
+					return err
+				}
+				close(locked)
+				<-release
+
+				newer := models.Message{
+					TenantID:       fix.tenantID,
+					UUID:           str.UUID7(),
+					ConversationID: fix.conversation.ID,
+					Direction:      models.MessageDirectionInbound,
+					SenderType:     models.MessageSenderTypeContact,
+					Body:           "Concurrent inbound message",
+					DeliveryStatus: models.MessageDeliveryStatusSent,
+				}
+				return model.Create(txCtx, &newer)
+			})
+		}()
+
+		<-locked
+
+		persistDone := make(chan struct {
+			res services.AITurnPersistenceResult
+			err error
+		}, 1)
+		go func() {
+			genRes := services.PrimaryGenerationResult{
+				PrimaryModelID:    fix.primaryModel.ID,
+				PrimaryModelUUID:  fix.primaryModel.UUID,
+				PrimaryCreditTier: models.AIModelCreditTier1x,
+				Content:           "Concurrent draft reply",
+				Usage:             llm.TokenUsage{PromptTokens: 12, CompletionTokens: 8, TotalTokens: 20},
+				LatencyMS:         75,
+			}
+			res, persistErr := services.PersistAITurn(db.Concurrent(ctx), services.AITurnPersistenceInput{
+				PreTurn:    &preTurn,
+				Generation: &genRes,
+			})
+			persistDone <- struct {
+				res services.AITurnPersistenceResult
+				err error
+			}{res: res, err: persistErr}
+		}()
+
+		// Confirm PersistAITurn blocks on the conversation FOR UPDATE lock before release.
+		select {
+		case early := <-persistDone:
+			t.Fatalf("expected PersistAITurn to wait on FOR UPDATE lock, finished early: %+v (err=%v)", early.res, early.err)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-txDone; err != nil {
+			t.Fatalf("concurrent lock tx: %v", err)
+		}
+
+		got := <-persistDone
+		if got.err != nil {
+			t.Fatalf("PersistAITurn after lock release: %v", got.err)
+		}
+		if got.res.Outcome != models.AITurnLogOutcomeDiscardedRace ||
+			!got.res.DiscardedRace ||
+			got.res.RaceReason != services.RaceReasonNewerInboundMessage ||
+			got.res.OutgoingMessage != nil ||
+			got.res.PostCommit.HasWork() {
+			t.Fatalf("expected discarded_race after concurrent inbound commit, got %+v", got.res)
+		}
+	})
+}
+
+func TestPersistAITurnZeroTokenHandoffAndFallbackHandoff(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 26, 16, 30, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	t.Run("zero-token handoff with configured handoff message pauses AI, creates system note, and returns broadcasts", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-handoff-with-msg")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		configuredHandoff := "Connecting you with a specialist now."
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy":          models.AIProfileMediaPolicyHandoffHuman,
+				"media_handoff_message": configuredHandoff,
+			}); err != nil {
+				return err
+			}
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusPending)
+			return err
+		}); err != nil {
+			t.Fatalf("setup handoff fixture: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		pauseTime := t0.Add(5 * time.Second)
+		client.TravelTo(pauseTime)
+
+		events := eventtest.New(client)
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeHandoffHuman ||
+			!persisted.AIPaused ||
+			persisted.DiscardedRace ||
+			persisted.SystemNote == nil ||
+			persisted.OutgoingMessage == nil {
+			t.Fatalf("unexpected handoff persistence result: %+v", persisted)
+		}
+
+		conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+		if !conv.AIPaused ||
+			conv.AIPausedAt == nil || !conv.AIPausedAt.Equal(pauseTime) ||
+			conv.AIPauseReason == nil || *conv.AIPauseReason != services.PreTurnReasonMediaHandoffHuman ||
+			conv.LastMessageAt == nil || !conv.LastMessageAt.Equal(pauseTime) {
+			t.Fatalf("unexpected paused conversation state: %+v", conv)
+		}
+
+		if persisted.SystemNote.Direction != models.MessageDirectionInternalNote ||
+			persisted.SystemNote.SenderType != models.MessageSenderTypeSystem ||
+			persisted.SystemNote.SenderAgentID != nil ||
+			persisted.SystemNote.DeliveryStatus != models.MessageDeliveryStatusSent {
+			t.Fatalf("unexpected system note: %+v", persisted.SystemNote)
+		}
+
+		if persisted.OutgoingMessage.Direction != models.MessageDirectionOutbound ||
+			persisted.OutgoingMessage.Body != configuredHandoff ||
+			persisted.OutgoingMessage.DeliveryStatus != models.MessageDeliveryStatusPending {
+			t.Fatalf("unexpected outgoing handoff message: %+v", persisted.OutgoingMessage)
+		}
+
+		if persisted.TurnLog.Outcome != models.AITurnLogOutcomeHandoffHuman ||
+			persisted.TurnLog.ResponseMessageID == nil || *persisted.TurnLog.ResponseMessageID != persisted.OutgoingMessage.ID ||
+			persisted.TurnLog.TotalTokens == nil || *persisted.TurnLog.TotalTokens != 0 ||
+			persisted.TurnLog.TotalLatencyMS == nil || *persisted.TurnLog.TotalLatencyMS != 0 {
+			t.Fatalf("unexpected handoff turn log: %+v", persisted.TurnLog)
+		}
+
+		if persisted.PostCommit.OutgoingMessage == nil ||
+			persisted.PostCommit.SystemNote == nil ||
+			persisted.PostCommit.ConversationUpdated == nil {
+			t.Fatalf("expected all 3 post-commit payloads for handoff with message, got %+v", persisted.PostCommit)
+		}
+
+		var (
+			dispatchedOut  int
+			publishedNote  int
+			publishedConv  int
+			updatedPayload conversation.ConversationUpdated
+		)
+		if err := services.ExecuteAITurnPostCommitWork(ctx, persisted.PostCommit, services.AITurnPostCommitDispatchers{
+			DispatchOutgoingMessage: func(_ context.Context, msg services.CommittedOutgoingMessage) error {
+				dispatchedOut++
+				if msg.MessageID != persisted.OutgoingMessage.ID {
+					t.Fatalf("dispatched msg id = %d, want %d", msg.MessageID, persisted.OutgoingMessage.ID)
+				}
+				return nil
+			},
+			PublishInternalNote: func(_ context.Context, note services.CommittedInternalNote) error {
+				publishedNote++
+				if note.Message.ID != persisted.SystemNote.ID {
+					t.Fatalf("published note id = %d, want %d", note.Message.ID, persisted.SystemNote.ID)
+				}
+				return nil
+			},
+			PublishConversationUpdated: func(_ context.Context, ev conversation.ConversationUpdated) error {
+				publishedConv++
+				updatedPayload = ev
+				return nil
+			},
+		}); err != nil {
+			t.Fatalf("ExecuteAITurnPostCommitWork: %v", err)
+		}
+
+		if dispatchedOut != 1 || publishedNote != 1 || publishedConv != 1 {
+			t.Fatalf("unexpected post-commit counts: out=%d note=%d conv=%d", dispatchedOut, publishedNote, publishedConv)
+		}
+		if len(updatedPayload.UpdatedFields) < 3 || updatedPayload.UpdatedFields[0] != "ai_paused" {
+			t.Fatalf("unexpected ConversationUpdated fields: %+v", updatedPayload.UpdatedFields)
+		}
+		events.AssertDispatchedTimes[conversation.MessageSent](1)
+		events.AssertDispatchedTimes[conversation.ConversationUpdated](1)
+	})
+
+	t.Run("zero-token handoff without optional handoff message skips outgoing message and sets response_message_id nil", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-handoff-no-msg")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusReady)
+			return err
+		}); err != nil {
+			t.Fatalf("insert attachment: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeHandoffHuman ||
+			!persisted.AIPaused ||
+			persisted.OutgoingMessage != nil ||
+			persisted.SystemNote == nil ||
+			persisted.TurnLog.ResponseMessageID != nil ||
+			persisted.PostCommit.OutgoingMessage != nil ||
+			persisted.PostCommit.SystemNote == nil ||
+			persisted.PostCommit.ConversationUpdated == nil {
+			t.Fatalf("unexpected handoff-without-message result: %+v", persisted)
+		}
+	})
+
+	t.Run("fallback_handoff from JEV supervision pauses AI and preserves decision telemetry", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-fallback-handoff")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		handoffMsg := "A human agent will take over shortly."
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.jevProfile, db.Values{
+				"handoff_message": handoffMsg,
+			}); err != nil {
+				return err
+			}
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": fix.assignedAIAgent.ID,
+			})
+		}); err != nil {
+			t.Fatalf("setup fallback handoff fixture: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		fbReason := "jev_fallback_handoff_human: provider_timeout"
+		fbErr := "ai supervisor: decision provider timed out"
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Draft never sent",
+			Usage:             llm.TokenUsage{PromptTokens: 40, CompletionTokens: 15, TotalTokens: 55},
+			LatencyMS:         150,
+		}
+		jevTurn := services.JEVTurnResult{
+			FinalGeneration: genRes,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionHandoffHuman,
+				TurnLogOutcome:     models.AITurnLogOutcomeFallbackHandoff,
+				HandoffMessage:     &handoffMsg,
+				RequestAIPause:     true,
+				RequestSystemNote:  true,
+				SystemNoteBody:     "AI paused and handed off to a human agent after JEV supervisor fallback.",
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				LatencyMS:          5000,
+				FallbackApplied:    true,
+				FallbackAction:     models.AIProfileJEVFallbackActionHandoffHuman,
+				Reason:             &fbReason,
+				SanitizedError:     &fbErr,
+			},
+			Action:                 services.SupervisorActionHandoffHuman,
+			TurnLogOutcome:         models.AITurnLogOutcomeFallbackHandoff,
+			HandoffMessage:         &handoffMsg,
+			RequestAIPause:         true,
+			RequestSystemNote:      true,
+			SystemNoteBody:         "AI paused and handed off to a human agent after JEV supervisor fallback.",
+			TotalPrimaryUsage:      genRes.Usage,
+			TotalPrimaryLatencyMS:  150,
+			TotalDecisionLatencyMS: 5000,
+			Reason:                 &fbReason,
+			SanitizedError:         &fbErr,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Generation: &genRes,
+			JEVTurn:    &jevTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeFallbackHandoff ||
+			!persisted.AIPaused ||
+			persisted.SystemNote == nil ||
+			persisted.OutgoingMessage == nil ||
+			persisted.OutgoingMessage.Body != handoffMsg ||
+			persisted.TurnLog.LastError == nil || *persisted.TurnLog.LastError != fbErr ||
+			persisted.TurnLog.DecisionCreditTier == nil || *persisted.TurnLog.DecisionCreditTier != models.AIModelCreditTier1x ||
+			persisted.TurnLog.PrimaryCreditTier == nil || *persisted.TurnLog.PrimaryCreditTier != models.AIModelCreditTier5x {
+			t.Fatalf("unexpected fallback_handoff result: %+v", persisted)
+		}
+	})
+
+	t.Run("zero-token handoff discards on race without pausing AI or creating system note", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-handoff-race")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusPending)
+			return err
+		}); err != nil {
+			t.Fatalf("insert attachment: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			newer := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "Never mind, here is text instead",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+			}
+			return model.Create(txCtx, &newer)
+		}); err != nil {
+			t.Fatalf("insert newer inbound: %v", err)
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeDiscardedRace ||
+			!persisted.DiscardedRace ||
+			persisted.AIPaused ||
+			persisted.SystemNote != nil ||
+			persisted.OutgoingMessage != nil ||
+			persisted.PostCommit.HasWork() {
+			t.Fatalf("expected discarded_race without pause or note, got %+v", persisted)
+		}
+
+		conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+		if conv.AIPaused || conv.AIPausedAt != nil || conv.AIPauseReason != nil {
+			t.Fatalf("expected ai_paused unchanged on discarded handoff race, got %+v", conv)
+		}
+	})
+}
+
+func TestPersistAITurnAskTextErrorSkippedPreturnAndTenantIsolation(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 26, 17, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	t.Run("ask_text persists configured media_ask_text_message without pausing AI", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-ask-text")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		askMsg := "Please send your request as text so I can help."
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy":           models.AIProfileMediaPolicyAskText,
+				"media_ask_text_message": askMsg,
+			}); err != nil {
+				return err
+			}
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusPending)
+			return err
+		}); err != nil {
+			t.Fatalf("setup ask_text fixture: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeAskText ||
+			persisted.AIPaused ||
+			persisted.SystemNote != nil ||
+			persisted.OutgoingMessage == nil ||
+			persisted.OutgoingMessage.Body != askMsg ||
+			persisted.PostCommit.OutgoingMessage == nil ||
+			persisted.PostCommit.SystemNote != nil ||
+			persisted.PostCommit.ConversationUpdated != nil {
+			t.Fatalf("unexpected ask_text result: %+v", persisted)
+		}
+
+		conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+		if conv.AIPaused || conv.AIPausedAt != nil || conv.AIPauseReason != nil {
+			t.Fatalf("ask_text must not pause AI: %+v", conv)
+		}
+
+		if persisted.TurnLog.Outcome != models.AITurnLogOutcomeAskText ||
+			persisted.TurnLog.ResponseMessageID == nil || *persisted.TurnLog.ResponseMessageID != persisted.OutgoingMessage.ID ||
+			persisted.TurnLog.TotalTokens == nil || *persisted.TurnLog.TotalTokens != 0 ||
+			persisted.TurnLog.Reason == nil || *persisted.TurnLog.Reason != services.PreTurnReasonMediaAskText {
+			t.Fatalf("unexpected ask_text turn log: %+v", persisted.TurnLog)
+		}
+	})
+
+	t.Run("ask_text without configured media_ask_text_message leaves ai_paused false and avoids empty outbound message", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-ask-text-empty")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy":           models.AIProfileMediaPolicyAskText,
+				"media_ask_text_message": nil,
+			}); err != nil {
+				return err
+			}
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusPending)
+			return err
+		}); err != nil {
+			t.Fatalf("setup ask_text empty fixture: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+		if persisted.Outcome != models.AITurnLogOutcomeAskText ||
+			persisted.AIPaused ||
+			persisted.OutgoingMessage != nil ||
+			persisted.TurnLog.ResponseMessageID != nil ||
+			persisted.PostCommit.HasWork() {
+			t.Fatalf("unexpected empty ask_text result: %+v", persisted)
+		}
+	})
+
+	t.Run("error outcome sanitizes secrets and preserves telemetry without pausing AI", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-error")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": fix.assignedAIAgent.ID,
+			})
+		}); err != nil {
+			t.Fatalf("assign jev agent: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		rawErr := "Authorization: Bearer secret-token-999 failed for tenant_id=42 at sk-or-live-abcdef123456"
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			LatencyMS:         650,
+			RetryCount:        0,
+			SanitizedError:    &rawErr,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Generation: &genRes,
+			Outcome:    models.AITurnLogOutcomeError,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeError ||
+			persisted.AIPaused ||
+			persisted.OutgoingMessage != nil ||
+			persisted.SystemNote != nil ||
+			persisted.PostCommit.HasWork() {
+			t.Fatalf("unexpected error persistence result: %+v", persisted)
+		}
+
+		if persisted.TurnLog.LastError == nil ||
+			strings.Contains(*persisted.TurnLog.LastError, "secret-token-999") ||
+			strings.Contains(*persisted.TurnLog.LastError, "sk-or-live-abcdef123456") ||
+			strings.Contains(*persisted.TurnLog.LastError, "tenant_id=42") {
+			t.Fatalf("last_error leaked raw secret or internal ID: %v", persisted.TurnLog.LastError)
+		}
+
+		jsonBytes, err := json.Marshal(persisted.TurnLog)
+		if err != nil {
+			t.Fatalf("MarshalJSON: %v", err)
+		}
+		if strings.Contains(string(jsonBytes), "last_error") {
+			t.Fatalf("JSON output exposed last_error: %s", string(jsonBytes))
+		}
+
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&logBuf, nil))
+		logger.Info("persisted", slog.Any("result", persisted))
+		if strings.Contains(logBuf.String(), "secret-token-999") || strings.Contains(logBuf.String(), "sk-or-live-abcdef123456") {
+			t.Fatalf("slog output leaked raw error: %s", logBuf.String())
+		}
+	})
+
+	t.Run("skipped_preturn reuses existing Tx1 log without duplication and cross-tenant isolation holds", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-skipped-rls")
+		otherFix := seedAITurnFixture(t, ctx, "persist-other-tenant")
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"status": models.ConversationStatusResolved,
+			})
+		}); err != nil {
+			t.Fatalf("resolve conversation: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn skipped_preturn: %v", err)
+		}
+		if persisted.Outcome != models.AITurnLogOutcomeSkippedPreturn ||
+			persisted.TurnLog.ID != preTurn.TurnLog.ID ||
+			persisted.PostCommit.HasWork() {
+			t.Fatalf("unexpected skipped_preturn result: %+v", persisted)
+		}
+		if got := countTurnLogsForConversation(t, ctx, fix.tenantID, fix.conversation.ID); got != 1 {
+			t.Fatalf("expected 1 skipped_preturn log without duplication, got %d", got)
+		}
+
+		// Direct skipped_preturn persistence appends an append-only zero-token log when no Tx1 log exists.
+		directSkipReason := services.PreTurnReasonAIPaused
+		directSkipped, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			TriggerMessageID: fix.triggerMessageID,
+			Outcome:          models.AITurnLogOutcomeSkippedPreturn,
+			Reason:           &directSkipReason,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn direct skipped_preturn: %v", err)
+		}
+		if directSkipped.Outcome != models.AITurnLogOutcomeSkippedPreturn ||
+			directSkipped.TurnLog.ResponseMessageID != nil ||
+			directSkipped.TurnLog.TotalTokens == nil || *directSkipped.TurnLog.TotalTokens != 0 ||
+			directSkipped.PostCommit.HasWork() {
+			t.Fatalf("unexpected direct skipped_preturn result: %+v", directSkipped)
+		}
+
+		// Cross-tenant conversation access must fail cleanly under RLS.
+		_, err = services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			TenantID:       otherFix.tenantID,
+			TenantUUID:     otherFix.tenantUUID,
+			ConversationID: fix.conversation.ID,
+			Outcome:        models.AITurnLogOutcomeError,
+		})
+		if !errors.Is(err, services.ErrTurnConversationNotFound) {
+			t.Fatalf("expected ErrTurnConversationNotFound for cross-tenant conversation, got %v", err)
+		}
+	})
+}

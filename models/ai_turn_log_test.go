@@ -1,0 +1,501 @@
+package models_test
+
+import (
+	"bytes"
+	"encoding/json"
+	jsonv2 "encoding/json/v2"
+	"fmt"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"app/models"
+)
+
+func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
+	if (models.AITurnLog{}).TableName() != "ai_turn_logs" || (models.AITurnLog{}).RouteKeyName() != "uuid" {
+		t.Fatal("unexpected AITurnLog TableName or RouteKeyName")
+	}
+
+	validOutcomes := []string{
+		models.AITurnLogOutcomeSent,
+		models.AITurnLogOutcomeHandoffHuman,
+		models.AITurnLogOutcomeAskText,
+		models.AITurnLogOutcomeSkippedPreturn,
+		models.AITurnLogOutcomeDiscardedRace,
+		models.AITurnLogOutcomeFallbackHandoff,
+		models.AITurnLogOutcomeError,
+	}
+	for _, outcome := range validOutcomes {
+		if !models.IsValidAITurnLogOutcome(outcome) {
+			t.Fatalf("expected IsValidAITurnLogOutcome(%q)=true", outcome)
+		}
+	}
+	for _, invalid := range []string{"", "approved", "unknown", "SENT"} {
+		if models.IsValidAITurnLogOutcome(invalid) {
+			t.Fatalf("expected IsValidAITurnLogOutcome(%q)=false", invalid)
+		}
+	}
+
+	if !models.IsValidAITurnLogRetryCount(0) || !models.IsValidAITurnLogRetryCount(1) {
+		t.Fatal("expected retry_count 0 and 1 to be valid")
+	}
+	for _, invalid := range []int{-1, 2, 3, 10} {
+		if models.IsValidAITurnLogRetryCount(invalid) {
+			t.Fatalf("expected IsValidAITurnLogRetryCount(%d)=false", invalid)
+		}
+	}
+
+	if got := models.SanitizeAITurnLogError("  \n\t "); got != nil {
+		t.Fatalf("expected nil sanitized error for blank string, got %q", *got)
+	}
+
+	rawErr := "openrouter 401 https://user:topsecret@openrouter.ai/api/v1 " +
+		"Authorization: Bearer sk-or-v1-abc123def456789 " +
+		"x-api-key: raw-header-secret " +
+		`{"api_key":"json-secret-val","tenant_id":42,"conversation_id":77,"id":999} ` +
+		"tenant_id=42 primary_model_id=18\ncontrol\tchars"
+	sanitized := models.SanitizeAITurnLogError(rawErr)
+	if sanitized == nil {
+		t.Fatal("expected non-nil sanitized error")
+	}
+	for _, leaked := range []string{
+		"user:topsecret",
+		"sk-or-v1-abc123def456789",
+		"raw-header-secret",
+		"json-secret-val",
+		":42",
+		":77",
+		":999",
+		"=42",
+		"=18",
+		"\n",
+		"\t",
+	} {
+		if strings.Contains(*sanitized, leaked) {
+			t.Fatalf("SanitizeAITurnLogError leaked %q in %q", leaked, *sanitized)
+		}
+	}
+	if !strings.Contains(*sanitized, "openrouter 401") || !strings.Contains(*sanitized, "[REDACTED]") {
+		t.Fatalf("unexpected sanitized error format: %q", *sanitized)
+	}
+
+	longRaw := strings.Repeat("x", 700)
+	sanitizedLong := models.SanitizeAITurnLogError(longRaw)
+	if sanitizedLong == nil || len([]rune(*sanitizedLong)) != 500 || !strings.HasSuffix(*sanitizedLong, "...") {
+		t.Fatalf("expected truncated 500-rune sanitized error, got %v", sanitizedLong)
+	}
+
+	rawPayloadsAndEdgeCases := []struct {
+		name           string
+		raw            string
+		mustContain    []string
+		mustNotContain []string
+	}{
+		{
+			name: "raw provider JSON error payload retains summary only",
+			raw:  `provider 400: {"error":{"message":"Customer prompt leaked here","type":"invalid_request_error"}}`,
+			mustContain: []string{
+				"provider 400:",
+				"[REDACTED]",
+			},
+			mustNotContain: []string{
+				"Customer prompt leaked here",
+				"invalid_request_error",
+				`"error"`,
+			},
+		},
+		{
+			name: "raw provider JSON choices payload",
+			raw:  `decode provider response: {"id":"chatcmpl-123","choices":[{"index":0,"message":{"role":"assistant","content":"Private customer reply"}}]}`,
+			mustContain: []string{
+				"decode provider response:",
+				"[REDACTED]",
+			},
+			mustNotContain: []string{
+				"chatcmpl-123",
+				"Private customer reply",
+				`"choices"`,
+			},
+		},
+		{
+			name: "raw provider JSON array and truncated JSON payloads",
+			raw:  `gemini 429: [{"error":{"code":429,"message":"Quota exceeded"}}] fallback: {"error":{"message":"truncated payload`,
+			mustContain: []string{
+				"gemini 429:",
+				"fallback:",
+				"[REDACTED]",
+			},
+			mustNotContain: []string{
+				"Quota exceeded",
+				"truncated payload",
+				`"error"`,
+			},
+		},
+		{
+			name: "raw provider HTML error body",
+			raw:  `openrouter 502 Bad Gateway: <!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><h1>Cloudflare Ray ID: 999</h1></body></html>`,
+			mustContain: []string{
+				"openrouter 502 Bad Gateway:",
+				"[REDACTED]",
+			},
+			mustNotContain: []string{
+				"<!DOCTYPE",
+				"<html",
+				"Cloudflare Ray ID",
+				"</body>",
+			},
+		},
+		{
+			name: "raw provider HTML fragment body",
+			raw:  `provider 503: <h1>Service Unavailable</h1><p>Upstream overloaded</p>`,
+			mustContain: []string{
+				"provider 503:",
+				"[REDACTED]",
+			},
+			mustNotContain: []string{
+				"<h1>",
+				"Service Unavailable",
+				"Upstream overloaded",
+			},
+		},
+		{
+			name: "quoted Authorization and x-api-key headers do not leak trailing words",
+			raw:  `upstream failed Authorization: "Bearer super secret" x-api-key: "two word secret" Authorization: 'Basic another secret'`,
+			mustContain: []string{
+				"upstream failed",
+				"Authorization: [REDACTED]",
+				"x-api-key: [REDACTED]",
+			},
+			mustNotContain: []string{
+				"super",
+				"secret",
+				"two",
+				"word",
+				"another",
+			},
+		},
+		{
+			name: "escaped quotes in JSON secrets do not leak trailing fragments",
+			raw:  `payload {"api_key":"abc\"def"} partial "api_key":"ghi\"jkl" done`,
+			mustContain: []string{
+				"payload",
+				"[REDACTED]",
+				"done",
+			},
+			mustNotContain: []string{
+				"abc",
+				`def"`,
+				"def",
+				"ghi",
+				`jkl"`,
+				"jkl",
+			},
+		},
+		{
+			name: "assigned_agent_id redacted in JSON and KV formats",
+			raw:  `route error {"assigned_agent_id":88} assigned_agent_id=91 assigned_agent_id="92"`,
+			mustContain: []string{
+				"route error",
+				"assigned_agent_id=[REDACTED]",
+			},
+			mustNotContain: []string{
+				"88",
+				"91",
+				"92",
+			},
+		},
+	}
+
+	for _, tc := range rawPayloadsAndEdgeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := models.SanitizeAITurnLogError(tc.raw)
+			if got == nil {
+				t.Fatalf("expected non-nil sanitized error for %q", tc.raw)
+			}
+			for _, want := range tc.mustContain {
+				if !strings.Contains(*got, want) {
+					t.Fatalf("expected sanitized error %q to contain %q", *got, want)
+				}
+			}
+			for _, forbidden := range tc.mustNotContain {
+				if strings.Contains(*got, forbidden) {
+					t.Fatalf("sanitized error %q leaked %q", *got, forbidden)
+				}
+			}
+		})
+	}
+
+	now := time.Date(2026, 12, 26, 20, 0, 0, 0, time.UTC)
+	triggerID := int64(101)
+	responseID := int64(102)
+	agentID := int64(103)
+	profileID := int64(104)
+	primaryModelID := int64(105)
+	decisionModelID := int64(106)
+	userID := int64(107)
+	providerSecret := "enc-super-secret-provider-key"
+	rawMsgErr := "raw message secret sk-or-v1-msgsecret999"
+	rawTurnErr := "raw provider failure Bearer sk-or-v1-turnsecret999 tenant_id=20"
+	verdict := "approved"
+	primaryTier := models.AIModelCreditTier5x
+	decisionTier := models.AIModelCreditTier1x
+	reason := "jev_approved"
+	pPrompt, pComp, dPrompt, dComp, totalTok := 120, 45, 30, 10, 205
+	pLat, dLat, totalLat := 410, 130, 540
+
+	provider := models.AIProvider{
+		ID:              108,
+		TenantID:        20,
+		UUID:            "019442a0-7f5b-7c10-9a2e-000000000108",
+		Name:            "OpenRouter",
+		Driver:          models.AIProviderDriverOpenAICompatible,
+		BaseURL:         "https://openrouter.ai/api/v1",
+		EncryptedAPIKey: &providerSecret,
+		IsActive:        true,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	primaryModel := models.AIModel{
+		ID:           primaryModelID,
+		TenantID:     20,
+		UUID:         "019442a0-7f5b-7c10-9a2e-000000000105",
+		AIProviderID: provider.ID,
+		Name:         "Primary",
+		ModelSlug:    "openai/gpt-4o",
+		CreditTier:   models.AIModelCreditTier5x,
+		IsActive:     true,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+		Provider:     &provider,
+	}
+	decisionModel := models.AIModel{
+		ID:           decisionModelID,
+		TenantID:     20,
+		UUID:         "019442a0-7f5b-7c10-9a2e-000000000106",
+		AIProviderID: provider.ID,
+		Name:         "Decision",
+		ModelSlug:    "openai/gpt-4o-mini",
+		CreditTier:   models.AIModelCreditTier1x,
+		IsActive:     true,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+		Provider:     &provider,
+	}
+	profile := models.AIProfile{
+		ID:              profileID,
+		TenantID:        20,
+		UUID:            "019442a0-7f5b-7c10-9a2e-000000000104",
+		Name:            "Support AI",
+		PrimaryModelID:  primaryModelID,
+		DecisionModelID: &decisionModelID,
+		IsActive:        true,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	agent := models.Agent{
+		ID:          agentID,
+		TenantID:    20,
+		UUID:        "019442a0-7f5b-7c10-9a2e-000000000103",
+		Kind:        models.AgentKindAI,
+		UserID:      &userID,
+		DisplayName: "Sofia AI",
+		IsActive:    true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	conv := models.Conversation{
+		ID:              30,
+		TenantID:        20,
+		UUID:            "019442a0-7f5b-7c10-9a2e-000000000030",
+		InboxID:         40,
+		ContactID:       50,
+		AssignedAgentID: &agentID,
+		Status:          models.ConversationStatusOpen,
+		InteractionType: models.ConversationInteractionTypeDirectMessage,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	triggerMsg := models.Message{
+		ID:             triggerID,
+		TenantID:       20,
+		UUID:           "019442a0-7f5b-7c10-9a2e-000000000101",
+		ConversationID: 30,
+		Direction:      models.MessageDirectionInbound,
+		SenderType:     models.MessageSenderTypeContact,
+		Body:           "Hello",
+		DeliveryStatus: models.MessageDeliveryStatusSent,
+		LastError:      &rawMsgErr,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	responseMsg := models.Message{
+		ID:             responseID,
+		TenantID:       20,
+		UUID:           "019442a0-7f5b-7c10-9a2e-000000000102",
+		ConversationID: 30,
+		Direction:      models.MessageDirectionOutbound,
+		SenderType:     models.MessageSenderTypeAgent,
+		SenderAgentID:  &agentID,
+		Body:           "Hi!",
+		DeliveryStatus: models.MessageDeliveryStatusSent,
+		LastError:      &rawMsgErr,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+		SenderAgent:    &agent,
+	}
+	tenant := models.Tenant{
+		ID:           20,
+		UUID:         "019442a0-7f5b-7c10-9a2e-000000000020",
+		Name:         "Acme",
+		Slug:         "acme",
+		BrandPrimary: "#111111",
+		BrandAccent:  "#222222",
+		IsActive:     true,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+
+	turnLog := models.AITurnLog{
+		ID:                       900,
+		TenantID:                 20,
+		UUID:                     "019442a0-7f5b-7c10-9a2e-000000000900",
+		ConversationID:           30,
+		TriggerMessageID:         &triggerID,
+		ResponseMessageID:        &responseID,
+		AgentID:                  &agentID,
+		AIProfileID:              &profileID,
+		PrimaryModelID:           &primaryModelID,
+		DecisionModelID:          &decisionModelID,
+		Outcome:                  models.AITurnLogOutcomeSent,
+		JEVVerdict:               &verdict,
+		RetryCount:               models.AITurnLogRetryOnce,
+		PrimaryPromptTokens:      &pPrompt,
+		PrimaryCompletionTokens:  &pComp,
+		DecisionPromptTokens:     &dPrompt,
+		DecisionCompletionTokens: &dComp,
+		TotalTokens:              &totalTok,
+		PrimaryLatencyMS:         &pLat,
+		DecisionLatencyMS:        &dLat,
+		TotalLatencyMS:           &totalLat,
+		PrimaryCreditTier:        &primaryTier,
+		DecisionCreditTier:       &decisionTier,
+		Reason:                   &reason,
+		LastError:                &rawTurnErr,
+		CreatedAt:                now,
+		Tenant:                   &tenant,
+		Conversation:             &conv,
+		TriggerMessage:           &triggerMsg,
+		ResponseMessage:          &responseMsg,
+		Agent:                    &agent,
+		AIProfile:                &profile,
+		PrimaryModel:             &primaryModel,
+		DecisionModel:            &decisionModel,
+	}
+
+	rawV1, err := json.Marshal(turnLog)
+	if err != nil {
+		t.Fatalf("json.Marshal(AITurnLog) error = %v", err)
+	}
+	rawV2, err := jsonv2.Marshal(turnLog)
+	if err != nil {
+		t.Fatalf("jsonv2.Marshal(AITurnLog) error = %v", err)
+	}
+
+	for name, raw := range map[string][]byte{"json": rawV1, "jsonv2": rawV2} {
+		s := string(raw)
+		for _, forbiddenVal := range []string{
+			providerSecret,
+			rawTurnErr,
+			rawMsgErr,
+			"sk-or-v1-turnsecret999",
+			"sk-or-v1-msgsecret999",
+			`"encrypted_api_key"`,
+			`"last_error"`,
+			`"tenant_id"`,
+			`"conversation_id"`,
+			`"trigger_message_id"`,
+			`"response_message_id"`,
+			`"agent_id"`,
+			`"ai_profile_id"`,
+			`"primary_model_id"`,
+			`"decision_model_id"`,
+			`"sender_agent_id"`,
+			`"user_id"`,
+			`"inbox_id"`,
+			`"contact_id"`,
+			`"assigned_agent_id"`,
+			`"id"`,
+		} {
+			if strings.Contains(s, forbiddenVal) {
+				t.Fatalf("%s serialization leaked %q: %s", name, forbiddenVal, s)
+			}
+		}
+
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("json.Unmarshal(%s) error = %v", name, err)
+		}
+		for _, forbiddenTop := range []string{"updated_at", "last_error", "id", "tenant_id", "conversation_id"} {
+			if _, exists := decoded[forbiddenTop]; exists {
+				t.Fatalf("%s top-level JSON exposed %q: %s", name, forbiddenTop, s)
+			}
+		}
+		for _, expectedKey := range []string{
+			"uuid",
+			"outcome",
+			"jev_verdict",
+			"retry_count",
+			"primary_prompt_tokens",
+			"primary_completion_tokens",
+			"decision_prompt_tokens",
+			"decision_completion_tokens",
+			"total_tokens",
+			"primary_latency_ms",
+			"decision_latency_ms",
+			"total_latency_ms",
+			"primary_credit_tier",
+			"decision_credit_tier",
+			"reason",
+			"created_at",
+		} {
+			if _, ok := decoded[expectedKey]; !ok {
+				t.Fatalf("%s serialization missing key %q: %s", name, expectedKey, s)
+			}
+		}
+	}
+
+	var textBuf, jsonBuf bytes.Buffer
+	slog.New(slog.NewTextHandler(&textBuf, nil)).Info("ai turn", "turn_log", turnLog)
+	slog.New(slog.NewJSONHandler(&jsonBuf, nil)).Info("ai turn", "turn_log", turnLog)
+	formatted := fmt.Sprintf("%v | %+v | %#v", turnLog, turnLog, turnLog)
+
+	for name, out := range map[string]string{
+		"slog text": textBuf.String(),
+		"slog json": jsonBuf.String(),
+		"fmt":       formatted,
+	} {
+		for _, forbidden := range []string{
+			providerSecret,
+			rawTurnErr,
+			"sk-or-v1-turnsecret999",
+			"encrypted_api_key",
+			"last_error",
+			`"id":`,
+			"id=900",
+			"tenant_id",
+			"conversation_id",
+			"trigger_message_id",
+			"response_message_id",
+			"agent_id",
+			"ai_profile_id",
+			"primary_model_id",
+			"decision_model_id",
+		} {
+			if strings.Contains(out, forbidden) {
+				t.Fatalf("%s leaked %q: %s", name, forbidden, out)
+			}
+		}
+	}
+}

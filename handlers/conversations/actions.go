@@ -2,8 +2,10 @@ package conversations
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
@@ -11,8 +13,8 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/event"
 	"go.laravel.com/model"
-	"go.laravel.com/queue"
 	"go.laravel.com/routing"
+	"go.laravel.com/str"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
@@ -174,9 +176,17 @@ func UpdateStatus(r *web.Request) *web.Response {
 	return redirectConversationShow(r, &updatedConv)
 }
 
+const whatsAppWindowDuration = 24 * time.Hour
+
+type simulatedAITurnPlan struct {
+	input services.AITurnDispatchInput
+	cfg   services.EligibleAITurnConfig
+}
+
 // SimulateInbound handles POST /conversations/{uuid}/simulate-inbound in local
-// and testing environments only, dispatching ProcessIncomingMessageJob after
-// COMMIT with explicit tenant context and contact sender attributes.
+// and testing environments only, persisting the simulated contact message in a
+// tenant-scoped transaction and explicitly dispatching MessageReceived and (when
+// eligible) delayed ProcessAITurnJob after commit.
 func SimulateInbound(r *web.Request) *web.Response {
 	if r.Method != http.MethodPost {
 		return web.Abort(http.StatusMethodNotAllowed)
@@ -190,6 +200,9 @@ func SimulateInbound(r *web.Request) *web.Response {
 	var (
 		targetConv models.Conversation
 		invalid    validation.Errors
+		created    bool
+		received   conversation.MessageReceived
+		aiTurnPlan *simulatedAITurnPlan
 	)
 	if resp := withTenantConversation(r, func(
 		txCtx context.Context,
@@ -221,35 +234,108 @@ func SimulateInbound(r *web.Request) *web.Response {
 			return nil
 		}
 
+		contact, err := model.Query[models.Contact]().
+			WhereEq("tenant_id", activeTenantID).
+			WhereEq("id", conv.ContactID).
+			First(txCtx)
+		if err != nil {
+			return err
+		}
+
+		targetConv = conv
+		extMessageID := normalizeOptionalText(form.ExternalMessageID)
+		if extMessageID != nil {
+			exists, dedupErr := lockAndCheckSimulatedInboundExists(txCtx, activeTenantID, inb.ID, *extMessageID)
+			if dedupErr != nil {
+				return dedupErr
+			}
+			if exists {
+				return nil
+			}
+		}
+
 		metadata := form.ChannelMetadata
 		if metadata == nil {
 			metadata = map[string]any{}
 		}
 
-		targetConv = conv
-		job := jobs.ProcessIncomingMessageJob{
-			TenantID:          activeTenantID,
-			TenantUUID:        activeTenant.UUID,
-			InboxID:           inb.ID,
-			InboxUUID:         inb.UUID,
-			ConversationID:    conv.ID,
-			ConversationUUID:  conv.UUID,
-			ContactID:         conv.ContactID,
-			ExternalMessageID: normalizeOptionalText(form.ExternalMessageID),
-			Body:              body,
-			ChannelMetadata:   metadata,
+		now := date.Now(txCtx)
+		msgID, msgUUID, createdAt, inserted, err := insertSimulatedInboundMessage(
+			txCtx,
+			activeTenantID,
+			conv.ID,
+			body,
+			extMessageID,
+			metadata,
+			now,
+		)
+		if err != nil {
+			return err
+		}
+		if !inserted {
+			return nil
 		}
 
-		return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-			_, dispatchErr := queue.Dispatch(afterCtx, job)
-			return dispatchErr
-		})
+		interactionType, messagingWindowExpiresAt, err := updateSimulatedConversationOnInbound(txCtx, activeTenantID, conv, inb, now)
+		if err != nil {
+			return err
+		}
+
+		received = conversation.MessageReceived{
+			TenantUUID:               activeTenant.UUID,
+			ConversationUUID:         conv.UUID,
+			InboxUUID:                inb.UUID,
+			ContactUUID:              contact.UUID,
+			MessageUUID:              msgUUID,
+			Channel:                  inb.Channel,
+			Direction:                models.MessageDirectionInbound,
+			SenderType:               models.MessageSenderTypeContact,
+			Body:                     body,
+			ExternalMessageID:        extMessageID,
+			InteractionType:          interactionType,
+			MessagingWindowExpiresAt: messagingWindowExpiresAt,
+			CreatedAt:                createdAt,
+		}
+
+		aiCfg, eligible, aiErr := services.ResolveEligibleAITurnConfig(txCtx, activeTenantID, conv.ID)
+		if aiErr != nil {
+			return aiErr
+		}
+		if eligible {
+			aiTurnPlan = &simulatedAITurnPlan{
+				input: services.AITurnDispatchInput{
+					TenantID:         activeTenantID,
+					TenantUUID:       activeTenant.UUID,
+					ConversationID:   conv.ID,
+					ConversationUUID: conv.UUID,
+					TriggerMessageID: msgID,
+				},
+				cfg: aiCfg,
+			}
+		}
+
+		created = true
+		return nil
 	}); resp != nil {
 		return resp
 	}
 
 	if len(invalid) > 0 {
 		return web.InvalidErrors(invalid)
+	}
+
+	if created {
+		if dispatchErr := event.Dispatch(r, received); dispatchErr != nil {
+			return web.Fail(dispatchErr)
+		}
+		if pubErr := ws.PublishMessageReceived(r, received); pubErr != nil {
+			return web.Fail(pubErr)
+		}
+		if aiTurnPlan != nil {
+			if _, dispatchErr := services.DispatchAITurn(r, aiTurnPlan.input, aiTurnPlan.cfg, buildProcessAITurnJob); dispatchErr != nil {
+				return web.Fail(dispatchErr)
+			}
+		}
 	}
 
 	if r.ExpectsJSON() {
@@ -260,6 +346,160 @@ func SimulateInbound(r *web.Request) *web.Response {
 	}
 
 	return redirectConversationShow(r, &targetConv)
+}
+
+func buildProcessAITurnJob(payload services.AITurnJobPayload) any {
+	return jobs.ProcessAITurnJob{
+		TenantID:         payload.TenantID,
+		TenantUUID:       payload.TenantUUID,
+		ConversationID:   payload.ConversationID,
+		ConversationUUID: payload.ConversationUUID,
+		TriggerMessageID: payload.TriggerMessageID,
+		EnqueuedAt:       payload.EnqueuedAt,
+	}
+}
+
+func lockAndCheckSimulatedInboundExists(ctx context.Context, tenantID, inboxID int64, extMessageID string) (bool, error) {
+	lockKey := fmt.Sprintf("%d:%d:%s", tenantID, inboxID, extMessageID)
+	if _, err := db.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext(CAST(? AS TEXT)))", lockKey); err != nil {
+		return false, fmt.Errorf("simulate inbound: acquire dedup lock: %w", err)
+	}
+
+	exists, err := db.SelectOne[bool](ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM messages m
+			INNER JOIN conversations c
+			        ON c.id = m.conversation_id
+			       AND c.tenant_id = m.tenant_id
+			WHERE m.tenant_id = ?
+			  AND c.inbox_id = ?
+			  AND m.external_message_id = ?
+		)
+	`, tenantID, inboxID, extMessageID)
+	if err != nil {
+		return false, fmt.Errorf("simulate inbound: check existing external message: %w", err)
+	}
+
+	return exists, nil
+}
+
+func insertSimulatedInboundMessage(
+	ctx context.Context,
+	tenantID int64,
+	conversationID int64,
+	body string,
+	extMessageID *string,
+	metadata map[string]any,
+	now time.Time,
+) (int64, string, time.Time, bool, error) {
+	msgUUID := str.UUID7()
+
+	if extMessageID != nil {
+		var inserted struct {
+			ID        int64     `db:"id"`
+			UUID      string    `db:"uuid"`
+			CreatedAt time.Time `db:"created_at"`
+		}
+		err := db.SelectOneInto(ctx, &inserted, `
+			INSERT INTO messages (
+				tenant_id, uuid, conversation_id, direction, sender_type, sender_agent_id,
+				body, delivery_status, external_message_id, channel_metadata, attempts, created_at, updated_at
+			)
+			VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 0, ?, ?)
+			ON CONFLICT (tenant_id, conversation_id, external_message_id)
+			WHERE external_message_id IS NOT NULL
+			DO NOTHING
+			RETURNING id, uuid, created_at
+		`,
+			tenantID,
+			msgUUID,
+			conversationID,
+			models.MessageDirectionInbound,
+			models.MessageSenderTypeContact,
+			body,
+			models.MessageDeliveryStatusSent,
+			*extMessageID,
+			db.NewJSON(metadata),
+			now,
+			now,
+		)
+		if err != nil {
+			if db.IsNotFound(err) {
+				return 0, "", time.Time{}, false, nil
+			}
+			return 0, "", time.Time{}, false, fmt.Errorf("simulate inbound: insert message: %w", err)
+		}
+
+		return inserted.ID, inserted.UUID, inserted.CreatedAt, true, nil
+	}
+
+	msg := models.Message{
+		TenantID:        tenantID,
+		UUID:            msgUUID,
+		ConversationID:  conversationID,
+		Direction:       models.MessageDirectionInbound,
+		SenderType:      models.MessageSenderTypeContact,
+		SenderAgentID:   nil,
+		Body:            body,
+		DeliveryStatus:  models.MessageDeliveryStatusSent,
+		ChannelMetadata: db.NewJSON(metadata),
+	}
+	if err := model.Create(ctx, &msg); err != nil {
+		return 0, "", time.Time{}, false, fmt.Errorf("simulate inbound: create message: %w", err)
+	}
+
+	return msg.ID, msg.UUID, msg.CreatedAt, true, nil
+}
+
+func updateSimulatedConversationOnInbound(
+	ctx context.Context,
+	tenantID int64,
+	conv models.Conversation,
+	inbox models.Inbox,
+	now time.Time,
+) (string, *time.Time, error) {
+	if inbox.Channel != models.InboxChannelWhatsApp {
+		updates := db.Values{"last_message_at": &now}
+		if conv.Status == models.ConversationStatusAbandoned {
+			updates["status"] = models.ConversationStatusOpen
+		}
+		if err := model.Update(ctx, &conv, updates); err != nil {
+			return "", nil, fmt.Errorf("simulate inbound: update conversation: %w", err)
+		}
+		return conv.InteractionType, conv.MessagingWindowExpiresAt, nil
+	}
+
+	var state struct {
+		InteractionType          string     `db:"interaction_type"`
+		MessagingWindowExpiresAt *time.Time `db:"messaging_window_expires_at"`
+	}
+	windowExpiresAt := now.UTC().Add(whatsAppWindowDuration)
+	if err := db.SelectOneInto(ctx, &state, `
+		UPDATE conversations
+		SET last_message_at = ?,
+		    updated_at = ?,
+		    status = CASE WHEN status = ? THEN ? ELSE status END,
+		    interaction_type = ?,
+		    messaging_window_expires_at = GREATEST(COALESCE(messaging_window_expires_at, ?), ?)
+		WHERE tenant_id = ?
+		  AND id = ?
+		RETURNING interaction_type, messaging_window_expires_at
+	`,
+		now,
+		now,
+		models.ConversationStatusAbandoned,
+		models.ConversationStatusOpen,
+		models.ConversationInteractionTypeDirectMessage,
+		windowExpiresAt,
+		windowExpiresAt,
+		tenantID,
+		conv.ID,
+	); err != nil {
+		return "", nil, fmt.Errorf("simulate inbound: update conversation: %w", err)
+	}
+
+	return state.InteractionType, state.MessagingWindowExpiresAt, nil
 }
 
 // Typing handles POST /conversations/{uuid}/typing as a JSON 204 endpoint,

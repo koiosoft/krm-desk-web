@@ -76,7 +76,17 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 		return queue.Fail(errors.New("process incoming message: inbox_id or inbox_uuid is required"))
 	}
 
-	return (services.TenantContext{}).WithTenantOnlyTx(ctx, j.TenantID, func(txCtx context.Context) error {
+	callerInTx := db.InTransaction(ctx)
+
+	var (
+		committed          bool
+		downloadJob        *DownloadWhatsAppMediaJob
+		received           conversation.MessageReceived
+		rejectionMessageID int64
+		aiTurnPlan         *aiTurnDispatchPlan
+	)
+
+	err := (services.TenantContext{}).WithTenantOnlyTx(ctx, j.TenantID, func(txCtx context.Context) error {
 		inbox, err := resolveTenantInbox(txCtx, j.TenantID, j.InboxID, inboxUUID)
 		if err != nil {
 			return err
@@ -113,11 +123,23 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			return nil
 		}
 
-		var (
-			downloadJob *DownloadWhatsAppMediaJob
-			createdAtt  *models.Attachment
-		)
-		if isWhatsAppAttachment {
+		interactionType, messagingWindowExpiresAt, err := updateConversationOnInbound(txCtx, j.TenantID, conv, inbox, extThreadID, eventTime, now)
+		if err != nil {
+			return err
+		}
+
+		ingestionResult, err := services.ApplyWhatsAppMediaIngestion(txCtx, services.WhatsAppMediaIngestionInput{
+			TenantID:       j.TenantID,
+			InboxID:        inbox.ID,
+			ConversationID: conv.ID,
+			HasAttachment:  isWhatsAppAttachment,
+		})
+		if err != nil {
+			return err
+		}
+
+		var createdAtt *models.Attachment
+		if isWhatsAppAttachment && ingestionResult.ShouldStoreAttachment {
 			extMediaID := attachment.ExternalMediaID
 			attUUID := str.UUID7()
 
@@ -149,51 +171,42 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 				now,
 				now,
 			)
-			if err != nil {
-				if db.IsNotFound(err) {
-					// Duplicate external_media_id — skip attachment creation and download job
-					goto afterAttachment
-				}
+			if err != nil && !db.IsNotFound(err) {
 				return fmt.Errorf("process incoming message: create attachment: %w", err)
 			}
+			if err == nil {
+				createdAtt = &models.Attachment{
+					ID:               inserted.ID,
+					TenantID:         j.TenantID,
+					UUID:             inserted.UUID,
+					ConversationID:   conv.ID,
+					MessageID:        msgID,
+					StorageDisk:      models.AttachmentStorageDiskLocal,
+					StoragePath:      "",
+					OriginalFilename: attachment.Filename,
+					MimeType:         attachment.MimeType,
+					SizeBytes:        0,
+					ExternalMediaID:  &extMediaID,
+					Status:           models.AttachmentStatusPending,
+					CreatedAt:        inserted.CreatedAt,
+					UpdatedAt:        inserted.CreatedAt,
+				}
 
-			createdAtt = &models.Attachment{
-				ID:               inserted.ID,
-				TenantID:         j.TenantID,
-				UUID:             inserted.UUID,
-				ConversationID:   conv.ID,
-				MessageID:        msgID,
-				StorageDisk:      models.AttachmentStorageDiskLocal,
-				StoragePath:      "",
-				OriginalFilename: attachment.Filename,
-				MimeType:         attachment.MimeType,
-				SizeBytes:        0,
-				ExternalMediaID:  &extMediaID,
-				Status:           models.AttachmentStatusPending,
-				CreatedAt:        inserted.CreatedAt,
-				UpdatedAt:        inserted.CreatedAt,
-			}
-
-			downloadJob = &DownloadWhatsAppMediaJob{
-				TenantID:        j.TenantID,
-				TenantUUID:      tenantUUID,
-				AttachmentID:    inserted.ID,
-				AttachmentUUID:  inserted.UUID,
-				InboxID:         inbox.ID,
-				InboxUUID:       inbox.UUID,
-				ConversationID:  conv.ID,
-				MessageID:       msgID,
-				ExternalMediaID: extMediaID,
+				downloadJob = &DownloadWhatsAppMediaJob{
+					TenantID:        j.TenantID,
+					TenantUUID:      tenantUUID,
+					AttachmentID:    inserted.ID,
+					AttachmentUUID:  inserted.UUID,
+					InboxID:         inbox.ID,
+					InboxUUID:       inbox.UUID,
+					ConversationID:  conv.ID,
+					MessageID:       msgID,
+					ExternalMediaID: extMediaID,
+				}
 			}
 		}
 
-	afterAttachment:
-		interactionType, messagingWindowExpiresAt, err := updateConversationOnInbound(txCtx, j.TenantID, conv, inbox, extThreadID, eventTime, now)
-		if err != nil {
-			return err
-		}
-
-		received := conversation.MessageReceived{
+		received = conversation.MessageReceived{
 			TenantUUID:               tenantUUID,
 			ConversationUUID:         conv.UUID,
 			InboxUUID:                inbox.UUID,
@@ -212,16 +225,98 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			received.Attachments = []conversation.Attachment{conversation.NewAttachment(*createdAtt)}
 		}
 
-		return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-			if downloadJob != nil {
-				if _, dispatchErr := queue.Dispatch(afterCtx, *downloadJob); dispatchErr != nil {
-					return dispatchErr
+		if ingestionResult.RejectionMessage != nil {
+			rejectionMessageID = ingestionResult.RejectionMessage.ID
+		} else if !ingestionResult.ShouldRejectWithReply {
+			aiCfg, eligible, aiErr := services.ResolveEligibleAITurnConfig(txCtx, j.TenantID, conv.ID)
+			if aiErr != nil {
+				return aiErr
+			}
+			if eligible {
+				aiTurnPlan = &aiTurnDispatchPlan{
+					input: services.AITurnDispatchInput{
+						TenantID:         j.TenantID,
+						TenantUUID:       tenantUUID,
+						ConversationID:   conv.ID,
+						ConversationUUID: conv.UUID,
+						TriggerMessageID: msgID,
+					},
+					cfg: aiCfg,
 				}
 			}
+		}
 
-			return publishMessageReceived(afterCtx, received)
-		})
+		committed = true
+		if callerInTx {
+			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
+				return dispatchIncomingPostCommit(afterCtx, j.TenantID, tenantUUID, downloadJob, received, rejectionMessageID, aiTurnPlan)
+			})
+		}
+
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	if !committed || callerInTx {
+		return nil
+	}
+
+	return dispatchIncomingPostCommit(ctx, j.TenantID, tenantUUID, downloadJob, received, rejectionMessageID, aiTurnPlan)
+}
+
+type aiTurnDispatchPlan struct {
+	input services.AITurnDispatchInput
+	cfg   services.EligibleAITurnConfig
+}
+
+func dispatchIncomingPostCommit(
+	ctx context.Context,
+	tenantID int64,
+	tenantUUID string,
+	downloadJob *DownloadWhatsAppMediaJob,
+	received conversation.MessageReceived,
+	rejectionMessageID int64,
+	aiTurnPlan *aiTurnDispatchPlan,
+) error {
+	if downloadJob != nil {
+		if _, dispatchErr := queue.Dispatch(ctx, *downloadJob); dispatchErr != nil {
+			return dispatchErr
+		}
+	}
+
+	if pubErr := publishMessageReceived(ctx, received); pubErr != nil {
+		return pubErr
+	}
+
+	if rejectionMessageID > 0 {
+		if _, dispatchErr := queue.Dispatch(ctx, SendOutgoingMessageJob{
+			TenantID:   tenantID,
+			TenantUUID: tenantUUID,
+			MessageID:  rejectionMessageID,
+		}); dispatchErr != nil {
+			return dispatchErr
+		}
+	}
+
+	if aiTurnPlan != nil {
+		if _, dispatchErr := services.DispatchAITurn(ctx, aiTurnPlan.input, aiTurnPlan.cfg, buildProcessAITurnJob); dispatchErr != nil {
+			return dispatchErr
+		}
+	}
+
+	return nil
+}
+
+func buildProcessAITurnJob(payload services.AITurnJobPayload) any {
+	return ProcessAITurnJob{
+		TenantID:         payload.TenantID,
+		TenantUUID:       payload.TenantUUID,
+		ConversationID:   payload.ConversationID,
+		ConversationUUID: payload.ConversationUUID,
+		TriggerMessageID: payload.TriggerMessageID,
+		EnqueuedAt:       payload.EnqueuedAt,
+	}
 }
 
 func (j ProcessIncomingMessageJob) resolveConversationAndContact(

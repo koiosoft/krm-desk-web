@@ -3,19 +3,23 @@ package feature_test
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
 
+	laravel "go.laravel.com"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/broadcasttest"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/str"
 
 	"app/conversation"
 	"app/jobs"
@@ -249,16 +253,19 @@ func TestConversationSimulateInboundEnvironmentRestrictionAndJobDispatch(t *test
 			grantMessageWritePrivileges(t, ctx)
 
 			queued := queuetest.New(client)
+			dispatched := eventtest.New(client)
+			broadcasts := broadcasttest.New(client)
 
 			authed := client.WithoutRedirects().
 				ActingAs(&fix.user).
 				WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID})
 
-			// Blank body returns 422 without queueing.
+			// Blank body returns 422 without persisting or queueing.
 			authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
 				"body": "   ",
 			}).AssertStatus(http.StatusUnprocessableEntity)
 			queued.AssertNothingPushed()
+			dispatched.AssertNotDispatched[conversation.MessageReceived]()
 
 			res := authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
 				"body":             "  Simulated customer reply  ",
@@ -266,19 +273,9 @@ func TestConversationSimulateInboundEnvironmentRestrictionAndJobDispatch(t *test
 			})
 			res.AssertStatus(http.StatusAccepted)
 
-			queued.AssertPushedTimes[jobs.ProcessIncomingMessageJob](1)
-			queued.AssertPushed(func(job queuetest.Job[jobs.ProcessIncomingMessageJob]) bool {
-				return job.Job.TenantID == fix.tenant.ID &&
-					job.Job.TenantUUID == fix.tenant.UUID &&
-					job.Job.InboxID == fix.inbox.ID &&
-					job.Job.InboxUUID == fix.inbox.UUID &&
-					job.Job.ConversationID == fix.conv.ID &&
-					job.Job.ConversationUUID == fix.conv.UUID &&
-					job.Job.ContactID == fix.contact.ID &&
-					job.Job.ExternalMessageID == nil &&
-					job.Job.Body == "Simulated customer reply" &&
-					job.Job.ChannelMetadata["source"] == "simulator"
-			})
+			queued.AssertNothingPushed()
+			dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+			broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
 
 			// Inertia form submission returns 303 redirect to /conversations/{uuid}.
 			inertiaRes := authed.WithHeader("X-Inertia", "true").
@@ -290,7 +287,31 @@ func TestConversationSimulateInboundEnvironmentRestrictionAndJobDispatch(t *test
 			if loc := inertiaRes.Header.Get("Location"); !strings.HasSuffix(loc, "/conversations/"+fix.conv.UUID) {
 				t.Fatalf("expected 303 Location ending in /conversations/%s, got %q", fix.conv.UUID, loc)
 			}
-			queued.AssertPushedTimes[jobs.ProcessIncomingMessageJob](2)
+			queued.AssertNothingPushed()
+			dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
+			broadcasts.AssertBroadcastedTimes[ws.MessageReceived](2)
+
+			var msgs []models.Message
+			if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+				var qErr error
+				msgs, qErr = model.Query[models.Message]().
+					WhereEq("tenant_id", fix.tenant.ID).
+					WhereEq("conversation_id", fix.conv.ID).
+					OrderBy("id").
+					Get(txCtx)
+				return qErr
+			}); err != nil {
+				t.Fatalf("load simulated messages: %v", err)
+			}
+			if len(msgs) != 2 {
+				t.Fatalf("expected 2 simulated messages, got %d", len(msgs))
+			}
+			if msgs[0].Body != "Simulated customer reply" || msgs[0].ChannelMetadata.V["source"] != "simulator" {
+				t.Fatalf("unexpected first simulated message: %+v", msgs[0])
+			}
+			if msgs[1].Body != "Second simulated message" {
+				t.Fatalf("unexpected second simulated message: %+v", msgs[1])
+			}
 		})
 	}
 }
@@ -474,4 +495,231 @@ func TestConversationTypingRequiresActiveHumanAgentAndBroadcastsImmediately(t *t
 
 	// Typing is strictly ephemeral and must not persist any messages.
 	client.AssertDatabaseCount("messages", 0)
+}
+
+type simulateInboundFailingDriver struct {
+	match string
+	err   error
+	count int
+}
+
+func (d *simulateInboundFailingDriver) Push(_ context.Context, _ string, payload []byte, _ time.Duration) error {
+	if strings.Contains(string(payload), d.match) {
+		d.count++
+		return d.err
+	}
+	return nil
+}
+
+func (d *simulateInboundFailingDriver) Reserve(context.Context, []string) (queue.Reserved, error) {
+	return nil, nil
+}
+
+func (d *simulateInboundFailingDriver) Clear(context.Context, string) (int64, error) {
+	return 0, nil
+}
+
+func seedFeatureSimulateInboundAIRuntime(
+	t *testing.T,
+	ctx context.Context,
+	fix conversationMessageFixture,
+	coalesceWindowMS int,
+) {
+	t.Helper()
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		provider := models.AIProvider{
+			TenantID: fix.tenant.ID,
+			Name:     "Feature AI Provider",
+			BaseURL:  "https://api.example.com/v1",
+			IsActive: true,
+		}
+		if err := model.Create(txCtx, &provider); err != nil {
+			return err
+		}
+
+		aiModel := models.AIModel{
+			TenantID:     fix.tenant.ID,
+			AIProviderID: provider.ID,
+			Name:         "Feature AI Model",
+			ModelSlug:    "openai/gpt-4o-mini",
+			IsActive:     true,
+		}
+		if err := model.Create(txCtx, &aiModel); err != nil {
+			return err
+		}
+
+		profile := models.AIProfile{
+			TenantID:         fix.tenant.ID,
+			Name:             "Feature AI Profile",
+			PrimaryModelID:   aiModel.ID,
+			CoalesceWindowMS: coalesceWindowMS,
+			MediaPolicy:      models.AIProfileMediaPolicyHandoffHuman,
+			IsActive:         true,
+		}
+		if err := model.Create(txCtx, &profile); err != nil {
+			return err
+		}
+
+		aiAgent := models.Agent{
+			TenantID:    fix.tenant.ID,
+			UUID:        str.UUID7(),
+			Kind:        models.AgentKindAI,
+			DisplayName: "Feature AI Agent",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &aiAgent); err != nil {
+			return err
+		}
+
+		cfg := models.AgentAIConfig{
+			TenantID:    fix.tenant.ID,
+			AgentID:     aiAgent.ID,
+			AIProfileID: profile.ID,
+			Overrides:   db.NewJSON(map[string]any{}),
+		}
+		if err := model.Create(txCtx, &cfg); err != nil {
+			return err
+		}
+
+		return model.Update(txCtx, &fix.inbox, db.Values{
+			"default_ai_agent_id": aiAgent.ID,
+		})
+	}); err != nil {
+		t.Fatalf("seed feature simulate-inbound AI runtime: %v", err)
+	}
+}
+
+func TestConversationSimulateInboundDispatchesDelayedAITurnAndPropagatesErrors(t *testing.T) {
+	t.Run("reopens abandoned eligible conversation and enqueues delayed ProcessAITurnJob", func(t *testing.T) {
+		client := newConversationsTestClient(t)
+		ctx := client.Context()
+
+		fix := seedConversationMessageFixture(t, client, "act-ai-001", "sim-ai-feature@example.test", true, true)
+		seedFeatureSimulateInboundAIRuntime(t, ctx, fix, 4100)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{
+				"status": models.ConversationStatusAbandoned,
+			})
+		}); err != nil {
+			t.Fatalf("set conversation abandoned: %v", err)
+		}
+		grantMessageWritePrivileges(t, ctx)
+		if _, err := db.Exec(ctx, "GRANT SELECT ON agent_ai_configs, ai_profiles, ai_models, ai_providers TO krm_app"); err != nil {
+			t.Fatalf("grant AI select privileges to krm_app: %v", err)
+		}
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		frozenNow := time.Date(2026, 12, 26, 22, 15, 0, 0, time.UTC)
+		client.TravelTo(frozenNow)
+
+		res := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body": "Customer returned to AI inbox",
+			})
+		res.AssertStatus(http.StatusAccepted)
+
+		var payload map[string]any
+		if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		if len(payload) != 2 || payload["queued"] != true || payload["conversation_uuid"] != fix.conv.UUID {
+			t.Fatalf("unexpected response payload: %#v", payload)
+		}
+
+		var (
+			msg  models.Message
+			conv models.Conversation
+		)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			var qErr error
+			msg, qErr = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("conversation_id", fix.conv.ID).
+				First(txCtx)
+			if qErr != nil {
+				return qErr
+			}
+			conv, qErr = model.Query[models.Conversation]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("id", fix.conv.ID).
+				First(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("reload message and conversation: %v", err)
+		}
+
+		if conv.Status != models.ConversationStatusOpen {
+			t.Fatalf("conversation status = %q, want open", conv.Status)
+		}
+		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+		queued.AssertPushed(func(job queuetest.Job[jobs.ProcessAITurnJob]) bool {
+			return job.Delay == 4100*time.Millisecond &&
+				job.Job.TenantID == fix.tenant.ID &&
+				job.Job.TenantUUID == fix.tenant.UUID &&
+				job.Job.ConversationID == fix.conv.ID &&
+				job.Job.ConversationUUID == fix.conv.UUID &&
+				job.Job.TriggerMessageID == msg.ID &&
+				job.Job.EnqueuedAt.Equal(frozenNow)
+		})
+	})
+
+	t.Run("propagates ProcessAITurnJob queue failure as HTTP 500 without rolling back committed message", func(t *testing.T) {
+		sentinelErr := errors.New("feature queue unavailable")
+		driver := &simulateInboundFailingDriver{
+			match: "ProcessAITurnJob",
+			err:   sentinelErr,
+		}
+
+		client := tests.New(t,
+			laraveltest.OptionFunc(func(_ testing.TB, opts *laravel.Options) {
+				opts.QueueConnections = map[string]queue.Connection{
+					"feature-sim-fail": {Driver: driver, Queue: "default"},
+				}
+			}),
+			laraveltest.Queue("feature-sim-fail"),
+		)
+		ctx := client.Context()
+
+		fix := seedConversationMessageFixture(t, client, "act-ai-002", "sim-ai-fail-feature@example.test", true, true)
+		seedFeatureSimulateInboundAIRuntime(t, ctx, fix, 2000)
+		grantMessageWritePrivileges(t, ctx)
+		if _, err := db.Exec(ctx, "GRANT SELECT ON agent_ai_configs, ai_profiles, ai_models, ai_providers TO krm_app"); err != nil {
+			t.Fatalf("grant AI select privileges to krm_app: %v", err)
+		}
+
+		res := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body": "Queue failure should surface 500",
+			})
+		res.AssertStatus(http.StatusInternalServerError)
+
+		if driver.count != 1 {
+			t.Fatalf("failing driver count = %d, want 1", driver.count)
+		}
+
+		var msgCount int
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			var qErr error
+			msgCount, qErr = model.Query[models.Message]().
+				WhereEq("tenant_id", fix.tenant.ID).
+				WhereEq("conversation_id", fix.conv.ID).
+				Count(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("count committed messages: %v", err)
+		}
+		if msgCount != 1 {
+			t.Fatalf("committed messages = %d, want 1", msgCount)
+		}
+	})
 }

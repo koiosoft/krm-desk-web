@@ -30,6 +30,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Middleware(auth.Authenticate{}).Group(func(route *routing.Router) {
 		route.Post("/logout", authhandlers.Logout).Name("logout")
 		route.Post("/tenant/switch", tenant_switch.Switch).Name("tenant.switch")
+		if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
+			route.Post("/conversations/{uuid}/simulate-inbound", conversations.SimulateInbound).Name("conversations.simulate_inbound").Where("uuid", routing.UUID)
+		}
 	})
 
 	route.Middleware(auth.Authenticate{}, middleware.TenantContextTx{}).Group(func(route *routing.Router) {
@@ -40,9 +43,6 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/conversations/{uuid}", conversations.Show).Name("conversations.show").Where("uuid", routing.UUID)
 		route.Post("/conversations/{uuid}/messages", conversations.StoreMessage).Name("conversations.messages.store").Where("uuid", routing.UUID)
 		route.Post("/conversations/{uuid}/status", conversations.UpdateStatus).Name("conversations.status").Where("uuid", routing.UUID)
-		if cfg.App.Env == config.Local || cfg.App.Env == config.Testing {
-			route.Post("/conversations/{uuid}/simulate-inbound", conversations.SimulateInbound).Name("conversations.simulate_inbound").Where("uuid", routing.UUID)
-		}
 		route.Post("/conversations/{uuid}/typing", conversations.Typing).Name("conversations.typing").Where("uuid", routing.UUID)
 		route.Get("/inboxes", inboxes.Index).Name("inboxes.index")
 		route.Post("/inboxes", inboxes.Store).Name("inboxes.store")

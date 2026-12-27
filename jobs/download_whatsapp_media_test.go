@@ -17,18 +17,22 @@ import (
 	"testing"
 	"time"
 
+	laravel "go.laravel.com"
 	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
+	"go.laravel.com/queuetest"
 	"go.laravel.com/str"
 
 	appconfig "app/config"
 	"app/conversation"
 	"app/inbox"
 	"app/jobs"
+	"app/llm"
 	"app/models"
 	"app/services"
 	"app/tests"
@@ -1057,4 +1061,590 @@ func TestDownloadWhatsAppMediaJobLostRaceRemovesOnlyNewlyWrittenFile(t *testing.
 		return ev.AttachmentUUID == attSolo.UUID && ev.Status == models.AttachmentStatusReady
 	})
 	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+}
+
+func seedDownloadAITurnFixture(
+	t *testing.T,
+	ctx context.Context,
+	slug string,
+	mediaPolicy string,
+	supportsVision bool,
+) (aiTurnJobFixture, models.Attachment) {
+	t.Helper()
+
+	fix := seedAIJobFixture(t, ctx, slug)
+	t0 := time.Date(2026, 12, 26, 22, 0, 0, 0, time.UTC)
+	setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+	extMediaID := "wa-ai-dl-" + slug
+	var att models.Attachment
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		if err := model.Update(txCtx, &fix.primaryModel, db.Values{
+			"supports_vision": supportsVision,
+		}); err != nil {
+			return err
+		}
+		if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+			"media_policy": mediaPolicy,
+		}); err != nil {
+			return err
+		}
+		att = models.Attachment{
+			TenantID:         fix.tenantID,
+			UUID:             str.UUID7(),
+			ConversationID:   fix.conversation.ID,
+			MessageID:        fix.triggerMessageID,
+			StorageDisk:      models.AttachmentStorageDiskLocal,
+			StoragePath:      "",
+			OriginalFilename: "receipt.png",
+			MimeType:         "image/png",
+			SizeBytes:        0,
+			ExternalMediaID:  &extMediaID,
+			Status:           models.AttachmentStatusPending,
+		}
+		return model.Create(txCtx, &att)
+	}); err != nil {
+		t.Fatalf("configure download AI fixture %s: %v", slug, err)
+	}
+
+	return fix, att
+}
+
+func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
+	pngPayload := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0x42}, 64)...)
+
+	t.Run("ready transition re-enqueues ProcessAITurnJob post-commit only for analyze_with_ai and supports_vision", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		t0 := time.Date(2026, 12, 26, 22, 5, 0, 0, time.UTC)
+		client.TravelTo(t0)
+
+		fix, att := seedDownloadAITurnFixture(t, ctx, "dl-ai-ready-override", models.AIProfileMediaPolicyHandoffHuman, true)
+
+		// Verify effective media_policy honors agent_ai_configs.overrides["media_policy"].
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultConfig, db.Values{
+				"overrides": db.NewJSON(map[string]any{
+					"media_policy":       models.AIProfileMediaPolicyAnalyzeWithAI,
+					"coalesce_window_ms": 1500,
+				}),
+			}); err != nil {
+				return err
+			}
+			fix.defaultProfile.MediaPolicy = models.AIProfileMediaPolicyHandoffHuman
+			return nil
+		}); err != nil {
+			t.Fatalf("set agent override: %v", err)
+		}
+
+		storage, err := services.NewLocalMediaStorage(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalMediaStorage: %v", err)
+		}
+		t.Cleanup(jobs.WithMediaStorage(storage))
+
+		reg := inbox.NewRegistry()
+		if err := reg.Register(raceMediaDriver{
+			channel: models.InboxChannelWhatsApp,
+			downloadFn: func(context.Context, models.Inbox, string) (inbox.WhatsAppMedia, error) {
+				return inbox.WhatsAppMedia{
+					ID:       *att.ExternalMediaID,
+					MimeType: "image/png",
+					FileSize: int64(len(pngPayload)),
+					Data:     pngPayload,
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		client.Attempt(jobs.DownloadWhatsAppMediaJob{
+			TenantID:        fix.tenantID,
+			TenantUUID:      fix.tenantUUID,
+			AttachmentID:    att.ID,
+			AttachmentUUID:  att.UUID,
+			InboxID:         fix.inbox.ID,
+			InboxUUID:       fix.inbox.UUID,
+			ConversationID:  fix.conversation.ID,
+			MessageID:       fix.triggerMessageID,
+			ExternalMediaID: *att.ExternalMediaID,
+		}).AssertSucceeded()
+
+		dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
+		broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+		queued.AssertPushed(func(pushed queuetest.Job[jobs.ProcessAITurnJob]) bool {
+			return pushed.Delay == 1500*time.Millisecond &&
+				pushed.Job.TenantID == fix.tenantID &&
+				pushed.Job.TenantUUID == fix.tenantUUID &&
+				pushed.Job.ConversationID == fix.conversation.ID &&
+				pushed.Job.ConversationUUID == fix.conversation.UUID &&
+				pushed.Job.TriggerMessageID == fix.triggerMessageID &&
+				pushed.Job.EnqueuedAt.Equal(t0)
+		})
+	})
+
+	t.Run("failed transition re-enqueues ProcessAITurnJob post-commit and triggers 0-token attachment_failed_fallback", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		t0 := time.Date(2026, 12, 26, 22, 10, 0, 0, time.UTC)
+		client.TravelTo(t0)
+
+		fix, att := seedDownloadAITurnFixture(t, ctx, "dl-ai-failed", models.AIProfileMediaPolicyAnalyzeWithAI, true)
+
+		storage, err := services.NewLocalMediaStorage(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalMediaStorage: %v", err)
+		}
+		t.Cleanup(jobs.WithMediaStorage(storage))
+
+		reg := inbox.NewRegistry()
+		if err := reg.Register(raceMediaDriver{
+			channel: models.InboxChannelWhatsApp,
+			downloadFn: func(context.Context, models.Inbox, string) (inbox.WhatsAppMedia, error) {
+				return inbox.WhatsAppMedia{}, errors.New("upstream media CDN timeout")
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		broadcasts := broadcasttest.New(client)
+
+		client.Attempt(jobs.DownloadWhatsAppMediaJob{
+			TenantID:        fix.tenantID,
+			TenantUUID:      fix.tenantUUID,
+			AttachmentID:    att.ID,
+			AttachmentUUID:  att.UUID,
+			InboxID:         fix.inbox.ID,
+			InboxUUID:       fix.inbox.UUID,
+			ConversationID:  fix.conversation.ID,
+			MessageID:       fix.triggerMessageID,
+			ExternalMediaID: *att.ExternalMediaID,
+		}).AssertFailed()
+
+		dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
+		broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+		pushed := queued.Pushed[jobs.ProcessAITurnJob]()
+		if len(pushed) != 1 || pushed[0].Job.TriggerMessageID != fix.triggerMessageID {
+			t.Fatalf("unexpected pushed ProcessAITurnJob list: %+v", pushed)
+		}
+
+		// Execute the re-enqueued ProcessAITurnJob and verify it skips the LLM and executes 0-token handoff_human.
+		var llmCalls atomic.Int32
+		llmReg := llm.NewRegistry()
+		if err := llmReg.Register(&stubAIJobLLMDriver{
+			driverName: models.AIProviderDriverOpenAICompatible,
+			fn: func(context.Context, llm.ChatRequest) (llm.ChatResponse, error) {
+				llmCalls.Add(1)
+				return llm.ChatResponse{Content: "should not be called"}, nil
+			},
+		}); err != nil {
+			t.Fatalf("llmReg.Register: %v", err)
+		}
+		t.Cleanup(jobs.WithLLMRegistry(llmReg))
+
+		if err := pushed[0].Job.Handle(ctx); err != nil {
+			t.Fatalf("ProcessAITurnJob.Handle after failed download: %v", err)
+		}
+		if llmCalls.Load() != 0 {
+			t.Fatalf("expected 0 LLM calls on attachment_failed_fallback, got %d", llmCalls.Load())
+		}
+
+		conv := reloadAIJobConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+		if !conv.AIPaused || conv.AIPauseReason == nil || *conv.AIPauseReason != "attachment_failed_fallback" {
+			t.Fatalf("expected ai_paused=true with reason attachment_failed_fallback, got paused=%t reason=%v", conv.AIPaused, conv.AIPauseReason)
+		}
+		logs := loadAIJobTurnLogs(t, ctx, fix.tenantID, fix.conversation.ID)
+		if len(logs) != 1 ||
+			logs[0].Outcome != models.AITurnLogOutcomeHandoffHuman ||
+			logs[0].Reason == nil || *logs[0].Reason != "attachment_failed_fallback" ||
+			logs[0].TotalTokens == nil || *logs[0].TotalTokens != 0 {
+			t.Fatalf("unexpected turn logs on attachment_failed_fallback: %+v", logs)
+		}
+	})
+
+	t.Run("does not re-enqueue for handoff_human, ask_text, or vision-disabled configs on ready or failed", func(t *testing.T) {
+		cases := []struct {
+			name           string
+			mediaPolicy    string
+			supportsVision bool
+			failDownload   bool
+		}{
+			{"handoff_human ready", models.AIProfileMediaPolicyHandoffHuman, true, false},
+			{"handoff_human failed", models.AIProfileMediaPolicyHandoffHuman, true, true},
+			{"ask_text ready", models.AIProfileMediaPolicyAskText, true, false},
+			{"ask_text failed", models.AIProfileMediaPolicyAskText, true, true},
+			{"vision disabled ready", models.AIProfileMediaPolicyAnalyzeWithAI, false, false},
+			{"vision disabled failed", models.AIProfileMediaPolicyAnalyzeWithAI, false, true},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				client := newAIJobTestClient(t)
+				ctx := client.Context()
+				fix, att := seedDownloadAITurnFixture(t, ctx, "no-reenq-"+strings.ReplaceAll(tc.name, " ", "-"), tc.mediaPolicy, tc.supportsVision)
+
+				storage, err := services.NewLocalMediaStorage(t.TempDir())
+				if err != nil {
+					t.Fatalf("NewLocalMediaStorage: %v", err)
+				}
+				t.Cleanup(jobs.WithMediaStorage(storage))
+
+				reg := inbox.NewRegistry()
+				if err := reg.Register(raceMediaDriver{
+					channel: models.InboxChannelWhatsApp,
+					downloadFn: func(context.Context, models.Inbox, string) (inbox.WhatsAppMedia, error) {
+						if tc.failDownload {
+							return inbox.WhatsAppMedia{}, errors.New("download error")
+						}
+						return inbox.WhatsAppMedia{
+							ID:       *att.ExternalMediaID,
+							MimeType: "image/png",
+							FileSize: int64(len(pngPayload)),
+							Data:     pngPayload,
+						}, nil
+					},
+				}); err != nil {
+					t.Fatalf("reg.Register: %v", err)
+				}
+				t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+				queued := queuetest.New(client)
+				_ = broadcasttest.New(client)
+				attempt := client.Attempt(jobs.DownloadWhatsAppMediaJob{
+					TenantID:        fix.tenantID,
+					TenantUUID:      fix.tenantUUID,
+					AttachmentID:    att.ID,
+					AttachmentUUID:  att.UUID,
+					InboxID:         fix.inbox.ID,
+					InboxUUID:       fix.inbox.UUID,
+					ConversationID:  fix.conversation.ID,
+					MessageID:       fix.triggerMessageID,
+					ExternalMediaID: *att.ExternalMediaID,
+				})
+				if tc.failDownload {
+					attempt.AssertFailed()
+				} else {
+					attempt.AssertSucceeded()
+				}
+				queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
+			})
+		}
+	})
+
+	t.Run("uses latest inbound trigger in same turn and skips re-enqueue if outbound reply already sent", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		t0 := time.Date(2026, 12, 26, 22, 15, 0, 0, time.UTC)
+		client.TravelTo(t0)
+
+		fix, att := seedDownloadAITurnFixture(t, ctx, "dl-coalesce-msg", models.AIProfileMediaPolicyAnalyzeWithAI, true)
+
+		var newerInboundID int64
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			msg2 := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "Please check this screenshot",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+			}
+			if err := model.Create(txCtx, &msg2); err != nil {
+				return err
+			}
+			newerInboundID = msg2.ID
+			return nil
+		}); err != nil {
+			t.Fatalf("insert newer inbound: %v", err)
+		}
+
+		storage, err := services.NewLocalMediaStorage(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalMediaStorage: %v", err)
+		}
+		t.Cleanup(jobs.WithMediaStorage(storage))
+
+		reg := inbox.NewRegistry()
+		if err := reg.Register(raceMediaDriver{
+			channel: models.InboxChannelWhatsApp,
+			downloadFn: func(context.Context, models.Inbox, string) (inbox.WhatsAppMedia, error) {
+				return inbox.WhatsAppMedia{
+					ID:       *att.ExternalMediaID,
+					MimeType: "image/png",
+					FileSize: int64(len(pngPayload)),
+					Data:     pngPayload,
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+		queued := queuetest.New(client)
+		client.Attempt(jobs.DownloadWhatsAppMediaJob{
+			TenantID:        fix.tenantID,
+			TenantUUID:      fix.tenantUUID,
+			AttachmentID:    att.ID,
+			AttachmentUUID:  att.UUID,
+			InboxID:         fix.inbox.ID,
+			InboxUUID:       fix.inbox.UUID,
+			ConversationID:  fix.conversation.ID,
+			MessageID:       fix.triggerMessageID,
+			ExternalMediaID: *att.ExternalMediaID,
+		}).AssertSucceeded()
+
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+		queued.AssertPushed(func(pushed queuetest.Job[jobs.ProcessAITurnJob]) bool {
+			return pushed.Job.TriggerMessageID == newerInboundID
+		})
+
+		// Prior-turn attachment after an outbound reply must not re-enqueue.
+		ext2 := "wa-old-turn-att"
+		var att2 models.Attachment
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			out := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionOutbound,
+				SenderType:     models.MessageSenderTypeAgent,
+				SenderAgentID:  &fix.defaultAgent.ID,
+				Body:           "Handled",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+			}
+			if err := model.Create(txCtx, &out); err != nil {
+				return err
+			}
+			att2 = models.Attachment{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   fix.conversation.ID,
+				MessageID:        fix.triggerMessageID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "",
+				OriginalFilename: "old.png",
+				MimeType:         "image/png",
+				SizeBytes:        0,
+				ExternalMediaID:  &ext2,
+				Status:           models.AttachmentStatusPending,
+			}
+			return model.Create(txCtx, &att2)
+		}); err != nil {
+			t.Fatalf("seed prior turn attachment: %v", err)
+		}
+
+		client.Attempt(jobs.DownloadWhatsAppMediaJob{
+			TenantID:        fix.tenantID,
+			TenantUUID:      fix.tenantUUID,
+			AttachmentID:    att2.ID,
+			AttachmentUUID:  att2.UUID,
+			InboxID:         fix.inbox.ID,
+			InboxUUID:       fix.inbox.UUID,
+			ConversationID:  fix.conversation.ID,
+			MessageID:       fix.triggerMessageID,
+			ExternalMediaID: ext2,
+		}).AssertSucceeded()
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+	})
+
+	t.Run("outer tx rollback suppresses re-enqueue", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix, att := seedDownloadAITurnFixture(t, ctx, "dl-ai-rollback", models.AIProfileMediaPolicyAnalyzeWithAI, true)
+
+		storage, err := services.NewLocalMediaStorage(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalMediaStorage: %v", err)
+		}
+		t.Cleanup(jobs.WithMediaStorage(storage))
+
+		reg := inbox.NewRegistry()
+		if err := reg.Register(raceMediaDriver{
+			channel: models.InboxChannelWhatsApp,
+			downloadFn: func(context.Context, models.Inbox, string) (inbox.WhatsAppMedia, error) {
+				return inbox.WhatsAppMedia{
+					ID:       *att.ExternalMediaID,
+					MimeType: "image/png",
+					FileSize: int64(len(pngPayload)),
+					Data:     pngPayload,
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+		queued := queuetest.New(client)
+		_ = broadcasttest.New(client)
+		rbErr := db.Transaction(ctx, func(txCtx context.Context) error {
+			if err := (jobs.DownloadWhatsAppMediaJob{
+				TenantID:        fix.tenantID,
+				TenantUUID:      fix.tenantUUID,
+				AttachmentID:    att.ID,
+				AttachmentUUID:  att.UUID,
+				InboxID:         fix.inbox.ID,
+				InboxUUID:       fix.inbox.UUID,
+				ConversationID:  fix.conversation.ID,
+				MessageID:       fix.triggerMessageID,
+				ExternalMediaID: *att.ExternalMediaID,
+			}).Handle(txCtx); err != nil {
+				return err
+			}
+			return errors.New("abort outer tx")
+		})
+		if rbErr == nil {
+			t.Fatal("expected rollback error")
+		}
+		queued.AssertNothingPushed()
+	})
+
+	t.Run("post-commit dispatch errors are returned directly on ready and failed transitions", func(t *testing.T) {
+		for _, failDownload := range []bool{false, true} {
+			t.Run(fmt.Sprintf("failDownload=%t", failDownload), func(t *testing.T) {
+				sentinelErr := errors.New("redis dispatch error")
+				driver := &selectiveFailQueueDriver{
+					match: "ProcessAITurnJob",
+					err:   sentinelErr,
+				}
+				errClient := newAIJobTestClient(t,
+					laraveltest.OptionFunc(func(_ testing.TB, opts *laravel.Options) {
+						opts.QueueConnections = map[string]queue.Connection{
+							"failing-redis": {Driver: driver, Queue: "default"},
+						}
+					}),
+					laraveltest.Queue("failing-redis"),
+				)
+				errCtx := errClient.Context()
+				_ = broadcasttest.New(errClient)
+
+				slug := fmt.Sprintf("dl-ai-err-%t", failDownload)
+				errFix, errAtt := seedDownloadAITurnFixture(t, errCtx, slug, models.AIProfileMediaPolicyAnalyzeWithAI, true)
+
+				errStorage, err := services.NewLocalMediaStorage(t.TempDir())
+				if err != nil {
+					t.Fatalf("NewLocalMediaStorage: %v", err)
+				}
+				t.Cleanup(jobs.WithMediaStorage(errStorage))
+
+				errReg := inbox.NewRegistry()
+				if err := errReg.Register(raceMediaDriver{
+					channel: models.InboxChannelWhatsApp,
+					downloadFn: func(context.Context, models.Inbox, string) (inbox.WhatsAppMedia, error) {
+						if failDownload {
+							return inbox.WhatsAppMedia{}, errors.New("cdn error")
+						}
+						return inbox.WhatsAppMedia{
+							ID:       *errAtt.ExternalMediaID,
+							MimeType: "image/png",
+							FileSize: int64(len(pngPayload)),
+							Data:     pngPayload,
+						}, nil
+					},
+				}); err != nil {
+					t.Fatalf("errReg.Register: %v", err)
+				}
+				t.Cleanup(jobs.WithChannelDriverRegistry(errReg))
+
+				handleErr := (jobs.DownloadWhatsAppMediaJob{
+					TenantID:        errFix.tenantID,
+					TenantUUID:      errFix.tenantUUID,
+					AttachmentID:    errAtt.ID,
+					AttachmentUUID:  errAtt.UUID,
+					InboxID:         errFix.inbox.ID,
+					InboxUUID:       errFix.inbox.UUID,
+					ConversationID:  errFix.conversation.ID,
+					MessageID:       errFix.triggerMessageID,
+					ExternalMediaID: *errAtt.ExternalMediaID,
+				}).Handle(errCtx)
+
+				if !errors.Is(handleErr, sentinelErr) {
+					t.Fatalf("failDownload=%t: Handle error = %v, want %v", failDownload, handleErr, sentinelErr)
+				}
+
+				var reloaded models.Attachment
+				if err := (services.TenantContext{}).WithTenantOnlyTx(errCtx, errFix.tenantID, func(txCtx context.Context) error {
+					var qErr error
+					reloaded, qErr = model.Query[models.Attachment]().WhereEq("id", errAtt.ID).First(txCtx)
+					return qErr
+				}); err != nil {
+					t.Fatalf("reload attachment: %v", err)
+				}
+				wantStatus := models.AttachmentStatusReady
+				if failDownload {
+					wantStatus = models.AttachmentStatusFailed
+				}
+				if reloaded.Status != wantStatus {
+					t.Fatalf("failDownload=%t: persisted status = %q, want %q", failDownload, reloaded.Status, wantStatus)
+				}
+			})
+		}
+	})
+
+	t.Run("lost update race does not re-enqueue ProcessAITurnJob", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix, att := seedDownloadAITurnFixture(t, ctx, "dl-ai-lost-race", models.AIProfileMediaPolicyAnalyzeWithAI, true)
+
+		storage, err := services.NewLocalMediaStorage(t.TempDir())
+		if err != nil {
+			t.Fatalf("NewLocalMediaStorage: %v", err)
+		}
+		t.Cleanup(jobs.WithMediaStorage(storage))
+
+		reg := inbox.NewRegistry()
+		if err := reg.Register(raceMediaDriver{
+			channel: models.InboxChannelWhatsApp,
+			downloadFn: func(ctx context.Context, _ models.Inbox, mediaID string) (inbox.WhatsAppMedia, error) {
+				if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+					_, updateErr := db.Table("attachments").
+						WhereEq("tenant_id", fix.tenantID).
+						WhereEq("id", att.ID).
+						WhereEq("status", models.AttachmentStatusPending).
+						Update(txCtx, db.Values{
+							"status":       models.AttachmentStatusReady,
+							"storage_path": "tenants/winner/file.png",
+							"updated_at":   time.Now().UTC(),
+						})
+					return updateErr
+				}); err != nil {
+					return inbox.WhatsAppMedia{}, err
+				}
+				return inbox.WhatsAppMedia{
+					ID:       mediaID,
+					MimeType: "image/png",
+					FileSize: int64(len(pngPayload)),
+					Data:     pngPayload,
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
+
+		queued := queuetest.New(client)
+		_ = broadcasttest.New(client)
+		client.Attempt(jobs.DownloadWhatsAppMediaJob{
+			TenantID:        fix.tenantID,
+			TenantUUID:      fix.tenantUUID,
+			AttachmentID:    att.ID,
+			AttachmentUUID:  att.UUID,
+			InboxID:         fix.inbox.ID,
+			InboxUUID:       fix.inbox.UUID,
+			ConversationID:  fix.conversation.ID,
+			MessageID:       fix.triggerMessageID,
+			ExternalMediaID: *att.ExternalMediaID,
+		}).AssertSucceeded()
+		queued.AssertNothingPushed()
+	})
 }

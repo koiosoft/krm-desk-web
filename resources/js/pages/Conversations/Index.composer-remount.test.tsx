@@ -284,9 +284,9 @@ describe('Conversations/Index composer isolation (UIT001)', () => {
         expect(getDraftTextarea(composerB).value).toBe('');
         expect(composerB.getAttribute('data-composer-mode')).toBe('outbound');
         expect(composerB.querySelector('[data-selected-attachment]')).toBeNull();
-        expect(
-            (within(composerB).getByRole('button', { name: /send reply/i }) as HTMLButtonElement).disabled,
-        ).toBe(true);
+        expect((within(composerB).getByRole('button', { name: /send reply/i }) as HTMLButtonElement).disabled).toBe(
+            true,
+        );
     });
 
     it('does not remount the composer on a live refresh of the same conversation (draft survives)', () => {
