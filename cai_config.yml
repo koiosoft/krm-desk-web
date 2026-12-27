@@ -10,7 +10,7 @@ squash_prompt_file: ''
 full_files_prompt_file: ''
 token_logging: true
 measure_time: false
-timeout: 30
+timeout: 120
 full_files: false
 max_diff_bytes: 0
 pr_to_file: false
@@ -49,4 +49,4 @@ xai:
     temperature: 0
 openrouter:
     base_url: https://openrouter.ai/api/v1
-    model: qwen/qwen3.7-flash
+    model: deepseek/deepseek-v4.1-flash-1214
