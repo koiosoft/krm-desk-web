@@ -1,3 +1,5 @@
 ## Specification: TASK005
-Add unexported const maxTimeoutMS = 600_000 in llm/openai_compatible.go and reject *req.TimeoutMS greater than that value before duration conversion, context.WithTimeout creation, or HTTP dispatch.
-Return the existing sanitized invalidRequestErr validation error from llm/openai_compatible.go for oversized timeouts, including 4611686018427387903, instead of permitting overflow into a negative deadline. Preserve existing handling for timeout values outside this new upper-bound case.
+Add ModelKind and EmbeddingDimensions to models/ai_model.go without removing or changing existing fields. Preserve current safe serialization, credential redaction, UUID identity and tenant-scoping behavior.
+Add embedding_prompt_tokens, embedding_latency_ms, retrieval_latency_ms, retrieval_mode and retrieved_chunks representations to models/ai_turn_log.go. Expose only safe telemetry through safeAITurnLogResponse while keeping internal ids and secrets redacted.
+Constrain retrieved-chunk summaries in models/ai_turn_log.go to item_uuid, collection_uuid, chunk_index, source and score; do not include BIGINT ids, PII, raw vectors or unbounded full text.
+Preserve Updating and Deleting rejection with ErrAITurnLogImmutable in models/ai_turn_log.go, and retain the existing 500-rune SanitizeAITurnLogError behavior.

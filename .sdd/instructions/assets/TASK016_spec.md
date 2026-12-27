@@ -1,0 +1,5 @@
+## Specification: TASK016
+Add overrideKnowledgeRetr services.KnowledgeRetriever and resolveKnowledgeRetriever to jobs/process_ai_turn_job.go, mirroring overrideLLMRegistry and overrideLLMClient and defaulting to services.NewPostgresHybridKnowledgeRetriever().
+Call Retrieve once in ProcessAITurnJob.Handle in jobs/process_ai_turn_job.go only after EvaluateAIPreTurn returns DecisionProceed and authorizes the LLM call, outside any transaction. Supply the tenant, profile, bounded coalesced inbound query, resolved embedding registry and HTTP client.
+Pass the same retrieval result pointer into PrimaryGenerationInput, JEVTurnInput and AITurnPersistenceInput in jobs/process_ai_turn_job.go without adding retrieval state to AIPreTurnSnapshot.
+Preserve zero retrieval calls and zero embedding tokens on absorbed bursts, human-agent handling, ai_paused, expired 24-hour windows, and handoff_human or ask_text media-policy exits in jobs/process_ai_turn_job.go.

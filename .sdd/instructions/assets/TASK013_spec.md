@@ -1,3 +1,2 @@
 ## Specification: TASK013
-Change database/seeders/koiosoft_ai_seeder.go from aborting when no active WhatsApp inbox exists to emitting slog.Warn and completing the idempotent provider, model, profile, Sofía agent, and agent_ai_configs UPSERTs.
-Preserve idempotent inbox linking in database/seeders/koiosoft_ai_seeder.go when one active WhatsApp inbox exists, so make seed SEEDER=koiosoft-ai succeeds with either zero or one active inbox.
+Add IndexKnowledgeItemJob to jobs.All in the existing jobs registry file, preserving the registry's established construction and job-resolution conventions.

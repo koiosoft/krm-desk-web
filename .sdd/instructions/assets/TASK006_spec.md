@@ -1,3 +1,5 @@
 ## Specification: TASK006
-Remove ErrDriverNotConfigured from llm/driver.go rather than retaining the unused sentinel; update its test references through the test work so repository search ultimately returns zero occurrences.
-Add a built.Driver() == driverName check to DriverWithClient in llm/driver.go. Return a descriptive typed error through the package's established error conventions instead of returning a driver whose identity differs from the requested name.
+Extend LLMDriver in llm/driver.go with Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error), retaining Driver and ChatCompletion unchanged.
+Add EmbedRequest to llm/types.go with BaseURL string, APIKey string tagged json:"-", ExtraHeaders map[string]string tagged json:"-", Model string, Inputs []string, ExpectedDimensions int and TimeoutMS *int. Preserve the specified JSON names base_url, model, inputs, expected_dimensions and timeout_ms, with omitempty on the last two.
+Add EmbedResponse to llm/types.go with Vectors [][]float32, Usage TokenUsage, LatencyMS int and RawModel string using vectors, usage, latency_ms and raw_model JSON names.
+Implement EmbedRequest.LogValue and EmbedRequest.Format in llm/types.go with the same redaction shape as ChatRequest, never exposing APIKey or ExtraHeaders.

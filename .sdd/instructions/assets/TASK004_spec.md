@@ -1,3 +1,4 @@
 ## Specification: TASK004
-Extend destination rejection in llm/ssrf.go to cover 192.0.2.0/24, 198.18.0.0/15, 198.51.100.0/24, 203.0.113.0/24, 240.0.0.0/4, and 192.88.99.0/24. Apply the same isPublicDestinationAddr policy to literal addresses and DNS-resolved destinations.
-Preserve legitimate public-address acceptance in llm/ssrf.go, including 8.8.8.8, and do not add the explicitly withdrawn Location-header follow-up on redirect errors.
+Add models/knowledge_chunk.go and models/ai_profile_knowledge_collection.go matching the chunk and bridge schemas, using the existing model conventions, TableName methods and supported tenant-scoping helpers. Use UUID creation and route-key behavior for knowledge chunks; do not invent a UUID column for the bridge.
+Prevent internal ids, foreign-key ids and raw vectors from appearing in JSON or logs in models/knowledge_chunk.go and models/ai_profile_knowledge_collection.go. Follow the safe response and LogValue conventions from models/ai_model.go.
+Keep vector writes outside generic ORM creation in models/knowledge_chunk.go: indexing must use explicit SQL with ?::vector casts, and retrieval must not select unused 1536-float vectors into model structs.

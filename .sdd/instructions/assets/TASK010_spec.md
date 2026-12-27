@@ -1,2 +1,6 @@
 ## Specification: TASK010
-Remove AIPreTurnResult.RequestAIPause and its associated production assignments or reads from services/ai_preturn.go, replacing the dead field with no new API or pause mechanism.
+Add KnowledgeRetrievalInput and KnowledgeRetriever in services/knowledge_retriever.go with TenantID, AIProfileID, Query, EmbedRegistry and HTTPClient fields and Retrieve(ctx context.Context, input KnowledgeRetrievalInput) (KnowledgeRetrievalResult, error). Treat Query as the bounded concatenation of coalesced inbound messages.
+Add RetrievedSnippet, RetrievedChunk and KnowledgeRetrievalResult in services/knowledge_retriever.go with the exact required content, UUID, priority, score, source, telemetry, SanitizedError and TurnLogChunks fields. Restrict retrieval modes to none, always_only, hybrid and lexical_fallback.
+Add TurnLogRetrievedChunk in services/knowledge_retriever.go as a compact JSON-ready projection containing only item_uuid, collection_uuid, chunk_index, source and score.
+Implement LogValue and Format on KnowledgeRetrievalResult and its subtypes in services/knowledge_retriever.go without raw vectors or unsafe payloads. Give any new resolved embedding configuration carrying EncryptedAPIKey or ExtraHeaders equivalent safe logging and formatting.
+Add a shared pgvector-literal helper in services/knowledge_retriever.go that validates dimensions, finiteness and nonzero norm before producing a bound SQL value. Use explicit ?::vector casts rather than string interpolation or generic model.Create for vector columns.

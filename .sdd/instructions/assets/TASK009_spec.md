@@ -1,4 +1,3 @@
 ## Specification: TASK009
-Replace history-window-derived collectCurrentTurnAttachments behavior in services/ai_preturn.go with a dedicated tenant-scoped database query anchored to triggerMsg, using the existing model.Query and query-builder conventions.
-Find the last outbound message strictly before (triggerMsg.CreatedAt, triggerMsg.ID) in services/ai_preturn.go and use it as the exclusive lower boundary, or use conversation start if none exists; collect attachments from all inbound messages through and including the trigger using the same timestamp/ID ordering.
-Restrict history_limit in services/ai_preturn.go to conversational history sent to the LLM, not media-policy evaluation. Enforce handoff_human or ask_text at zero tokens when history_limit = 1 and an inbound burst contains three messages with media on the first and text on the last.
+Add ChunkKnowledgeText(title, content string) []string in services/knowledge_chunker.go using deterministic approximately 900–1200-character chunks and approximately 150 characters of overlap, producing at least one non-empty chunk for valid knowledge input.
+Add ComputeKnowledgeContentHash(title, content, injectionMode string) string in services/knowledge_chunker.go returning a stable SHA-256 hexadecimal hash over title, content and injection_mode so stale indexing work can be detected.

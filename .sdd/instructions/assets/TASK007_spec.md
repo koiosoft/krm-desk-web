@@ -1,3 +1,6 @@
 ## Specification: TASK007
-Change JEVSupervisionResult.ApplyToTurnLog in services/ai_supervisor.go from recomputing away the primary aggregate total to max(primaryPrompt + primaryCompletion, existingPrimaryTotal) + decisionTotalTokens, retaining its public signature.
-Preserve token-breakdown composition in services/ai_supervisor.go while satisfying the required examples: primary total_tokens=900 with prompt/completion 0/0 plus decision total 100 yields 1000; primary breakdown 400+200 plus decision breakdown 80+20 yields 700.
+Add OpenAICompatibleDriver.Embed in llm/openai_compatible.go using the existing ChatCompletion guard sequence: nil driver/context checks, context-error classification, destinationPolicy, ValidateBaseURL, ValidateDestinationURL, maxTimeoutMS ceiling, applyRequestHeaders, transport and status classification, and sanitized errors.
+Build POST /embeddings in llm/openai_compatible.go by trimming trailing slashes from the validated base URL and appending /embeddings. Send batched Inputs using the provider's embeddings request format.
+Reuse all existing SSRF checks, including the six RFC 6890 ranges, reserved-header filtering and the 2 MiB response limit in llm/openai_compatible.go. Read at most maxOpenAIResponseBodyBytes+1 and return ErrProviderResponseTooLarge for oversized responses.
+Parse embedding responses in llm/openai_compatible.go by provider index and require the result count to equal len(Inputs). Reject empty vectors, wrong ExpectedDimensions when positive, NaN, Inf and zero L2 norm before returning vectors.
+Populate usage, latency and raw model in llm/openai_compatible.go without returning provider bodies, credentials or other unsanitized error details.

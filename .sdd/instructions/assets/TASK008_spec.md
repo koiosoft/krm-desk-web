@@ -1,3 +1,2 @@
 ## Specification: TASK008
-Harden ParseJEVVerdict in services/ai_supervisor.go to reject duplicate keys and uppercase or case-colliding keys instead of accepting encoding/json overwrite or case-insensitive matching behavior; retain ParseJEVVerdict(raw string) (ParsedJEVVerdict, error).
-Route ambiguous inputs to the existing parse-failure and jev_fallback_action path in services/ai_supervisor.go. Reject both {"verdict":"HANDOFF_HUMAN","verdict":"APPROVE"} and {"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}.
+Add the Embed method required by llm/driver.go to any additional existing production LLMDriver implementations, preserving their current chat behavior and error-sanitization conventions. Do not invent a provider integration where no additional implementation exists.

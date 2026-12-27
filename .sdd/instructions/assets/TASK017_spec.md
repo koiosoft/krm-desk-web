@@ -1,0 +1,5 @@
+## Specification: TASK017
+Add database/seeders/koiosoft_knowledge_seeder.go and database/seeders/data/koiosoft_snippets.json, loading approved factual data with //go:embed. Keep company facts separate from system_prompt, guardrails and jev_rules.
+Reuse lookupKoiosoftTenant in database/seeders/koiosoft_knowledge_seeder.go with the existing relax, select and immediate FORCE RLS restoration pattern; propagate errors without masking them with SQLSTATE 25P02.
+Upsert the embedding model, business_snippets collection, profile collection link and knowledge items in database/seeders/koiosoft_knowledge_seeder.go using tenant-scoped INSERT ... ON CONFLICT ... DO UPDATE ... RETURNING id patterns from koiosoft_ai_seeder.go. Resolve AI_EMBEDDING_MODEL_SLUG with default openai/text-embedding-3-small and associate the model with the collection rather than the profile.
+Compute item content hashes in database/seeders/koiosoft_knowledge_seeder.go and avoid re-queuing unchanged ready items. Dispatch IndexKnowledgeItemJob only after the transaction has successfully committed, using the established explicit post-commit work pattern rather than db.AfterCommit for critical dispatch.
