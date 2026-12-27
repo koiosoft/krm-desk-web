@@ -212,7 +212,7 @@ func TestRegistryInjectableHTTPClientAndFactory(t *testing.T) {
 	}
 }
 
-func TestDefaultDriverContextAndNotConfiguredGuard(t *testing.T) {
+func TestDefaultDriverRetainsContextGuards(t *testing.T) {
 	drv, err := Driver(DriverOpenAICompatible)
 	if err != nil {
 		t.Fatalf("Driver error = %v", err)
@@ -313,6 +313,58 @@ func TestRegistryValidationAndConcurrency(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
+}
+
+func TestDriverWithClientEnforcesMatchingAndMismatchedIdentities(t *testing.T) {
+	reg := NewRegistry()
+	var calls atomic.Int32
+	if err := reg.RegisterFactory(DriverOpenAICompatible, func(c *http.Client) LLMDriver {
+		if calls.Add(1) <= 2 {
+			return &stubHTTPDriver{name: DriverOpenAICompatible, httpClient: c, reply: "matched"}
+		}
+		return &stubHTTPDriver{name: "mismatched-driver", httpClient: c}
+	}); err != nil {
+		t.Fatalf("RegisterFactory error = %v", err)
+	}
+
+	matched, err := reg.DriverWithClient(DriverOpenAICompatible, &http.Client{})
+	if err != nil {
+		t.Fatalf("DriverWithClient matching identity error = %v", err)
+	}
+	if matched == nil || matched.Driver() != DriverOpenAICompatible {
+		t.Fatalf("DriverWithClient matching identity = %v, want %s", matched, DriverOpenAICompatible)
+	}
+	if res, err := matched.ChatCompletion(context.Background(), ChatRequest{}); err != nil || res.Content != "matched" {
+		t.Fatalf("matched.ChatCompletion = (%+v, %v), want content=matched", res, err)
+	}
+
+	drv, err := reg.DriverWithClient(DriverOpenAICompatible, &http.Client{})
+	if !errors.Is(err, ErrDriverIdentityMismatch) {
+		t.Fatalf("DriverWithClient error = %v, want ErrDriverIdentityMismatch", err)
+	}
+	if drv != nil {
+		t.Fatalf("DriverWithClient returned driver %v on mismatch, want nil", drv)
+	}
+	if status := web.StatusOf(err); status != http.StatusInternalServerError {
+		t.Fatalf("web.StatusOf(err) = %d, want %d", status, http.StatusInternalServerError)
+	}
+	var perm interface{ Permanent() bool }
+	if !errors.As(err, &perm) || !perm.Permanent() {
+		t.Fatal("ErrDriverIdentityMismatch must report Permanent() == true")
+	}
+	if !strings.Contains(err.Error(), "mismatched-driver") || !strings.Contains(err.Error(), DriverOpenAICompatible) {
+		t.Fatalf("error %q should describe actual and requested driver names", err.Error())
+	}
+
+	// Also reject mismatched concrete driver in fallback lookup.
+	reg.mu.Lock()
+	delete(reg.factories, DriverOpenAICompatible)
+	reg.drivers[DriverOpenAICompatible] = &stubHTTPDriver{name: "fallback-mismatch"}
+	reg.mu.Unlock()
+
+	if fallbackDrv, err := reg.DriverWithClient(DriverOpenAICompatible, &http.Client{}); !errors.Is(err, ErrDriverIdentityMismatch) || fallbackDrv != nil {
+		t.Fatalf("DriverWithClient fallback = (%v, %v), want (nil, ErrDriverIdentityMismatch)", fallbackDrv, err)
+	}
 }
 
 func TestChatRequestRedactsSecretsAndMediaBytes(t *testing.T) {

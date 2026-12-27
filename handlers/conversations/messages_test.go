@@ -422,10 +422,10 @@ func TestStoreMessageSoftDeletedInboxBlocksCreationAndDispatch(t *testing.T) {
 	assertUnavailableInboxRejectsEveryDirection(t, client, fix, mediaRoot)
 }
 
-// TestStoreMessageInboxLookupRemainsTenantScoped verifies the availability
-// lookup still filters tenant_id: a conversation pointing at another tenant's
-// active inbox is rejected, while that same inbox keeps working inside its
-// own tenant (proving the rejection comes from tenant scoping, not state).
+// TestStoreMessageInboxLookupRemainsTenantScoped verifies that cross-tenant
+// inbox references are rejected both at the database composite FK boundary and
+// by StoreMessage's tenant-scoped lookup, while that same inbox keeps working
+// inside its own tenant (proving the rejection comes from tenant scoping, not state).
 func TestStoreMessageInboxLookupRemainsTenantScoped(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
@@ -433,12 +433,15 @@ func TestStoreMessageInboxLookupRemainsTenantScoped(t *testing.T) {
 	fixHome := seedActionsFixture(t, client, "msg-unit-inbox-home", "unit-msg-inbox-home@example.test", true, true)
 	fixForeign := seedActionsFixture(t, client, "msg-unit-inbox-foreign", "unit-msg-inbox-foreign@example.test", true, true)
 
-	// Repoint the home conversation at the foreign tenant's active inbox.
+	// Composite tenant FK forbids repointing home conversation to foreign tenant's active inbox.
 	err := (services.TenantContext{}).WithTenantTx(ctx, fixHome.tenant.ID, fixHome.user.ID, func(txCtx context.Context) error {
 		return model.Update(txCtx, &fixHome.conv, db.Values{"inbox_id": fixForeign.inbox.ID})
 	})
-	if err != nil {
-		t.Fatalf("repoint conversation inbox: %v", err)
+	if err == nil {
+		t.Fatalf("expected composite FK error repointing conversation to cross-tenant inbox, got nil")
+	}
+	if !strings.Contains(err.Error(), "SQLSTATE 23503") || !strings.Contains(err.Error(), "conversations_tenant_inbox_foreign") {
+		t.Fatalf("expected SQLSTATE 23503 on conversations_tenant_inbox_foreign, got: %v", err)
 	}
 
 	grantActionPrivileges(t, ctx)
@@ -449,17 +452,23 @@ func TestStoreMessageInboxLookupRemainsTenantScoped(t *testing.T) {
 		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fixHome.tenant.ID}).
 		WithHeader("Accept", "application/json")
 
-	res := authedHome.PostJSON("/conversations/"+fixHome.conv.UUID+"/messages", map[string]any{
+	res := authedHome.PostJSON("/conversations/"+fixForeign.conv.UUID+"/messages", map[string]any{
 		"direction": models.MessageDirectionOutbound,
 		"body":      "Cross-tenant inbox must not be usable.",
 	})
 	res.AssertStatus(http.StatusNotFound)
 
 	if got := countConversationMessages(t, ctx, fixHome.tenant.ID, fixHome.user.ID, fixHome.conv.ID); got != 0 {
-		t.Errorf("cross-tenant request committed %d messages, want 0", got)
+		t.Errorf("cross-tenant request committed %d messages in home conversation, want 0", got)
+	}
+	if got := countConversationMessages(t, ctx, fixForeign.tenant.ID, fixForeign.user.ID, fixForeign.conv.ID); got != 0 {
+		t.Errorf("cross-tenant request committed %d messages in foreign conversation, want 0", got)
 	}
 	if last := conversationLastMessageAt(t, ctx, fixHome.tenant.ID, fixHome.user.ID, fixHome.conv.ID); last != nil {
-		t.Errorf("cross-tenant request touched last_message_at = %v, want nil", last)
+		t.Errorf("cross-tenant request touched home last_message_at = %v, want nil", last)
+	}
+	if last := conversationLastMessageAt(t, ctx, fixForeign.tenant.ID, fixForeign.user.ID, fixForeign.conv.ID); last != nil {
+		t.Errorf("cross-tenant request touched foreign last_message_at = %v, want nil", last)
 	}
 	queued.AssertNothingPushed()
 

@@ -219,7 +219,7 @@ func (j ProcessAITurnJob) persistPrimaryError(
 		Outcome:          models.AITurnLogOutcomeError,
 		LastError:        lastErr,
 	})
-	failErr := queue.Fail(sanitizedQueueError(lastErr, primaryErr))
+	failErr := queue.Fail(sanitizedQueueError(lastErr))
 	if persistErr != nil {
 		return errors.Join(failErr, persistErr)
 	}
@@ -264,7 +264,7 @@ func (j ProcessAITurnJob) persistJEVError(
 	}
 
 	_, persistErr := services.PersistAITurn(persistCtx, input)
-	failErr := queue.Fail(sanitizedQueueError(lastErr, jevErr))
+	failErr := queue.Fail(sanitizedQueueError(lastErr))
 	if persistErr != nil {
 		return errors.Join(failErr, persistErr)
 	}
@@ -346,12 +346,9 @@ func sanitizedTurnError(existing *string, err error) *string {
 	return nil
 }
 
-func sanitizedQueueError(sanitized *string, fallback error) error {
+func sanitizedQueueError(sanitized *string) error {
 	if sanitized != nil && strings.TrimSpace(*sanitized) != "" {
 		return errors.New(*sanitized)
-	}
-	if fallback != nil {
-		return errors.New("process ai turn: failed")
 	}
 
 	return errors.New("process ai turn: failed")

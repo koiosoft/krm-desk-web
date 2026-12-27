@@ -26,14 +26,21 @@ var supportedDrivers = []string{
 // directly to web.Fail.
 var ErrUnknownDriver error = unknownDriverError{}
 
-// ErrDriverNotConfigured reports that a driver entry has no transport wired.
-var ErrDriverNotConfigured = errors.New("llm: driver transport not configured")
+// ErrDriverIdentityMismatch reports that a resolved driver's Driver() identity
+// does not match the requested driver name.
+var ErrDriverIdentityMismatch error = driverIdentityMismatchError{}
 
 type unknownDriverError struct{}
 
 func (unknownDriverError) Error() string   { return "unsupported llm driver" }
 func (unknownDriverError) StatusCode() int { return http.StatusUnprocessableEntity }
 func (unknownDriverError) Permanent() bool { return true }
+
+type driverIdentityMismatchError struct{}
+
+func (driverIdentityMismatchError) Error() string   { return "llm driver identity mismatch" }
+func (driverIdentityMismatchError) StatusCode() int { return http.StatusInternalServerError }
+func (driverIdentityMismatchError) Permanent() bool { return true }
 
 // LLMDriver defines the chat completion contract implemented by each AI
 // provider driver.
@@ -185,9 +192,15 @@ func (r *Registry) DriverWithClient(driverName string, client *http.Client) (LLM
 		if built == nil {
 			return nil, errors.New("llm: driver factory returned nil driver")
 		}
+		if built.Driver() != driverName {
+			return nil, driverIdentityMismatchErr(driverName, built.Driver())
+		}
 		return built, nil
 	}
 	if driver != nil {
+		if driver.Driver() != driverName {
+			return nil, driverIdentityMismatchErr(driverName, driver.Driver())
+		}
 		return driver, nil
 	}
 
@@ -277,4 +290,8 @@ func newDefaultOpenAICompatibleDriver(client *http.Client) LLMDriver {
 
 func unknownDriverErr(driverName string) error {
 	return fmt.Errorf("llm: unknown driver %q: %w", driverName, ErrUnknownDriver)
+}
+
+func driverIdentityMismatchErr(requested, actual string) error {
+	return fmt.Errorf("llm: resolved driver %q does not match requested driver %q: %w", actual, requested, ErrDriverIdentityMismatch)
 }

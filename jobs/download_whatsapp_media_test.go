@@ -90,6 +90,7 @@ func createPendingWhatsAppAttachment(
 }
 
 func TestDownloadWhatsAppMediaJobTwoStepSuccessOggAndMediaStorage(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	appKey := crypt.GenerateKey(crypt.AES256CBC)
 	client := tests.New(t, laraveltest.Env(map[string]string{
 		"APP_KEY": appKey,
@@ -323,6 +324,7 @@ func TestDownloadWhatsAppMediaJobTwoStepSuccessOggAndMediaStorage(t *testing.T) 
 }
 
 func TestDownloadWhatsAppMediaJobEnforcesAllowlistRedirectsTimeoutSizeAndMagicBytes(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	appKey := crypt.GenerateKey(crypt.AES256CBC)
 	client := tests.New(t, laraveltest.Env(map[string]string{
 		"APP_KEY":              appKey,
@@ -697,6 +699,7 @@ func TestDownloadWhatsAppMediaJobSanitizesCredentialsInLastErrorAndBroadcasts(t 
 }
 
 func TestDownloadWhatsAppMediaJobEnforcesTenantIsolationIdempotencyAndAfterCommitRollback(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	foundRegistered := false
 	for _, job := range jobs.All {
 		if reflect.TypeOf(job) == reflect.TypeOf(jobs.DownloadWhatsAppMediaJob{}) {

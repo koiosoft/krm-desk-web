@@ -105,13 +105,14 @@ func TestExtendAgentsInboxesConversationsForAIMigration(t *testing.T) {
 		FROM pg_constraint
 		WHERE conrelid = 'public.inboxes'::regclass
 		  AND contype = 'f'
-		  AND pg_get_constraintdef(oid) LIKE 'FOREIGN KEY (default_ai_agent_id) REFERENCES agents(id)%'
+		  AND conname = 'inboxes_tenant_default_ai_agent_foreign'
 	`)
 	if err != nil {
 		t.Fatalf("query inboxes default_ai_agent_id foreign key: %v", err)
 	}
-	if !strings.Contains(inboxAgentFK, "ON DELETE SET NULL") {
-		t.Fatalf("expected ON DELETE SET NULL on default_ai_agent_id FK, got: %s", inboxAgentFK)
+	if !strings.Contains(inboxAgentFK, "FOREIGN KEY (tenant_id, default_ai_agent_id) REFERENCES agents(tenant_id, id)") ||
+		!strings.Contains(inboxAgentFK, "ON DELETE SET NULL") {
+		t.Fatalf("expected composite ON DELETE SET NULL on inboxes_tenant_default_ai_agent_foreign, got: %s", inboxAgentFK)
 	}
 
 	inboxIdx, err := db.SelectOne[string](ctx, `
@@ -284,7 +285,8 @@ func TestExtendAgentsInboxesConversationsForAIMigration(t *testing.T) {
 			"ALTER TABLE conversations DROP COLUMN ai_pause_reason;",
 			"DROP INDEX inboxes_tenant_id_default_ai_agent_id_index;",
 			"ALTER TABLE inboxes DROP CONSTRAINT inboxes_media_ingestion_check;",
-			"ALTER TABLE inboxes DROP CONSTRAINT inboxes_default_ai_agent_id_foreign;",
+			"ALTER TABLE inboxes DROP CONSTRAINT IF EXISTS inboxes_default_ai_agent_id_foreign;",
+			"ALTER TABLE inboxes DROP CONSTRAINT IF EXISTS inboxes_tenant_default_ai_agent_foreign;",
 			"ALTER TABLE inboxes DROP COLUMN default_ai_agent_id;",
 			"ALTER TABLE inboxes DROP COLUMN media_ingestion;",
 			"ALTER TABLE agents DROP CONSTRAINT agents_tenant_id_id_unique CASCADE;",

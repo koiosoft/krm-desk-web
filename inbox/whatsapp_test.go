@@ -351,6 +351,7 @@ func TestWhatsAppDriverSingleAttachmentUploadThenMessageAndRejectsMultiple(t *te
 }
 
 func TestWhatsAppDriverTwoStepMediaRetrievalHostRedirectTimeoutAndSizeEnforcement(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	appKey := crypt.GenerateKey(crypt.AES256CBC)
 	client := newCryptTestClient(t, appKey)
 	ctx := client.Context()
@@ -554,6 +555,7 @@ func TestWhatsAppDriverTwoStepMediaRetrievalHostRedirectTimeoutAndSizeEnforcemen
 }
 
 func TestWhatsAppDriverInjectableAPIVersionAndBaseURL(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	appKey := crypt.GenerateKey(crypt.AES256CBC)
 	client := newCryptTestClient(t, appKey)
 	ctx := client.Context()
@@ -758,6 +760,7 @@ func TestWhatsAppDriverInjectableAPIVersionAndBaseURL(t *testing.T) {
 }
 
 func TestWhatsAppDriverPreventsCredentialLeakageInErrors(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	appKey := crypt.GenerateKey(crypt.AES256CBC)
 	client := newCryptTestClient(t, appKey)
 	ctx := client.Context()

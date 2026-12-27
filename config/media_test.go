@@ -78,6 +78,7 @@ func TestLoadMediaDefaultsFromEnvAndProcessEnv(t *testing.T) {
 }
 
 func TestLoadMediaOverridesAndDiskFailFast(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	root := t.TempDir()
 
 	cfg, err := LoadMediaWithRoot(laravelconfig.NewEnv(map[string]string{
@@ -138,6 +139,7 @@ func TestLoadMediaOverridesAndDiskFailFast(t *testing.T) {
 }
 
 func TestMediaHostAllowlistMatchingAndInjection(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	allowlist := DefaultMediaHostAllowlist()
 
 	allowedURLs := []string{
@@ -224,6 +226,7 @@ func TestMediaHostAllowlistMatchingAndInjection(t *testing.T) {
 }
 
 func TestRegisterMediaWiresServiceAndFailsFastOnUnsupportedDisk(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	baseEnv := map[string]string{
 		"APP_ENV":          "testing",
 		"CACHE_STORE":      "memory",

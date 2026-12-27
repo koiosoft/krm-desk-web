@@ -1,9 +1,11 @@
 package feature_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"testing"
@@ -151,19 +153,125 @@ func TestSeedKoiosoftAIAbortsOnInvalidEnvWithoutMutatingDatabase(t *testing.T) {
 	}
 }
 
-func TestSeedKoiosoftAIFailsWhenTenantOrActiveWhatsAppInboxMissing(t *testing.T) {
+func TestSeedKoiosoftAIFailsWhenTenantMissing(t *testing.T) {
 	t.Run("missing koiosoft tenant", func(t *testing.T) {
 		client := tests.New(t, laraveltest.Env(map[string]string{
 			"APP_KEY": testAIAppKey1,
 		}))
+		ctx := client.Context()
 		setValidKoiosoftAIEnv(t, "sk-test-missing-tenant")
 
-		if err := seeders.SeedKoiosoftAI(client.Context()); err == nil {
+		err := seeders.SeedKoiosoftAI(ctx)
+		if err == nil {
 			t.Fatalf("expected error when koiosoft tenant is missing")
+		}
+		if !strings.Contains(err.Error(), "tenant koiosoft not found") {
+			t.Fatalf("expected missing tenant error, got %v", err)
+		}
+
+		assertForceRLSEnabledOnTables(t, ctx, []string{"tenants"})
+	})
+
+	t.Run("tenant lookup sql error propagates without 25P02 masking", func(t *testing.T) {
+		client := tests.New(t, laraveltest.Env(map[string]string{
+			"APP_KEY": testAIAppKey1,
+		}))
+		ctx := client.Context()
+		setValidKoiosoftAIEnv(t, "sk-test-lookup-sql-error")
+
+		if _, err := db.Exec(ctx, "ALTER TABLE tenants RENAME COLUMN slug TO slug_broken"); err != nil {
+			t.Fatalf("rename tenants.slug to induce SQL error: %v", err)
+		}
+
+		err := seeders.SeedKoiosoftAI(ctx)
+		if err == nil {
+			t.Fatalf("expected error when tenant lookup query fails")
+		}
+		if !strings.Contains(err.Error(), "koiosoft ai seeder: lookup koiosoft tenant:") {
+			t.Fatalf("expected lookup error prefix, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "SQLSTATE 42703") || !strings.Contains(err.Error(), "slug") {
+			t.Fatalf("expected wrapped SQLSTATE 42703 undefined-column cause, got %v", err)
+		}
+		if strings.Contains(err.Error(), "25P02") || strings.Contains(err.Error(), "restore tenants force rls") {
+			t.Fatalf("expected underlying SQL error instead of 25P02 restore masking, got %v", err)
+		}
+
+		assertForceRLSEnabledOnTables(t, ctx, []string{"tenants"})
+	})
+}
+
+func TestSeedKoiosoftAISucceedsWithWarningWhenNoActiveWhatsAppInboxExists(t *testing.T) {
+	t.Run("zero inboxes completes upserts idempotently and links once active inbox is added", func(t *testing.T) {
+		client := tests.New(t, laraveltest.Env(map[string]string{
+			"APP_KEY": testAIAppKey1,
+		}))
+		ctx := client.Context()
+		tenantID := seedKoiosoftTenantForAITest(t, ctx)
+		setValidKoiosoftAIEnv(t, "sk-test-zero-inboxes")
+
+		var logBuf bytes.Buffer
+		prevDefault := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+		defer slog.SetDefault(prevDefault)
+
+		if err := seeders.SeedKoiosoftAI(ctx); err != nil {
+			t.Fatalf("first SeedKoiosoftAI with zero inboxes failed: %v", err)
+		}
+		if err := seeders.SeedKoiosoftAI(ctx); err != nil {
+			t.Fatalf("second SeedKoiosoftAI with zero inboxes failed: %v", err)
+		}
+
+		client.AssertDatabaseCount("ai_providers", 1)
+		client.AssertDatabaseCount("ai_models", 2)
+		client.AssertDatabaseCount("ai_profiles", 1)
+		client.AssertDatabaseCount("agent_ai_configs", 1)
+		client.AssertDatabaseCount("agents", 2)
+
+		logOutput := logBuf.String()
+		if !strings.Contains(logOutput, `"level":"WARN"`) || !strings.Contains(logOutput, "no active whatsapp inbox") {
+			t.Fatalf("expected slog.Warn about missing active whatsapp inbox, got: %s", logOutput)
+		}
+		if strings.Contains(logOutput, "sk-test-zero-inboxes") {
+			t.Fatalf("log output leaked provider API key: %s", logOutput)
+		}
+
+		// Creating an active WhatsApp inbox later and re-running repeatedly links default_ai_agent_id idempotently without warning or duplicates.
+		waInboxID := insertTestWhatsAppInbox(t, ctx, tenantID, "KOIOSOFT WhatsApp", true)
+		logBuf.Reset()
+
+		if err := seeders.SeedKoiosoftAI(ctx); err != nil {
+			t.Fatalf("third SeedKoiosoftAI after adding active inbox failed: %v", err)
+		}
+		if err := seeders.SeedKoiosoftAI(ctx); err != nil {
+			t.Fatalf("fourth SeedKoiosoftAI with one active inbox failed: %v", err)
+		}
+		if logBuf.Len() != 0 {
+			t.Fatalf("expected no warning when active whatsapp inbox exists, got: %s", logBuf.String())
+		}
+
+		client.AssertDatabaseCount("ai_providers", 1)
+		client.AssertDatabaseCount("ai_models", 2)
+		client.AssertDatabaseCount("ai_profiles", 1)
+		client.AssertDatabaseCount("agent_ai_configs", 1)
+		client.AssertDatabaseCount("agents", 2)
+		client.AssertDatabaseCount("inboxes", 1)
+		assertForceRLSEnabledOnTables(t, ctx, []string{"tenants"})
+
+		sofia, err := db.SelectOne[models.Agent](ctx, "SELECT * FROM agents WHERE tenant_id = ? AND kind = ? AND display_name = ?", tenantID, models.AgentKindAI, "Sofía")
+		if err != nil {
+			t.Fatalf("query Sofía agent: %v", err)
+		}
+		inbox, err := db.SelectOne[models.Inbox](ctx, "SELECT * FROM inboxes WHERE id = ?", waInboxID)
+		if err != nil {
+			t.Fatalf("query active whatsapp inbox: %v", err)
+		}
+		if inbox.DefaultAIAgentID == nil || *inbox.DefaultAIAgentID != sofia.ID {
+			t.Fatalf("expected inbox.default_ai_agent_id=%d, got %v", sofia.ID, inbox.DefaultAIAgentID)
 		}
 	})
 
-	t.Run("missing active whatsapp inbox", func(t *testing.T) {
+	t.Run("only non-eligible inboxes skips linking with warning and completes upserts", func(t *testing.T) {
 		client := tests.New(t, laraveltest.Env(map[string]string{
 			"APP_KEY": testAIAppKey1,
 		}))
@@ -171,7 +279,7 @@ func TestSeedKoiosoftAIFailsWhenTenantOrActiveWhatsAppInboxMissing(t *testing.T)
 
 		tenantID := seedKoiosoftTenantForAITest(t, ctx)
 
-		// Soft-deleted and inactive WhatsApp inboxes and active non-WhatsApp inbox must not satisfy lookup.
+		// Soft-deleted and inactive WhatsApp inboxes and active non-WhatsApp inbox must not be linked.
 		if err := db.Transaction(ctx, func(txCtx context.Context) error {
 			if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", strconv.FormatInt(tenantID, 10)); err != nil {
 				return err
@@ -192,14 +300,33 @@ func TestSeedKoiosoftAIFailsWhenTenantOrActiveWhatsAppInboxMissing(t *testing.T)
 
 		setValidKoiosoftAIEnv(t, "sk-test-missing-inbox")
 
-		if err := seeders.SeedKoiosoftAI(ctx); err == nil {
-			t.Fatalf("expected error when no active non-deleted whatsapp inbox exists")
+		var logBuf bytes.Buffer
+		prevDefault := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+		defer slog.SetDefault(prevDefault)
+
+		if err := seeders.SeedKoiosoftAI(ctx); err != nil {
+			t.Fatalf("expected SeedKoiosoftAI to succeed without active whatsapp inbox, got %v", err)
 		}
 
-		client.AssertDatabaseCount("ai_providers", 0)
-		client.AssertDatabaseCount("ai_models", 0)
-		client.AssertDatabaseCount("ai_profiles", 0)
-		client.AssertDatabaseCount("agent_ai_configs", 0)
+		client.AssertDatabaseCount("ai_providers", 1)
+		client.AssertDatabaseCount("ai_models", 2)
+		client.AssertDatabaseCount("ai_profiles", 1)
+		client.AssertDatabaseCount("agent_ai_configs", 1)
+		client.AssertDatabaseCount("agents", 2)
+
+		logOutput := logBuf.String()
+		if !strings.Contains(logOutput, `"level":"WARN"`) || !strings.Contains(logOutput, "no active whatsapp inbox") {
+			t.Fatalf("expected slog.Warn about missing active whatsapp inbox, got: %s", logOutput)
+		}
+
+		linkedCount, err := db.SelectOne[int64](ctx, "SELECT COUNT(*) FROM inboxes WHERE tenant_id = ? AND default_ai_agent_id IS NOT NULL", tenantID)
+		if err != nil {
+			t.Fatalf("count linked inboxes: %v", err)
+		}
+		if linkedCount != 0 {
+			t.Fatalf("expected 0 non-eligible inboxes to be linked, got %d", linkedCount)
+		}
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"strconv"
@@ -39,8 +40,9 @@ type koiosoftAIConfig struct {
 }
 
 // SeedKoiosoftAI idempotently seeds the KOIOSOFT tenant's AI provider, primary
-// and decision models, AI profile, Sofía agent configuration, and WhatsApp
-// inbox default AI agent anchor without making external HTTP calls.
+// and decision models, AI profile, Sofía agent configuration, and (when an
+// active WhatsApp inbox exists) default AI agent inbox linking without making
+// external HTTP calls.
 func SeedKoiosoftAI(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("koiosoft ai seeder: context is required")
@@ -85,11 +87,6 @@ func SeedKoiosoftAI(ctx context.Context) error {
 			return err
 		}
 
-		inbox, err := lookupActiveWhatsAppInbox(txCtx, tenant.ID)
-		if err != nil {
-			return err
-		}
-
 		providerID, err := upsertAIProvider(txCtx, tenant.ID, cfg, encryptedAPIKey, string(extraHeadersJSON), now)
 		if err != nil {
 			return err
@@ -112,6 +109,19 @@ func SeedKoiosoftAI(ctx context.Context) error {
 
 		if err := upsertAgentAIConfig(txCtx, tenant.ID, sofia.ID, profileID, now); err != nil {
 			return err
+		}
+
+		inbox, err := lookupActiveWhatsAppInbox(txCtx, tenant.ID)
+		if err != nil {
+			return err
+		}
+		if inbox == nil {
+			slog.WarnContext(txCtx, "koiosoft ai seeder: no active whatsapp inbox found; skipping default_ai_agent_id linking",
+				slog.Int64("tenant_id", tenant.ID),
+				slog.String("tenant_slug", tenant.Slug),
+				slog.Int64("agent_id", sofia.ID),
+			)
+			return nil
 		}
 
 		if _, err := db.Exec(txCtx, `
@@ -208,16 +218,15 @@ func lookupKoiosoftTenant(txCtx context.Context) (models.Tenant, error) {
 	tenant, lookupErr := db.SelectOne[models.Tenant](txCtx, `
 		SELECT * FROM tenants WHERE slug = ?
 	`, koiosoftTenantSlug)
-
-	if _, restoreErr := db.Exec(txCtx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); restoreErr != nil {
-		return models.Tenant{}, fmt.Errorf("koiosoft ai seeder: restore tenants force rls: %w", restoreErr)
-	}
-
 	if lookupErr != nil {
 		if db.IsNotFound(lookupErr) {
 			return models.Tenant{}, errors.New("koiosoft ai seeder: tenant koiosoft not found; run koiosoft seeder first")
 		}
-		return models.Tenant{}, fmt.Errorf("koiosoft ai seeder: look up tenant koiosoft: %w", lookupErr)
+		return models.Tenant{}, fmt.Errorf("koiosoft ai seeder: lookup koiosoft tenant: %w", lookupErr)
+	}
+
+	if _, restoreErr := db.Exec(txCtx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); restoreErr != nil {
+		return models.Tenant{}, fmt.Errorf("koiosoft ai seeder: restore tenants force rls: %w", restoreErr)
 	}
 
 	return tenant, nil
@@ -262,7 +271,7 @@ func findOrCreateKoiosoftAIAgent(txCtx context.Context, tenantID int64, now time
 	return agent, nil
 }
 
-func lookupActiveWhatsAppInbox(txCtx context.Context, tenantID int64) (models.Inbox, error) {
+func lookupActiveWhatsAppInbox(txCtx context.Context, tenantID int64) (*models.Inbox, error) {
 	inbox, err := model.Query[models.Inbox]().
 		WhereEq("tenant_id", tenantID).
 		WhereEq("channel", models.InboxChannelWhatsApp).
@@ -272,12 +281,12 @@ func lookupActiveWhatsAppInbox(txCtx context.Context, tenantID int64) (models.In
 		First(txCtx)
 	if err != nil {
 		if db.IsNotFound(err) {
-			return models.Inbox{}, errors.New("koiosoft ai seeder: active whatsapp inbox not found")
+			return nil, nil
 		}
-		return models.Inbox{}, fmt.Errorf("koiosoft ai seeder: look up whatsapp inbox: %w", err)
+		return nil, fmt.Errorf("koiosoft ai seeder: look up whatsapp inbox: %w", err)
 	}
 
-	return inbox, nil
+	return &inbox, nil
 }
 
 func upsertAIProvider(txCtx context.Context, tenantID int64, cfg koiosoftAIConfig, encryptedAPIKey, extraHeadersJSON string, now time.Time) (int64, error) {

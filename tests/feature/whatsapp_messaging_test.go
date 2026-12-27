@@ -2442,15 +2442,17 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 		t.Fatalf("koiosoft outbound changed by demo callback: wa=%q, want delivered", waStatus(m))
 	}
 
-	// ---- 6. Poison cross-tenant join keys, then read the lists under krm_app. ----
-	// KOIOSOFT conversation assigned to a DEMO agent: the LEFT join's tenant
-	// equality (TASK015) must surface the row with assigned_agent = null.
-	if _, err := db.Exec(ctx, "UPDATE conversations SET assigned_agent_id = ? WHERE tenant_id = ? AND id = ?",
-		demoAgent.ID, koiosoft.ID, kState.convs[0].ID); err != nil {
-		t.Fatalf("poison assigned_agent_id: %v", err)
+	// ---- 6. Enforce composite tenant FK rejection on cross-tenant join keys, then read the lists under krm_app. ----
+	// Composite tenant FKs (migration 000160) reject cross-tenant assigned_agent_id,
+	// inbox_id, and sender_agent_id at the DB layer with SQLSTATE 23503.
+	if err := db.Transaction(ctx, func(spCtx context.Context) error {
+		_, err := db.Exec(spCtx, "UPDATE conversations SET assigned_agent_id = ? WHERE tenant_id = ? AND id = ?",
+			demoAgent.ID, koiosoft.ID, kState.convs[0].ID)
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "SQLSTATE 23503") || !strings.Contains(err.Error(), "conversations_tenant_assigned_agent_foreign") {
+		t.Fatalf("expected SQLSTATE 23503 on conversations_tenant_assigned_agent_foreign, got: %v", err)
 	}
-	// A KOIOSOFT conversation whose inbox_id points at DEMO's inbox: the INNER
-	// join's tenant equality must exclude it entirely from KOIOSOFT's list.
+
 	foreignConv := models.Conversation{
 		TenantID:  koiosoft.ID,
 		UUID:      str.UUID7(),
@@ -2460,11 +2462,10 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 	}
 	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, koiosoft.ID, func(txCtx context.Context) error {
 		return model.Create(txCtx, &foreignConv)
-	}); err != nil {
-		t.Fatalf("seed foreign-inbox conversation: %v", err)
+	}); err == nil || !strings.Contains(err.Error(), "SQLSTATE 23503") || !strings.Contains(err.Error(), "conversations_tenant_inbox_foreign") {
+		t.Fatalf("expected SQLSTATE 23503 on conversations_tenant_inbox_foreign, got: %v", err)
 	}
-	// A KOIOSOFT message whose sender_agent_id points at a DEMO agent: the detail
-	// sender LEFT join must render sender_agent = null.
+
 	poisonedSenderMsg := models.Message{
 		TenantID:       koiosoft.ID,
 		UUID:           str.UUID7(),
@@ -2477,10 +2478,11 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 	}
 	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, koiosoft.ID, func(txCtx context.Context) error {
 		return model.Create(txCtx, &poisonedSenderMsg)
-	}); err != nil {
-		t.Fatalf("seed poisoned sender message: %v", err)
+	}); err == nil || !strings.Contains(err.Error(), "SQLSTATE 23503") || !strings.Contains(err.Error(), "messages_tenant_sender_agent_foreign") {
+		t.Fatalf("expected SQLSTATE 23503 on messages_tenant_sender_agent_foreign, got: %v", err)
 	}
-	// Reload so the final krm_app counts include the poisoned message.
+
+	// Reload so the final krm_app counts reflect persisted rows only.
 	kState, dState = load(koiosoft.ID), load(demo.ID)
 
 	// Switch the shared test connection to the unprivileged runtime role.
@@ -2527,12 +2529,12 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 		return out
 	}
 
-	// KOIOSOFT list: only its own conversations, the poisoned agent rendered null,
-	// the foreign-inbox conversation excluded, and no DEMO inbox/contact leakage.
+	// KOIOSOFT list: only its own conversations, unassigned assigned_agent is null,
+	// and no DEMO inbox/contact leakage.
 	kRes := authed(koiosoft.ID).Get("/conversations").AssertOK().AssertJSONPath("component", "Conversations/Index")
 	kUUIDs := listUUIDs(kRes.Body)
 	if len(kUUIDs) != 1 || kUUIDs[0] != kState.convs[0].UUID {
-		t.Fatalf("koiosoft list = %v, want only [%s] (foreign-inbox conv %s must be excluded)", kUUIDs, kState.convs[0].UUID, foreignConv.UUID)
+		t.Fatalf("koiosoft list = %v, want only [%s]", kUUIDs, kState.convs[0].UUID)
 	}
 	if strings.Contains(kRes.Body, dInbox.Name) || strings.Contains(kRes.Body, foreignConv.UUID) {
 		t.Fatalf("koiosoft list leaked DEMO inbox/foreign conversation: %s", kRes.Body)
@@ -2543,7 +2545,7 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 	}
 	kItem := kPayload.Props["conversations"].(map[string]any)["data"].([]any)[0].(map[string]any)
 	if kItem["assigned_agent"] != nil {
-		t.Fatalf("poisoned cross-tenant assigned_agent must be null, got %#v", kItem["assigned_agent"])
+		t.Fatalf("unassigned assigned_agent must be null, got %#v", kItem["assigned_agent"])
 	}
 	if kItem["inbox"].(map[string]any)["uuid"] != kInbox.UUID {
 		t.Fatalf("koiosoft conversation inbox join leaked: %#v", kItem["inbox"])
@@ -2559,7 +2561,7 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 		t.Fatalf("demo list leaked KOIOSOFT inbox: %s", dRes.Body)
 	}
 
-	// KOIOSOFT detail: poisoned sender_agent rendered null, attachment present.
+	// KOIOSOFT detail: attachment present and no DEMO agent/message leakage.
 	kShow := authed(koiosoft.ID).Get("/conversations/" + kState.convs[0].UUID).AssertOK()
 	var showPayload conversationsInertiaPayload
 	if err := json.Unmarshal([]byte(kShow.Body), &showPayload); err != nil {
@@ -2570,15 +2572,12 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 		t.Fatalf("expected selected_conversation object, got %T", showPayload.Props["selected_conversation"])
 	}
 	msgs, _ := selected["messages"].([]any)
-	var sawPoisoned, sawAttachment bool
+	if len(msgs) != len(kState.msgs) {
+		t.Fatalf("detail message count = %d, want %d", len(msgs), len(kState.msgs))
+	}
+	var sawAttachment bool
 	for _, raw := range msgs {
 		m := raw.(map[string]any)
-		if m["uuid"] == poisonedSenderMsg.UUID {
-			sawPoisoned = true
-			if m["sender_agent"] != nil {
-				t.Fatalf("poisoned cross-tenant sender_agent must be null, got %#v", m["sender_agent"])
-			}
-		}
 		if atts, _ := m["attachments"].([]any); len(atts) > 0 {
 			sawAttachment = true
 			if atts[0].(map[string]any)["external_media_id"] != sharedMediaID {
@@ -2586,8 +2585,8 @@ func TestWhatsAppKoiosoftAndDemoTenantsIsolateMessagingEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	if !sawPoisoned || !sawAttachment {
-		t.Fatalf("detail missing poisoned message or attachment (poisoned=%v attachment=%v)", sawPoisoned, sawAttachment)
+	if !sawAttachment {
+		t.Fatalf("detail missing attachment")
 	}
 
 	// ---- 7. Direct tenant-scoped reads under krm_app (rolbypassrls=false). ----

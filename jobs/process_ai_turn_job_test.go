@@ -3,10 +3,12 @@ package jobs_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1671,6 +1673,60 @@ func TestProcessAITurnJobRegisteredInAllAndRoundTripsThroughDatabaseQueue(t *tes
 		t.Fatalf("dispatch ProcessAITurnJob: %v", err)
 	}
 
+	rawPayload, err := db.SelectOne[string](ctx, `SELECT payload FROM jobs ORDER BY id DESC LIMIT 1`)
+	if err != nil {
+		t.Fatalf("query raw jobs.payload: %v", err)
+	}
+	var envelope struct {
+		Job  string         `json:"job"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(rawPayload), &envelope); err != nil {
+		t.Fatalf("unmarshal raw jobs.payload: %v (raw=%s)", err, rawPayload)
+	}
+	if !strings.Contains(envelope.Job, "ProcessAITurnJob") {
+		t.Fatalf("enqueued payload job = %q, want ProcessAITurnJob", envelope.Job)
+	}
+	gotKeys := make([]string, 0, len(envelope.Data))
+	for k := range envelope.Data {
+		gotKeys = append(gotKeys, k)
+	}
+	slices.Sort(gotKeys)
+	wantKeys := []string{
+		"conversation_id",
+		"conversation_uuid",
+		"enqueued_at",
+		"tenant_id",
+		"tenant_uuid",
+		"trigger_message_id",
+	}
+	if !slices.Equal(gotKeys, wantKeys) {
+		t.Fatalf("enqueued jobs.payload data keys = %v, want %v (raw=%s)", gotKeys, wantKeys, rawPayload)
+	}
+	if envelope.Data["tenant_uuid"] != fix.tenantUUID {
+		t.Fatalf("payload.data.tenant_uuid = %v, want %q", envelope.Data["tenant_uuid"], fix.tenantUUID)
+	}
+	if envelope.Data["conversation_uuid"] != fix.conversation.UUID {
+		t.Fatalf("payload.data.conversation_uuid = %v, want %q", envelope.Data["conversation_uuid"], fix.conversation.UUID)
+	}
+	enqueuedAtStr, ok := envelope.Data["enqueued_at"].(string)
+	if !ok {
+		t.Fatalf("payload.data.enqueued_at = %T (%v), want RFC3339 string", envelope.Data["enqueued_at"], envelope.Data["enqueued_at"])
+	}
+	parsedEnqueuedAt, err := time.Parse(time.RFC3339Nano, enqueuedAtStr)
+	if err != nil || !parsedEnqueuedAt.Equal(t0) {
+		t.Fatalf("payload.data.enqueued_at = %q (err=%v), want %v", enqueuedAtStr, err, t0)
+	}
+	if envelope.Data["tenant_id"] != float64(fix.tenantID) {
+		t.Fatalf("payload.data.tenant_id = %v, want %d", envelope.Data["tenant_id"], fix.tenantID)
+	}
+	if envelope.Data["conversation_id"] != float64(fix.conversation.ID) {
+		t.Fatalf("payload.data.conversation_id = %v, want %d", envelope.Data["conversation_id"], fix.conversation.ID)
+	}
+	if envelope.Data["trigger_message_id"] != float64(fix.triggerMessageID) {
+		t.Fatalf("payload.data.trigger_message_id = %v, want %d", envelope.Data["trigger_message_id"], fix.triggerMessageID)
+	}
+
 	client.Command("queue:work --stop-when-empty").AssertSuccessful()
 	client.AssertDatabaseCount("jobs", 0)
 	client.AssertDatabaseCount("failed_jobs", 0)
@@ -1678,5 +1734,61 @@ func TestProcessAITurnJobRegisteredInAllAndRoundTripsThroughDatabaseQueue(t *tes
 	logs := loadAIJobTurnLogs(t, ctx, fix.tenantID, fix.conversation.ID)
 	if len(logs) != 1 || logs[0].Outcome != models.AITurnLogOutcomeSkippedPreturn {
 		t.Fatalf("expected 1 skipped_preturn log after worker round-trip, got %+v", logs)
+	}
+}
+
+func TestSanitizedQueueError(t *testing.T) {
+	primaryMsg := "ai generation: primary provider timed out"
+	blank := "   \n\t  "
+	secretErr := errors.New("upstream 401 Authorization: Bearer sk-or-v1-secret12345 tenant_id=42")
+	blankErr := errors.New("   \t\n ")
+
+	cases := []struct {
+		name string
+		in   *string
+		want string
+	}{
+		{
+			name: "nil input returns default fallback",
+			in:   nil,
+			want: "process ai turn: failed",
+		},
+		{
+			name: "blank input returns default fallback",
+			in:   &blank,
+			want: "process ai turn: failed",
+		},
+		{
+			name: "primary sanitized error preserved",
+			in:   &primaryMsg,
+			want: primaryMsg,
+		},
+		{
+			name: "sanitizedTurnError from primary error with secret",
+			in:   jobs.SanitizedTurnErrorForTest(nil, secretErr),
+			want: "upstream 401 Authorization: [REDACTED] tenant_id=[REDACTED]",
+		},
+		{
+			name: "sanitizedTurnError from blank fallback error uses default",
+			in:   jobs.SanitizedTurnErrorForTest(nil, blankErr),
+			want: "process ai turn: failed",
+		},
+		{
+			name: "sanitizedTurnError with both inputs nil uses default",
+			in:   jobs.SanitizedTurnErrorForTest(nil, nil),
+			want: "process ai turn: failed",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := jobs.SanitizedQueueErrorForTest(tc.in)
+			if got == nil {
+				t.Fatal("SanitizedQueueErrorForTest returned nil, want non-nil error")
+			}
+			if got.Error() != tc.want {
+				t.Fatalf("SanitizedQueueErrorForTest = %q, want %q", got.Error(), tc.want)
+			}
+		})
 	}
 }

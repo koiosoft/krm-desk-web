@@ -23,15 +23,21 @@ const (
 	defaultSafeHTTPTimeout = 30 * time.Second
 )
 
-var (
-	cgnatPrefix            = netip.MustParsePrefix("100.64.0.0/10")
-	thisNetworkPrefix      = netip.MustParsePrefix("0.0.0.0/8")
-	limitedBroadcastPrefix = netip.MustParsePrefix("255.255.255.255/32")
-	nat64Prefix            = netip.MustParsePrefix("64:ff9b::/96")
-	nat64LocalPrefix       = netip.MustParsePrefix("64:ff9b:1::/48")
-	sixToFourPrefix        = netip.MustParsePrefix("2002::/16")
-	teredoPrefix           = netip.MustParsePrefix("2001::/32")
-)
+var disallowedDestinationPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT (RFC 6598)
+	netip.MustParsePrefix("0.0.0.0/8"),       // This network (RFC 1122)
+	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1 (RFC 5737)
+	netip.MustParsePrefix("192.88.99.0/24"),  // 6to4 Relay Anycast (RFC 7526)
+	netip.MustParsePrefix("198.18.0.0/15"),   // Benchmarking (RFC 2544)
+	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2 (RFC 5737)
+	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3 (RFC 5737)
+	netip.MustParsePrefix("240.0.0.0/4"),     // Reserved for future use (RFC 1112)
+	netip.MustParsePrefix("255.255.255.255/32"),
+	netip.MustParsePrefix("64:ff9b::/96"),   // NAT64 (RFC 6052)
+	netip.MustParsePrefix("64:ff9b:1::/48"), // NAT64 local-use (RFC 8215)
+	netip.MustParsePrefix("2002::/16"),      // 6to4 (RFC 3056)
+	netip.MustParsePrefix("2001::/32"),      // Teredo (RFC 4380)
+}
 
 // ErrDisallowedDestination reports that an outbound LLM provider URL, DNS
 // resolution result, redirect target, or dialed IP violates SSRF policy.
@@ -673,14 +679,10 @@ func isPublicDestinationAddr(addr netip.Addr) bool {
 		addr.IsUnspecified() {
 		return false
 	}
-	if cgnatPrefix.Contains(addr) ||
-		thisNetworkPrefix.Contains(addr) ||
-		limitedBroadcastPrefix.Contains(addr) ||
-		nat64Prefix.Contains(addr) ||
-		nat64LocalPrefix.Contains(addr) ||
-		sixToFourPrefix.Contains(addr) ||
-		teredoPrefix.Contains(addr) {
-		return false
+	for _, prefix := range disallowedDestinationPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
 	}
 
 	return true

@@ -98,17 +98,9 @@ func ParseJEVVerdict(raw string) (ParsedJEVVerdict, error) {
 		return ParsedJEVVerdict{}, fmt.Errorf("%w: empty payload", ErrInvalidSupervisorOutput)
 	}
 
-	dec := json.NewDecoder(strings.NewReader(trimmed))
-	dec.DisallowUnknownFields()
-
-	var payload rawJEVVerdictPayload
-	if err := dec.Decode(&payload); err != nil {
-		return ParsedJEVVerdict{}, fmt.Errorf("%w: malformed JSON", ErrInvalidSupervisorOutput)
-	}
-
-	var trailing any
-	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
-		return ParsedJEVVerdict{}, fmt.Errorf("%w: trailing content after JSON object", ErrInvalidSupervisorOutput)
+	payload, err := decodeStrictJEVPayload(trimmed)
+	if err != nil {
+		return ParsedJEVVerdict{}, err
 	}
 
 	if !IsValidJEVVerdict(payload.Verdict) {
@@ -140,6 +132,70 @@ func ParseJEVVerdict(raw string) (ParsedJEVVerdict, error) {
 	}
 
 	return parsed, nil
+}
+
+func decodeStrictJEVPayload(trimmed string) (rawJEVVerdictPayload, error) {
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+
+	openTok, err := dec.Token()
+	if err != nil {
+		return rawJEVVerdictPayload{}, fmt.Errorf("%w: malformed JSON", ErrInvalidSupervisorOutput)
+	}
+	if delim, ok := openTok.(json.Delim); !ok || delim != '{' {
+		return rawJEVVerdictPayload{}, fmt.Errorf("%w: expected JSON object", ErrInvalidSupervisorOutput)
+	}
+
+	var payload rawJEVVerdictPayload
+	seenKeys := make(map[string]struct{}, 4)
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return rawJEVVerdictPayload{}, fmt.Errorf("%w: malformed JSON", ErrInvalidSupervisorOutput)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return rawJEVVerdictPayload{}, fmt.Errorf("%w: malformed JSON key", ErrInvalidSupervisorOutput)
+		}
+
+		if _, exists := seenKeys[key]; exists {
+			return rawJEVVerdictPayload{}, fmt.Errorf("%w: duplicate JSON key", ErrInvalidSupervisorOutput)
+		}
+		seenKeys[key] = struct{}{}
+
+		var decodeErr error
+		switch key {
+		case "verdict":
+			decodeErr = dec.Decode(&payload.Verdict)
+		case "reason":
+			decodeErr = dec.Decode(&payload.Reason)
+		case "fused_message":
+			decodeErr = dec.Decode(&payload.FusedMessage)
+		case "retry_feedback":
+			decodeErr = dec.Decode(&payload.RetryFeedback)
+		default:
+			return rawJEVVerdictPayload{}, fmt.Errorf("%w: unexpected JSON key", ErrInvalidSupervisorOutput)
+		}
+
+		if decodeErr != nil {
+			return rawJEVVerdictPayload{}, fmt.Errorf("%w: malformed JSON", ErrInvalidSupervisorOutput)
+		}
+	}
+
+	closeTok, err := dec.Token()
+	if err != nil {
+		return rawJEVVerdictPayload{}, fmt.Errorf("%w: malformed JSON", ErrInvalidSupervisorOutput)
+	}
+	if delim, ok := closeTok.(json.Delim); !ok || delim != '}' {
+		return rawJEVVerdictPayload{}, fmt.Errorf("%w: malformed JSON", ErrInvalidSupervisorOutput)
+	}
+
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return rawJEVVerdictPayload{}, fmt.Errorf("%w: trailing content after JSON object", ErrInvalidSupervisorOutput)
+	}
+
+	return payload, nil
 }
 
 // JEVSupervisionInput carries the immutable Tx1 Pre-Turn snapshot, the generated
@@ -193,7 +249,6 @@ type JEVSupervisionResult struct {
 	ResponseText       string
 	RetryFeedback      string
 	HandoffMessage     *string
-	RequestAIPause     bool
 	RequestSystemNote  bool
 	SystemNoteBody     string
 	DecisionModelID    int64
@@ -266,13 +321,20 @@ func (r JEVSupervisionResult) ApplyToTurnLog(entry *models.AITurnLog) {
 	entry.DecisionCompletionTokens = &completionTokens
 	entry.DecisionLatencyMS = &decisionLatencyMS
 
-	totalTokens := decisionTotalTokens
+	primaryPrompt := 0
 	if entry.PrimaryPromptTokens != nil {
-		totalTokens += max(0, *entry.PrimaryPromptTokens)
+		primaryPrompt = max(0, *entry.PrimaryPromptTokens)
 	}
+	primaryCompletion := 0
 	if entry.PrimaryCompletionTokens != nil {
-		totalTokens += max(0, *entry.PrimaryCompletionTokens)
+		primaryCompletion = max(0, *entry.PrimaryCompletionTokens)
 	}
+	existingPrimaryTotal := 0
+	if entry.TotalTokens != nil {
+		existingPrimaryTotal = max(0, *entry.TotalTokens)
+	}
+
+	totalTokens := max(primaryPrompt+primaryCompletion, existingPrimaryTotal) + decisionTotalTokens
 	entry.TotalTokens = &totalTokens
 
 	totalLatencyMS := decisionLatencyMS
@@ -431,7 +493,6 @@ func SuperviseResponse(ctx context.Context, input JEVSupervisionInput) (JEVSuper
 		result.Action = SupervisorActionHandoffHuman
 		result.TurnLogOutcome = models.AITurnLogOutcomeHandoffHuman
 		result.HandoffMessage = cloneStringPtr(snapshot.HandoffMessage)
-		result.RequestAIPause = true
 		result.RequestSystemNote = true
 		result.SystemNoteBody = defaultJEVHandoffSystemNote
 	case JEVVerdictRetry:
@@ -439,7 +500,6 @@ func SuperviseResponse(ctx context.Context, input JEVSupervisionInput) (JEVSuper
 			result.Action = SupervisorActionHandoffHuman
 			result.TurnLogOutcome = models.AITurnLogOutcomeFallbackHandoff
 			result.HandoffMessage = cloneStringPtr(snapshot.HandoffMessage)
-			result.RequestAIPause = true
 			result.RequestSystemNote = true
 			result.SystemNoteBody = defaultJEVRetryLimitHandoffSystemNote
 			result.FallbackApplied = true
@@ -525,7 +585,6 @@ type JEVTurnResult struct {
 	TurnLogOutcome         string
 	ResponseText           string
 	HandoffMessage         *string
-	RequestAIPause         bool
 	RequestSystemNote      bool
 	SystemNoteBody         string
 	TotalPrimaryUsage      llm.TokenUsage
@@ -724,7 +783,6 @@ func buildCompletedJEVTurnResult(
 		TurnLogOutcome:         supervision.TurnLogOutcome,
 		ResponseText:           supervision.ResponseText,
 		HandoffMessage:         cloneStringPtr(supervision.HandoffMessage),
-		RequestAIPause:         supervision.RequestAIPause,
 		RequestSystemNote:      supervision.RequestSystemNote,
 		SystemNoteBody:         supervision.SystemNoteBody,
 		TotalPrimaryUsage:      totalPrimaryUsage,
@@ -940,7 +998,6 @@ func applyJEVFallback(
 	result.Action = SupervisorActionHandoffHuman
 	result.TurnLogOutcome = models.AITurnLogOutcomeFallbackHandoff
 	result.HandoffMessage = cloneStringPtr(snapshot.HandoffMessage)
-	result.RequestAIPause = true
 	result.RequestSystemNote = true
 	result.SystemNoteBody = defaultJEVFallbackHandoffSystemNote
 	result.Reason = sanitizeSupervisorReason("jev_fallback_handoff_human: " + reasonSummary)

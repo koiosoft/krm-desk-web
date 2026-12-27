@@ -80,6 +80,12 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 	if !strings.Contains(*sanitized, "openrouter 401") || !strings.Contains(*sanitized, "[REDACTED]") {
 		t.Fatalf("unexpected sanitized error format: %q", *sanitized)
 	}
+	if strings.Contains(*sanitized, "[REDACTED]]") {
+		t.Fatalf("SanitizeAITurnLogError emitted double bracket in %q", *sanitized)
+	}
+	if !strings.Contains(*sanitized, "Authorization: [REDACTED] x-api-key: [REDACTED]") {
+		t.Fatalf("expected clean Authorization and x-api-key redaction in %q", *sanitized)
+	}
 
 	longRaw := strings.Repeat("x", 700)
 	sanitizedLong := models.SanitizeAITurnLogError(longRaw)
@@ -88,10 +94,11 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 	}
 
 	rawPayloadsAndEdgeCases := []struct {
-		name           string
-		raw            string
-		mustContain    []string
-		mustNotContain []string
+		name              string
+		raw               string
+		mustContain       []string
+		mustNotContain    []string
+		wantRedactedCount int
 	}{
 		{
 			name: "raw provider JSON error payload retains summary only",
@@ -206,6 +213,116 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 				"92",
 			},
 		},
+		{
+			name: "Cookie and Set-Cookie headers and cookie= and bearer authorization redacted case-insensitively",
+			raw: "upstream 401\nCookie: session_id=sec123; csrf=tok456\n" +
+				"set-cookie: _cfuvid=abc999; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Path=/; HttpOnly; SameSite=Lax\n" +
+				"Set-Cookie: sid_mix=mix111; Path=/; Secure\n" +
+				"SET-COOKIE: sid=xyz789; Secure cookie=val123 cOoKiE=mix222 COOKIE=\"quoted secret\" set_cookie=other999&keep=ok\n" +
+				"authorization: bearer lower-bearer-tok AUTHORIZATION: BEARER UPPER-BEARER-TOK bearer mixedCaseTok",
+			mustContain: []string{
+				"upstream 401",
+				"Cookie: [REDACTED]",
+				"set-cookie: [REDACTED]",
+				"Set-Cookie: [REDACTED]",
+				"SET-COOKIE: [REDACTED]",
+				"cookie=[REDACTED]",
+				"cOoKiE=[REDACTED]",
+				"COOKIE=[REDACTED]",
+				"set_cookie=[REDACTED]&keep=ok",
+				"authorization: [REDACTED]",
+				"AUTHORIZATION: [REDACTED]",
+				"bearer [REDACTED]",
+			},
+			mustNotContain: []string{
+				"sec123",
+				"tok456",
+				"abc999",
+				"mix111",
+				"xyz789",
+				"val123",
+				"mix222",
+				"quoted secret",
+				"other999",
+				"lower-bearer-tok",
+				"UPPER-BEARER-TOK",
+				"mixedCaseTok",
+				"HttpOnly",
+				"[REDACTED]]",
+			},
+		},
+		{
+			name: "nested HTML collapses to a single [REDACTED] without closing-tag residue",
+			raw:  `provider 502: <div><div><p>Bad Gateway</p><div>Ray ID: 123</div></div></div> (retryable)`,
+			mustContain: []string{
+				"provider 502: [REDACTED] (retryable)",
+			},
+			mustNotContain: []string{
+				"<div>",
+				"</div>",
+				"</p>",
+				"Bad Gateway",
+				"Ray ID",
+				"[REDACTED]]",
+			},
+			wantRedactedCount: 1,
+		},
+		{
+			name: "truncated and unclosed HTML collapses cleanly without leaking",
+			raw:  `openrouter 503: <html><head><meta charset="utf-8"><title>503</title></head><body><div><div><h1>Upstream overloaded`,
+			mustContain: []string{
+				"openrouter 503: [REDACTED]",
+			},
+			mustNotContain: []string{
+				"<html",
+				"<div",
+				"<h1",
+				"Upstream overloaded",
+				"[REDACTED]]",
+			},
+		},
+		{
+			name: "truncated HTML mid-tag and script/style tags collapse cleanly",
+			raw:  `edge error: <div><script>if (a < b) { secret("x"); }</script><span class="err`,
+			mustContain: []string{
+				"edge error: [REDACTED]",
+			},
+			mustNotContain: []string{
+				"<div",
+				"<script",
+				"<span",
+				"secret",
+				"[REDACTED]]",
+			},
+		},
+		{
+			name: "non-HTML angle brackets are preserved",
+			raw:  `upstream decode failed: expected <nil> with count < 10 and rate > 5`,
+			mustContain: []string{
+				"upstream decode failed: expected <nil> with count < 10 and rate > 5",
+			},
+			mustNotContain: []string{
+				"[REDACTED]",
+			},
+		},
+		{
+			name: "redaction markers never produce [REDACTED]] across headers, KV, URLs, and pre-redacted values",
+			raw:  `Authorization: Bearer sk-or-v1-secret123456 password=sk-or-v1-secret654321 secret=https://user:pass@example.com/path token=[REDACTED] tenant_id=[REDACTED]`,
+			mustContain: []string{
+				"Authorization: [REDACTED]",
+				"password=[REDACTED]",
+				"secret=[REDACTED]",
+				"token=[REDACTED]",
+				"tenant_id=[REDACTED]",
+			},
+			mustNotContain: []string{
+				"[REDACTED]]",
+				"sk-or-v1-secret123456",
+				"sk-or-v1-secret654321",
+				"user:pass",
+				"@example.com",
+			},
+		},
 	}
 
 	for _, tc := range rawPayloadsAndEdgeCases {
@@ -222,6 +339,11 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 			for _, forbidden := range tc.mustNotContain {
 				if strings.Contains(*got, forbidden) {
 					t.Fatalf("sanitized error %q leaked %q", *got, forbidden)
+				}
+			}
+			if tc.wantRedactedCount > 0 {
+				if count := strings.Count(*got, "[REDACTED]"); count != tc.wantRedactedCount {
+					t.Fatalf("sanitized error %q has %d [REDACTED] markers, want %d", *got, count, tc.wantRedactedCount)
 				}
 			}
 		})

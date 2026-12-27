@@ -1,8 +1,10 @@
 package services_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -475,7 +477,6 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			res.ShouldCallLLM ||
 			res.ShouldWaitAttachment ||
 			res.TokensUsed != 0 ||
-			!res.RequestAIPause ||
 			res.AIPauseReason == "" ||
 			!res.RequestSystemNote ||
 			strings.TrimSpace(res.SystemNoteBody) == "" ||
@@ -512,7 +513,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvaluateAIPreTurn: %v", err)
 		}
-		if res.Decision != services.AIPreTurnDecisionHandoffHuman || !res.RequestAIPause || !res.RequestSystemNote || res.OptionalMessage != nil {
+		if res.Decision != services.AIPreTurnDecisionHandoffHuman || !res.RequestSystemNote || res.OptionalMessage != nil {
 			t.Fatalf("expected handoff_human with nil OptionalMessage, got %+v", res)
 		}
 	})
@@ -550,7 +551,6 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			res.ShouldCallLLM ||
 			res.ShouldWaitAttachment ||
 			res.TokensUsed != 0 ||
-			res.RequestAIPause ||
 			res.RequestSystemNote ||
 			res.OptionalMessage == nil || *res.OptionalMessage != askMsg {
 			t.Fatalf("unexpected ask_text result: %+v", res)
@@ -600,7 +600,6 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			res.ShouldWaitAttachment ||
 			res.ShouldCallLLM ||
 			res.TokensUsed != 0 ||
-			!res.RequestAIPause ||
 			!res.RequestSystemNote ||
 			res.OptionalMessage == nil || *res.OptionalMessage != fallbackMsg {
 			t.Fatalf("unexpected non-vision fallback result: %+v", res)
@@ -643,7 +642,6 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			!waitRes.ShouldWaitAttachment ||
 			waitRes.ShouldCallLLM ||
 			waitRes.TokensUsed != 0 ||
-			waitRes.RequestAIPause ||
 			len(waitRes.PendingAttachmentIDs) != 1 || waitRes.PendingAttachmentIDs[0] != attID {
 			t.Fatalf("unexpected wait result: %+v", waitRes)
 		}
@@ -708,8 +706,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			failedRes.Reason != services.PreTurnReasonMediaAttachmentFailed ||
 			failedRes.TokensUsed != 0 ||
 			failedRes.ShouldWaitAttachment ||
-			failedRes.ShouldCallLLM ||
-			!failedRes.RequestAIPause {
+			failedRes.ShouldCallLLM {
 			t.Fatalf("unexpected failed attachment result: %+v", failedRes)
 		}
 	})
@@ -822,6 +819,267 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 		}
 		if res.Decision != services.AIPreTurnDecisionWaitAttachment || !res.ShouldWaitAttachment || len(res.PendingAttachmentIDs) != 1 || res.PendingAttachmentIDs[0] != attID {
 			t.Fatalf("expected wait_attachment for coalesced burst attachment %d, got %+v", attID, res)
+		}
+	})
+
+	t.Run("history_limit=1 restricts LLM history without hiding media on first message of 3-message inbound burst", func(t *testing.T) {
+		for _, tc := range []struct {
+			name            string
+			mediaPolicy     string
+			wantDecision    services.AIPreTurnDecision
+			wantOutcome     string
+			wantReason      string
+			wantRequestNote bool
+			wantOptionalMsg string
+		}{
+			{
+				name:            "handoff_human",
+				mediaPolicy:     models.AIProfileMediaPolicyHandoffHuman,
+				wantDecision:    services.AIPreTurnDecisionHandoffHuman,
+				wantOutcome:     models.AITurnLogOutcomeHandoffHuman,
+				wantReason:      services.PreTurnReasonMediaHandoffHuman,
+				wantRequestNote: true,
+				wantOptionalMsg: "A human agent will review your attachment.",
+			},
+			{
+				name:            "ask_text",
+				mediaPolicy:     models.AIProfileMediaPolicyAskText,
+				wantDecision:    services.AIPreTurnDecisionAskText,
+				wantOutcome:     models.AITurnLogOutcomeAskText,
+				wantReason:      services.PreTurnReasonMediaAskText,
+				wantRequestNote: false,
+				wantOptionalMsg: "Please describe your issue in text.",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fix := seedAITurnFixture(t, ctx, "media-history-limit-1-"+tc.name)
+				setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, now.Add(12*time.Hour))
+
+				var (
+					attID      int64
+					triggerID  int64
+					firstMsgAt = now.Add(1 * time.Second)
+				)
+				if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+					if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+						"history_limit":          1,
+						"media_policy":           tc.mediaPolicy,
+						"media_handoff_message":  "A human agent will review your attachment.",
+						"media_ask_text_message": "Please describe your issue in text.",
+					}); err != nil {
+						return err
+					}
+					if err := model.Update(txCtx, &fix.defaultConfig, db.Values{
+						"overrides": db.NewJSON(map[string]any{"history_limit": 1}),
+					}); err != nil {
+						return err
+					}
+
+					// First burst message (seeded triggerMessageID) carries the attachment.
+					var err error
+					attID, err = insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusReady)
+					if err != nil {
+						return err
+					}
+
+					// Internal note in the middle must not break the current-turn boundary.
+					note := models.Message{
+						TenantID:       fix.tenantID,
+						UUID:           str.UUID7(),
+						ConversationID: fix.conversation.ID,
+						Direction:      models.MessageDirectionInternalNote,
+						SenderType:     models.MessageSenderTypeSystem,
+						Body:           "internal note during burst",
+						DeliveryStatus: models.MessageDeliveryStatusSent,
+						CreatedAt:      firstMsgAt.Add(1 * time.Second),
+						UpdatedAt:      firstMsgAt.Add(1 * time.Second),
+					}
+					if err := model.Create(txCtx, &note); err != nil {
+						return err
+					}
+
+					// Second and third inbound burst messages are text-only.
+					m2 := models.Message{
+						TenantID:       fix.tenantID,
+						UUID:           str.UUID7(),
+						ConversationID: fix.conversation.ID,
+						Direction:      models.MessageDirectionInbound,
+						SenderType:     models.MessageSenderTypeContact,
+						Body:           "Second inbound message",
+						DeliveryStatus: models.MessageDeliveryStatusSent,
+						CreatedAt:      firstMsgAt.Add(2 * time.Second),
+						UpdatedAt:      firstMsgAt.Add(2 * time.Second),
+					}
+					if err := model.Create(txCtx, &m2); err != nil {
+						return err
+					}
+
+					m3 := models.Message{
+						TenantID:       fix.tenantID,
+						UUID:           str.UUID7(),
+						ConversationID: fix.conversation.ID,
+						Direction:      models.MessageDirectionInbound,
+						SenderType:     models.MessageSenderTypeContact,
+						Body:           "Third inbound message (text only)",
+						DeliveryStatus: models.MessageDeliveryStatusSent,
+						CreatedAt:      firstMsgAt.Add(3 * time.Second),
+						UpdatedAt:      firstMsgAt.Add(3 * time.Second),
+					}
+					if err := model.Create(txCtx, &m3); err != nil {
+						return err
+					}
+					triggerID = m3.ID
+					return nil
+				}); err != nil {
+					t.Fatalf("setup history_limit=1 burst fixture: %v", err)
+				}
+
+				res, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+					TenantID:         fix.tenantID,
+					TenantUUID:       fix.tenantUUID,
+					ConversationID:   fix.conversation.ID,
+					ConversationUUID: fix.conversation.UUID,
+					TriggerMessageID: triggerID,
+				})
+				if err != nil {
+					t.Fatalf("EvaluateAIPreTurn: %v", err)
+				}
+				if res.Decision != tc.wantDecision ||
+					res.Outcome != tc.wantOutcome ||
+					res.Reason != tc.wantReason ||
+					res.ShouldCallLLM ||
+					res.ShouldWaitAttachment ||
+					res.TokensUsed != 0 ||
+					res.RequestSystemNote != tc.wantRequestNote ||
+					res.OptionalMessage == nil || *res.OptionalMessage != tc.wantOptionalMsg ||
+					res.Snapshot == nil {
+					t.Fatalf("unexpected result for %s: %+v", tc.name, res)
+				}
+				if res.Snapshot.EffectiveHistoryLimit != 1 || len(res.Snapshot.Messages) != 1 || res.Snapshot.Messages[0].ID != triggerID {
+					t.Fatalf("expected LLM snapshot history restricted to 1 message (%d), got %+v", triggerID, res.Snapshot.Messages)
+				}
+				if len(res.Snapshot.CurrentTurnAttachments) != 1 || res.Snapshot.CurrentTurnAttachments[0].ID != attID {
+					t.Fatalf("expected CurrentTurnAttachments to include attachment %d from first burst message, got %+v", attID, res.Snapshot.CurrentTurnAttachments)
+				}
+			})
+		}
+	})
+
+	t.Run("current-turn attachment query uses (created_at, id) tie-breaking for outbound lower boundary", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "media-tuple-boundary")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, now.Add(12*time.Hour))
+
+		sameTS := now.Add(5 * time.Second)
+		var (
+			attIncludedID int64
+			triggerID     int64
+		)
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.primaryModel, db.Values{"supports_vision": true}); err != nil {
+				return err
+			}
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"history_limit": 1,
+				"media_policy":  models.AIProfileMediaPolicyAnalyzeWithAI,
+			}); err != nil {
+				return err
+			}
+
+			// Prior inbound with media at sameTS (before outbound).
+			priorInbound := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "prior inbound at same timestamp",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      sameTS,
+				UpdatedAt:      sameTS,
+			}
+			if err := model.Create(txCtx, &priorInbound); err != nil {
+				return err
+			}
+			if _, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, priorInbound.ID, models.AttachmentStatusFailed); err != nil {
+				return err
+			}
+
+			// Outbound reply at exact sameTS with higher ID becomes exclusive lower boundary.
+			outbound := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionOutbound,
+				SenderType:     models.MessageSenderTypeAgent,
+				SenderAgentID:  &fix.defaultAgent.ID,
+				Body:           "outbound reply at same timestamp",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      sameTS,
+				UpdatedAt:      sameTS,
+			}
+			if err := model.Create(txCtx, &outbound); err != nil {
+				return err
+			}
+
+			// New inbound burst at sameTS after outbound: first message has ready attachment, second is text trigger.
+			in1 := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "new turn photo at same timestamp",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      sameTS,
+				UpdatedAt:      sameTS,
+			}
+			if err := model.Create(txCtx, &in1); err != nil {
+				return err
+			}
+			var err error
+			attIncludedID, err = insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, in1.ID, models.AttachmentStatusReady)
+			if err != nil {
+				return err
+			}
+
+			in2 := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "follow-up text trigger at same timestamp",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      sameTS,
+				UpdatedAt:      sameTS,
+			}
+			if err := model.Create(txCtx, &in2); err != nil {
+				return err
+			}
+			triggerID = in2.ID
+			return nil
+		}); err != nil {
+			t.Fatalf("setup same-timestamp boundary fixture: %v", err)
+		}
+
+		res, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: triggerID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+		if res.Decision != services.AIPreTurnDecisionProceed || !res.ShouldCallLLM || res.Snapshot == nil {
+			t.Fatalf("expected proceed with only post-outbound attachment, got %+v", res)
+		}
+		if len(res.Snapshot.Messages) != 1 || res.Snapshot.Messages[0].ID != triggerID {
+			t.Fatalf("expected LLM snapshot messages capped at 1 (%d), got %+v", triggerID, res.Snapshot.Messages)
+		}
+		if len(res.Snapshot.CurrentTurnAttachments) != 1 || res.Snapshot.CurrentTurnAttachments[0].ID != attIncludedID {
+			t.Fatalf("expected only attachment %d after outbound boundary, got %+v", attIncludedID, res.Snapshot.CurrentTurnAttachments)
 		}
 	})
 }
@@ -1148,5 +1406,200 @@ func assertSkippedPreTurnAtZeroTokens(
 	}
 	if !persisted.CreatedAt.Equal(wantCreatedAt) {
 		t.Fatalf("persisted CreatedAt = %v, want %v", persisted.CreatedAt, wantCreatedAt)
+	}
+}
+
+func TestAIPreTurnSnapshotLoggingAndFormattingRedactsSecrets(t *testing.T) {
+	var (
+		_ slog.LogValuer = (*services.AIProviderSnapshot)(nil)
+		_ fmt.Formatter  = (*services.AIProviderSnapshot)(nil)
+		_ slog.LogValuer = (*services.AIModelSnapshot)(nil)
+		_ fmt.Formatter  = (*services.AIModelSnapshot)(nil)
+		_ slog.LogValuer = (*services.AIPreTurnSnapshot)(nil)
+		_ fmt.Formatter  = (*services.AIPreTurnSnapshot)(nil)
+	)
+
+	primaryKey := "enc-primary-provider-secret-key"
+	decisionKey := "enc-decision-provider-secret-key"
+	jevRules := "secret jev escalation rule"
+
+	primaryProvider := services.AIProviderSnapshot{
+		ID:              101,
+		UUID:            "019442a0-7f5b-7c10-9a2e-001122334455",
+		Name:            "OpenRouter Primary",
+		Driver:          models.AIProviderDriverOpenAICompatible,
+		BaseURL:         "https://openrouter.ai/api/v1",
+		EncryptedAPIKey: &primaryKey,
+		ExtraHeaders: map[string]string{
+			"Authorization": "Bearer primary-header-secret",
+			"X-Custom-Auth": "primary-custom-secret",
+		},
+	}
+	decisionProvider := services.AIProviderSnapshot{
+		ID:              202,
+		UUID:            "019442a0-7f5b-7c10-9a2e-001122334466",
+		Name:            "OpenRouter Decision",
+		Driver:          models.AIProviderDriverOpenAICompatible,
+		BaseURL:         "https://openrouter.ai/api/v1",
+		EncryptedAPIKey: &decisionKey,
+		ExtraHeaders: map[string]string{
+			"X-Decision-Secret": "decision-header-secret",
+		},
+	}
+
+	primaryModel := services.AIModelSnapshot{
+		ID:             301,
+		UUID:           "019442a0-7f5b-7c10-9a2e-001122335501",
+		AIProviderID:   primaryProvider.ID,
+		Name:           "Claude Sonnet",
+		ModelSlug:      "anthropic/claude-sonnet-4",
+		SupportsVision: true,
+		CreditTier:     models.AIModelCreditTier5x,
+		Provider:       primaryProvider,
+	}
+	decisionModel := services.AIModelSnapshot{
+		ID:             302,
+		UUID:           "019442a0-7f5b-7c10-9a2e-001122335502",
+		AIProviderID:   decisionProvider.ID,
+		Name:           "GPT-4o Mini",
+		ModelSlug:      "openai/gpt-4o-mini",
+		SupportsVision: false,
+		CreditTier:     models.AIModelCreditTier1x,
+		Provider:       decisionProvider,
+	}
+
+	snapshot := services.AIPreTurnSnapshot{
+		TenantID:             11,
+		TenantUUID:           "tenant-uuid-redaction",
+		ConversationID:       22,
+		ConversationUUID:     "conv-uuid-redaction",
+		InboxID:              33,
+		InboxUUID:            "inbox-uuid-redaction",
+		InboxChannel:         models.InboxChannelWhatsApp,
+		ContactID:            44,
+		ContactUUID:          "contact-uuid-redaction",
+		ContactName:          "Sensitive Contact Name",
+		ConversationStatus:   models.ConversationStatusOpen,
+		InteractionType:      models.ConversationInteractionTypeDirectMessage,
+		TriggerMessageID:     55,
+		TriggerMessageUUID:   "msg-uuid-redaction",
+		AgentID:              66,
+		AgentUUID:            "agent-uuid-redaction",
+		AIProfileID:          77,
+		AIProfileUUID:        "profile-uuid-redaction",
+		SystemPrompt:         "confidential system prompt",
+		JEVEnabled:           true,
+		JEVRules:             &jevRules,
+		JEVFallbackAction:    models.AIProfileJEVFallbackActionHandoffHuman,
+		EffectiveMediaPolicy: models.AIProfileMediaPolicyAnalyzeWithAI,
+		PrimaryModel:         primaryModel,
+		DecisionModel:        &decisionModel,
+		Messages: []services.AISnapshotMessage{
+			{
+				ID:        88,
+				UUID:      "hist-msg-uuid",
+				Direction: models.MessageDirectionInbound,
+				Body:      "secret customer message body",
+			},
+		},
+	}
+
+	var providerText, providerJSON bytes.Buffer
+	slog.New(slog.NewTextHandler(&providerText, nil)).Info("provider", slog.Any("provider", &primaryProvider))
+	slog.New(slog.NewJSONHandler(&providerJSON, nil)).Info("provider", slog.Any("provider", &primaryProvider))
+
+	var modelText, modelJSON bytes.Buffer
+	slog.New(slog.NewTextHandler(&modelText, nil)).Info("model", slog.Any("model", &primaryModel))
+	slog.New(slog.NewJSONHandler(&modelJSON, nil)).Info("model", slog.Any("model", &primaryModel))
+
+	var snapText, snapJSON bytes.Buffer
+	slog.New(slog.NewTextHandler(&snapText, nil)).Info("snapshot", slog.Any("snapshot", &snapshot))
+	slog.New(slog.NewJSONHandler(&snapJSON, nil)).Info("snapshot", slog.Any("snapshot", &snapshot))
+
+	outputs := map[string]string{
+		"provider fmt":       fmt.Sprintf("%v | %+v | %#v", &primaryProvider, &primaryProvider, &primaryProvider),
+		"provider slog text": providerText.String(),
+		"provider slog json": providerJSON.String(),
+		"model fmt":          fmt.Sprintf("%v | %+v | %#v", &primaryModel, &primaryModel, &primaryModel),
+		"model slog text":    modelText.String(),
+		"model slog json":    modelJSON.String(),
+		"snapshot fmt":       fmt.Sprintf("%v | %+v | %#v", &snapshot, &snapshot, &snapshot),
+		"snapshot slog text": snapText.String(),
+		"snapshot slog json": snapJSON.String(),
+	}
+
+	forbidden := []string{
+		primaryKey,
+		decisionKey,
+		"primary-header-secret",
+		"primary-custom-secret",
+		"decision-header-secret",
+		"Authorization",
+		"X-Custom-Auth",
+		"X-Decision-Secret",
+		"EncryptedAPIKey",
+		"encrypted_api_key",
+		"ExtraHeaders",
+		"extra_headers",
+		"confidential system prompt",
+		jevRules,
+		"secret customer message body",
+		"Sensitive Contact Name",
+	}
+
+	for name, out := range outputs {
+		for _, secret := range forbidden {
+			if strings.Contains(out, secret) {
+				t.Fatalf("%s leaked forbidden value %q: %s", name, secret, out)
+			}
+		}
+		if !strings.Contains(out, "has_api_key") {
+			t.Fatalf("%s missing expected has_api_key metadata: %s", name, out)
+		}
+	}
+
+	blank := "   "
+	noKeyProvider := primaryProvider
+	noKeyProvider.EncryptedAPIKey = &blank
+	if out := fmt.Sprintf("%+v", &noKeyProvider); !strings.Contains(out, "has_api_key:false") {
+		t.Fatalf("expected has_api_key:false for blank key, got %s", out)
+	}
+
+	var (
+		nilProvider *services.AIProviderSnapshot
+		nilModel    *services.AIModelSnapshot
+		nilSnapshot *services.AIPreTurnSnapshot
+	)
+	var nilText, nilJSON bytes.Buffer
+	slog.New(slog.NewTextHandler(&nilText, nil)).Info("nils",
+		slog.Any("provider", nilProvider),
+		slog.Any("model", nilModel),
+		slog.Any("snapshot", nilSnapshot),
+	)
+	slog.New(slog.NewJSONHandler(&nilJSON, nil)).Info("nils",
+		slog.Any("provider", nilProvider),
+		slog.Any("model", nilModel),
+		slog.Any("snapshot", nilSnapshot),
+	)
+	nilFmt := fmt.Sprintf("%v | %+v | %#v", nilProvider, nilModel, nilSnapshot)
+	if nilFmt != "<nil> | <nil> | <nil>" {
+		t.Fatalf("unexpected nil pointer format output: %q", nilFmt)
+	}
+	if !strings.Contains(nilJSON.String(), `"provider":null`) ||
+		!strings.Contains(nilJSON.String(), `"model":null`) ||
+		!strings.Contains(nilJSON.String(), `"snapshot":null`) {
+		t.Fatalf("unexpected nil pointer JSON output: %s", nilJSON.String())
+	}
+
+	snapWithoutDecision := snapshot
+	snapWithoutDecision.DecisionModel = nil
+	var noDecisionJSON bytes.Buffer
+	slog.New(slog.NewJSONHandler(&noDecisionJSON, nil)).Info("snapshot", slog.Any("snapshot", &snapWithoutDecision))
+	noDecisionFmt := fmt.Sprintf("%+v", &snapWithoutDecision)
+	if strings.Contains(noDecisionJSON.String(), `"decision_model"`) {
+		t.Fatalf("expected decision_model omitted from JSON when nil, got %s", noDecisionJSON.String())
+	}
+	if !strings.Contains(noDecisionFmt, "decision_model:<nil>") {
+		t.Fatalf("expected decision_model:<nil> in formatted output, got %s", noDecisionFmt)
 	}
 }

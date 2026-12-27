@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"slices"
@@ -87,6 +88,43 @@ type AIProviderSnapshot struct {
 	ExtraHeaders    map[string]string
 }
 
+func (p *AIProviderSnapshot) hasAPIKey() bool {
+	return p != nil && p.EncryptedAPIKey != nil && strings.TrimSpace(*p.EncryptedAPIKey) != ""
+}
+
+// LogValue redacts encrypted_api_key, extra_headers, and internal identifiers from slog output.
+func (p *AIProviderSnapshot) LogValue() slog.Value {
+	if p == nil {
+		return slog.Value{}
+	}
+
+	return slog.GroupValue(
+		slog.String("uuid", p.UUID),
+		slog.String("name", p.Name),
+		slog.String("driver", p.Driver),
+		slog.String("base_url", p.BaseURL),
+		slog.Bool("has_api_key", p.hasAPIKey()),
+	)
+}
+
+// Format prevents fmt verbs from leaking encrypted_api_key or extra_headers into logs.
+func (p *AIProviderSnapshot) Format(f fmt.State, _ rune) {
+	if p == nil {
+		_, _ = fmt.Fprint(f, "<nil>")
+		return
+	}
+
+	_, _ = fmt.Fprintf(
+		f,
+		"AIProviderSnapshot{uuid:%q, name:%q, driver:%q, base_url:%q, has_api_key:%t}",
+		p.UUID,
+		p.Name,
+		p.Driver,
+		p.BaseURL,
+		p.hasAPIKey(),
+	)
+}
+
 // AIModelSnapshot holds an immutable copy of an active AIModel and its provider loaded in Tx1.
 type AIModelSnapshot struct {
 	ID                 int64
@@ -100,6 +138,41 @@ type AIModelSnapshot struct {
 	DefaultMaxTokens   *int
 	TimeoutMS          *int
 	Provider           AIProviderSnapshot
+}
+
+// LogValue redacts internal IDs and nested provider credentials from slog output.
+func (m *AIModelSnapshot) LogValue() slog.Value {
+	if m == nil {
+		return slog.Value{}
+	}
+
+	return slog.GroupValue(
+		slog.String("uuid", m.UUID),
+		slog.String("name", m.Name),
+		slog.String("model_slug", m.ModelSlug),
+		slog.Bool("supports_vision", m.SupportsVision),
+		slog.String("credit_tier", m.CreditTier),
+		slog.Any("provider", &m.Provider),
+	)
+}
+
+// Format prevents fmt verbs from leaking nested provider credentials into logs.
+func (m *AIModelSnapshot) Format(f fmt.State, _ rune) {
+	if m == nil {
+		_, _ = fmt.Fprint(f, "<nil>")
+		return
+	}
+
+	_, _ = fmt.Fprintf(
+		f,
+		"AIModelSnapshot{uuid:%q, name:%q, model_slug:%q, supports_vision:%t, credit_tier:%q, provider:%v}",
+		m.UUID,
+		m.Name,
+		m.ModelSlug,
+		m.SupportsVision,
+		m.CreditTier,
+		&m.Provider,
+	)
 }
 
 // AISnapshotAttachment holds an immutable copy of an attachment row loaded in Tx1.
@@ -208,6 +281,63 @@ func (s AIPreTurnSnapshot) Clone() AIPreTurnSnapshot {
 	return cloned
 }
 
+// LogValue redacts provider secrets, internal IDs, prompts, and message content from slog output.
+func (s *AIPreTurnSnapshot) LogValue() slog.Value {
+	if s == nil {
+		return slog.Value{}
+	}
+
+	attrs := []slog.Attr{
+		slog.String("tenant_uuid", s.TenantUUID),
+		slog.String("conversation_uuid", s.ConversationUUID),
+		slog.String("inbox_uuid", s.InboxUUID),
+		slog.String("inbox_channel", s.InboxChannel),
+		slog.String("conversation_status", s.ConversationStatus),
+		slog.String("interaction_type", s.InteractionType),
+		slog.Bool("ai_paused", s.AIPaused),
+		slog.String("trigger_message_uuid", s.TriggerMessageUUID),
+		slog.String("agent_uuid", s.AgentUUID),
+		slog.String("ai_profile_uuid", s.AIProfileUUID),
+		slog.Bool("jev_enabled", s.JEVEnabled),
+		slog.String("jev_fallback_action", s.JEVFallbackAction),
+		slog.String("effective_media_policy", s.EffectiveMediaPolicy),
+		slog.Int("effective_coalesce_window_ms", s.EffectiveCoalesceWindowMS),
+		slog.Int("effective_history_limit", s.EffectiveHistoryLimit),
+		slog.Int("message_count", len(s.Messages)),
+		slog.Int("current_turn_attachment_count", len(s.CurrentTurnAttachments)),
+		slog.Any("primary_model", &s.PrimaryModel),
+	}
+	if s.DecisionModel != nil {
+		attrs = append(attrs, slog.Any("decision_model", s.DecisionModel))
+	}
+
+	return slog.GroupValue(attrs...)
+}
+
+// Format prevents fmt verbs from leaking provider secrets, prompts, or message content into logs.
+func (s *AIPreTurnSnapshot) Format(f fmt.State, _ rune) {
+	if s == nil {
+		_, _ = fmt.Fprint(f, "<nil>")
+		return
+	}
+
+	_, _ = fmt.Fprintf(
+		f,
+		"AIPreTurnSnapshot{tenant_uuid:%q, conversation_uuid:%q, inbox_channel:%q, conversation_status:%q, trigger_message_uuid:%q, ai_profile_uuid:%q, jev_enabled:%t, effective_media_policy:%q, message_count:%d, primary_model:%v, decision_model:%v}",
+		s.TenantUUID,
+		s.ConversationUUID,
+		s.InboxChannel,
+		s.ConversationStatus,
+		s.TriggerMessageUUID,
+		s.AIProfileUUID,
+		s.JEVEnabled,
+		s.EffectiveMediaPolicy,
+		len(s.Messages),
+		&s.PrimaryModel,
+		s.DecisionModel,
+	)
+}
+
 // AIPreTurnResult describes the Tx1 Pre-Turn outcome and any zero-token
 // action requests (skip log, stale no-op, media handoff/ask-text, or
 // attachment readiness wait) alongside the closed-Tx1 immutable snapshot.
@@ -219,7 +349,6 @@ type AIPreTurnResult struct {
 	AbsorbedStale        bool
 	ShouldWaitAttachment bool
 	TokensUsed           int
-	RequestAIPause       bool
 	AIPauseReason        string
 	RequestSystemNote    bool
 	SystemNoteBody       string
@@ -519,38 +648,18 @@ func buildAIPreTurnSnapshot(
 
 	slices.Reverse(rawMessages)
 
-	attachmentsByMsgID := map[int64][]AISnapshotAttachment{}
-	if len(rawMessages) > 0 {
-		msgIDs := make([]int64, 0, len(rawMessages))
-		for _, m := range rawMessages {
-			msgIDs = append(msgIDs, m.ID)
-		}
+	msgIDs := make([]int64, 0, len(rawMessages))
+	for _, m := range rawMessages {
+		msgIDs = append(msgIDs, m.ID)
+	}
+	attachmentsByMsgID, err := loadAttachmentsByMessageID(ctx, input.TenantID, conv.ID, msgIDs)
+	if err != nil {
+		return AIPreTurnSnapshot{}, fmt.Errorf("ai preturn: load history attachments: %w", err)
+	}
 
-		rawAttachments, attErr := model.Query[models.Attachment]().
-			WhereEq("tenant_id", input.TenantID).
-			WhereEq("conversation_id", conv.ID).
-			WhereIn("message_id", msgIDs).
-			OrderBy("id").
-			Get(ctx)
-		if attErr != nil {
-			return AIPreTurnSnapshot{}, fmt.Errorf("ai preturn: load history attachments: %w", attErr)
-		}
-
-		for _, att := range rawAttachments {
-			attachmentsByMsgID[att.MessageID] = append(attachmentsByMsgID[att.MessageID], AISnapshotAttachment{
-				ID:               att.ID,
-				UUID:             att.UUID,
-				MessageID:        att.MessageID,
-				OriginalFilename: att.OriginalFilename,
-				MimeType:         att.MimeType,
-				SizeBytes:        att.SizeBytes,
-				StorageDisk:      att.StorageDisk,
-				StoragePath:      att.StoragePath,
-				ExternalMediaID:  cloneStringPtr(att.ExternalMediaID),
-				Status:           att.Status,
-				CreatedAt:        att.CreatedAt,
-			})
-		}
+	currentTurnAttachments, err := collectCurrentTurnAttachments(ctx, input.TenantID, conv.ID, triggerMsg)
+	if err != nil {
+		return AIPreTurnSnapshot{}, err
 	}
 
 	snapshotMessages := make([]AISnapshotMessage, 0, len(rawMessages))
@@ -636,7 +745,7 @@ func buildAIPreTurnSnapshot(
 		PrimaryModel:              buildAIModelSnapshot(cfg.PrimaryModel, cfg.PrimaryProvider),
 		DecisionModel:             decisionModelSnap,
 		Messages:                  snapshotMessages,
-		CurrentTurnAttachments:    collectCurrentTurnAttachments(snapshotMessages),
+		CurrentTurnAttachments:    currentTurnAttachments,
 	}, nil
 }
 
@@ -662,7 +771,6 @@ func evaluateMediaAndBuildResult(snapshot AIPreTurnSnapshot) AIPreTurnResult {
 			Outcome:         models.AITurnLogOutcomeAskText,
 			Reason:          PreTurnReasonMediaAskText,
 			TokensUsed:      0,
-			RequestAIPause:  false,
 			OptionalMessage: cloneStringPtr(snapCopy.MediaAskTextMessage),
 			Snapshot:        &snapCopy,
 		}
@@ -735,7 +843,6 @@ func handoffHumanMediaResult(reason, systemNote string, snapshot *AIPreTurnSnaps
 		Outcome:           models.AITurnLogOutcomeHandoffHuman,
 		Reason:            reason,
 		TokensUsed:        0,
-		RequestAIPause:    true,
 		AIPauseReason:     reason,
 		RequestSystemNote: true,
 		SystemNoteBody:    systemNote,
@@ -744,24 +851,125 @@ func handoffHumanMediaResult(reason, systemNote string, snapshot *AIPreTurnSnaps
 	}
 }
 
-func collectCurrentTurnAttachments(messages []AISnapshotMessage) []AISnapshotAttachment {
-	startIdx := 0
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Direction == models.MessageDirectionOutbound {
-			startIdx = i + 1
-			break
+func loadAttachmentsByMessageID(
+	ctx context.Context,
+	tenantID int64,
+	conversationID int64,
+	msgIDs []int64,
+) (map[int64][]AISnapshotAttachment, error) {
+	byMsgID := map[int64][]AISnapshotAttachment{}
+	if len(msgIDs) == 0 {
+		return byMsgID, nil
+	}
+
+	rawAttachments, err := model.Query[models.Attachment]().
+		WhereEq("tenant_id", tenantID).
+		WhereEq("conversation_id", conversationID).
+		WhereIn("message_id", msgIDs).
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, att := range rawAttachments {
+		byMsgID[att.MessageID] = append(byMsgID[att.MessageID], AISnapshotAttachment{
+			ID:               att.ID,
+			UUID:             att.UUID,
+			MessageID:        att.MessageID,
+			OriginalFilename: att.OriginalFilename,
+			MimeType:         att.MimeType,
+			SizeBytes:        att.SizeBytes,
+			StorageDisk:      att.StorageDisk,
+			StoragePath:      att.StoragePath,
+			ExternalMediaID:  cloneStringPtr(att.ExternalMediaID),
+			Status:           att.Status,
+			CreatedAt:        att.CreatedAt,
+		})
+	}
+
+	return byMsgID, nil
+}
+
+func whereMessageTupleOrder(
+	q *model.Builder[models.Message],
+	boundary models.Message,
+	strictOp string,
+	tieOp string,
+) *model.Builder[models.Message] {
+	return q.WhereGroup(func(outer *model.Builder[models.Message]) *model.Builder[models.Message] {
+		return outer.Where("created_at", strictOp, boundary.CreatedAt).
+			OrWhereGroup(func(tie *model.Builder[models.Message]) *model.Builder[models.Message] {
+				return tie.WhereEq("created_at", boundary.CreatedAt).
+					Where("id", tieOp, boundary.ID)
+			})
+	})
+}
+
+func collectCurrentTurnAttachments(
+	ctx context.Context,
+	tenantID int64,
+	conversationID int64,
+	triggerMsg models.Message,
+) ([]AISnapshotAttachment, error) {
+	outboundQuery := model.Query[models.Message]().
+		WhereEq("tenant_id", tenantID).
+		WhereEq("conversation_id", conversationID).
+		WhereEq("direction", models.MessageDirectionOutbound)
+	outboundQuery = whereMessageTupleOrder(outboundQuery, triggerMsg, "<", "<")
+
+	var hasOutboundBoundary bool
+	lastOutbound, err := outboundQuery.
+		OrderByDesc("created_at").
+		OrderByDesc("id").
+		First(ctx)
+	if err != nil {
+		if !db.IsNotFound(err) {
+			return nil, fmt.Errorf("ai preturn: load last outbound boundary: %w", err)
 		}
+	} else {
+		hasOutboundBoundary = true
+	}
+
+	inboundQuery := model.Query[models.Message]().
+		WhereEq("tenant_id", tenantID).
+		WhereEq("conversation_id", conversationID).
+		WhereEq("direction", models.MessageDirectionInbound)
+	inboundQuery = whereMessageTupleOrder(inboundQuery, triggerMsg, "<", "<=")
+	if hasOutboundBoundary {
+		inboundQuery = whereMessageTupleOrder(inboundQuery, lastOutbound, ">", ">")
+	}
+
+	turnMessages, err := inboundQuery.
+		OrderBy("created_at").
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("ai preturn: load current turn inbound messages: %w", err)
+	}
+	if len(turnMessages) == 0 {
+		return nil, nil
+	}
+
+	msgIDs := make([]int64, 0, len(turnMessages))
+	for _, m := range turnMessages {
+		msgIDs = append(msgIDs, m.ID)
+	}
+
+	attachmentsByMsgID, err := loadAttachmentsByMessageID(ctx, tenantID, conversationID, msgIDs)
+	if err != nil {
+		return nil, fmt.Errorf("ai preturn: load current turn attachments: %w", err)
 	}
 
 	var out []AISnapshotAttachment
-	for i := startIdx; i < len(messages); i++ {
-		if messages[i].Direction != models.MessageDirectionInbound || len(messages[i].Attachments) == 0 {
+	for _, m := range turnMessages {
+		if len(attachmentsByMsgID[m.ID]) == 0 {
 			continue
 		}
-		out = append(out, cloneSnapshotAttachments(messages[i].Attachments)...)
+		out = append(out, cloneSnapshotAttachments(attachmentsByMsgID[m.ID])...)
 	}
 
-	return out
+	return out, nil
 }
 
 func normalizeHistoryLimit(limit int) int {

@@ -59,7 +59,6 @@ type AITurnPersistenceInput struct {
 	ResponseText   string
 	Reason         *string
 	LastError      *string
-	RequestAIPause bool
 	AIPauseReason  string
 	SystemNoteBody string
 	HandoffMessage *string

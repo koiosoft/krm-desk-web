@@ -83,6 +83,13 @@ func TestValidateBaseURLProductionRules(t *testing.T) {
 		"https://openrouter.ai/api/v1",
 		"https://gateway.example.com:8443/v1",
 		"https://8.8.8.8/v1",
+		"https://192.0.3.1/v1",
+		"https://192.88.100.1/v1",
+		"https://198.17.255.254/v1",
+		"https://198.20.0.1/v1",
+		"https://198.51.101.1/v1",
+		"https://203.0.114.1/v1",
+		"https://223.255.255.1/v1",
 		"https://[2606:4700::1111]/v1",
 	}
 	for _, raw := range allowed {
@@ -133,11 +140,23 @@ func TestValidateBaseURLProductionRules(t *testing.T) {
 		"https://[::]/v1",
 		"https://100.64.0.1/v1",
 		"https://100.100.100.200/latest/meta-data",
+		"https://192.0.2.1/v1",
+		"https://192.88.99.1/v1",
+		"https://198.18.0.1/v1",
+		"https://198.19.255.254/v1",
+		"https://198.51.100.1/v1",
+		"https://203.0.113.1/v1",
 		"https://224.0.0.1/v1",
+		"https://240.0.0.1/v1",
+		"https://254.0.0.1/v1",
+		"https://255.255.255.255/v1",
 		"https://[ff02::1]/v1",
 		"https://[::ffff:127.0.0.1]/v1",
 		"https://[::ffff:169.254.169.254]/v1",
 		"https://[::ffff:10.0.0.1]/v1",
+		"https://[::ffff:192.0.2.1]/v1",
+		"https://[::ffff:198.18.0.1]/v1",
+		"https://[::ffff:203.0.113.1]/v1",
 		"https://[64:ff9b::127.0.0.1]/v1",
 		"https://[2002:7f00:1::]/v1",
 		"https://[2001::1]/v1",
@@ -224,6 +243,13 @@ func TestDNSResolutionAndRebindingProtection(t *testing.T) {
 		"private172.example":  {{IP: net.ParseIP("172.16.0.5")}},
 		"private192.example":  {{IP: net.ParseIP("192.168.1.20")}},
 		"cgnat.example":       {{IP: net.ParseIP("100.64.1.1")}},
+		"testnet1.example":    {{IP: net.ParseIP("192.0.2.10")}},
+		"sixtofour4.example":  {{IP: net.ParseIP("192.88.99.1")}},
+		"benchmark.example":   {{IP: net.ParseIP("198.18.0.10")}},
+		"benchmark2.example":  {{IP: net.ParseIP("198.19.255.254")}},
+		"testnet2.example":    {{IP: net.ParseIP("198.51.100.10")}},
+		"testnet3.example":    {{IP: net.ParseIP("203.0.113.10")}},
+		"reserved240.example": {{IP: net.ParseIP("240.0.0.1")}},
 		"v4mapped.example":    {{IP: net.ParseIP("::ffff:127.0.0.1")}},
 		"linklocal6.example":  {{IP: net.ParseIP("fe80::1"), Zone: "eth0"}},
 		"mixed-sneak.example": {{IP: net.ParseIP("8.8.8.8")}, {IP: net.ParseIP("127.0.0.1")}},
@@ -273,20 +299,166 @@ func TestDNSResolutionAndRebindingProtection(t *testing.T) {
 		t.Fatalf("rebind dial err = %v, want ErrDisallowedDestination", err)
 	}
 
-	// Socket-level Control check rejects private/loopback/link-local IPs even directly.
+	// Socket-level Control check rejects private/loopback/link-local/special-use IPs even directly.
 	for _, sockAddr := range []string{
 		"127.0.0.1:443",
 		"[::1]:443",
 		"[::ffff:127.0.0.1]:443",
 		"169.254.169.254:80",
 		"10.0.0.1:443",
+		"192.0.2.1:443",
+		"192.88.99.1:443",
+		"198.18.0.1:443",
+		"198.51.100.1:443",
+		"203.0.113.1:443",
+		"240.0.0.1:443",
 	} {
 		if err := rebindPolicy.validateSocketAddress(ctx, sockAddr); !errors.Is(err, ErrDisallowedDestination) {
 			t.Fatalf("validateSocketAddress(%q) err = %v, want ErrDisallowedDestination", sockAddr, err)
 		}
 	}
-	if err := rebindPolicy.validateSocketAddress(ctx, "93.184.216.34:443"); err != nil {
-		t.Fatalf("validateSocketAddress(public) unexpected error: %v", err)
+	for _, publicSockAddr := range []string{
+		"8.8.8.8:443",
+		"93.184.216.34:443",
+	} {
+		if err := rebindPolicy.validateSocketAddress(ctx, publicSockAddr); err != nil {
+			t.Fatalf("validateSocketAddress(%q) unexpected error: %v", publicSockAddr, err)
+		}
+	}
+
+	// Literal and DNS-resolved checks preserve legitimate public addresses (including 8.8.8.8).
+	publicPolicy, err := NewDestinationPolicy(ctx, withIPLookup(func(_ context.Context, _ string) ([]net.IPAddr, error) {
+		return []net.IPAddr{{IP: net.ParseIP("8.8.8.8")}}, nil
+	}))
+	if err != nil {
+		t.Fatalf("NewDestinationPolicy error = %v", err)
+	}
+	if got, err := publicPolicy.ResolveAndValidateHost(ctx, "8.8.8.8", "443"); err != nil || len(got) != 1 || got[0] != netip.MustParseAddr("8.8.8.8") {
+		t.Fatalf("ResolveAndValidateHost(8.8.8.8) = (%v, %v), want [8.8.8.8]", got, err)
+	}
+	if got, err := publicPolicy.ResolveAndValidateHost(ctx, "dns.google", "443"); err != nil || len(got) != 1 || got[0] != netip.MustParseAddr("8.8.8.8") {
+		t.Fatalf("ResolveAndValidateHost(dns.google) = (%v, %v), want [8.8.8.8]", got, err)
+	}
+	for _, specialLiteral := range []string{
+		"192.0.2.1",
+		"192.88.99.1",
+		"198.18.0.1",
+		"198.19.255.254",
+		"198.51.100.1",
+		"203.0.113.1",
+		"240.0.0.1",
+	} {
+		if _, err := publicPolicy.ResolveAndValidateHost(ctx, specialLiteral, "443"); !errors.Is(err, ErrDisallowedDestination) {
+			t.Fatalf("ResolveAndValidateHost(%q) err = %v, want ErrDisallowedDestination", specialLiteral, err)
+		}
+		if _, err := publicPolicy.ValidateDestinationURL(ctx, "https://"+specialLiteral+"/v1"); !errors.Is(err, ErrDisallowedDestination) {
+			t.Fatalf("ValidateDestinationURL(https://%s/v1) err = %v, want ErrDisallowedDestination", specialLiteral, err)
+		}
+	}
+}
+
+func TestRFC6890SpecialUseRangesAndBoundaries(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		ip      string
+		allowed bool
+	}{
+		// Public reference address
+		{name: "public_dns_8_8_8_8", ip: "8.8.8.8", allowed: true},
+
+		// 1. 192.0.2.0/24 (TEST-NET-1)
+		{name: "testnet1_below", ip: "192.0.1.255", allowed: true},
+		{name: "testnet1_start", ip: "192.0.2.0", allowed: false},
+		{name: "testnet1_end", ip: "192.0.2.255", allowed: false},
+		{name: "testnet1_above", ip: "192.0.3.0", allowed: true},
+
+		// 2. 192.88.99.0/24 (6to4 Relay Anycast)
+		{name: "sixtofour_below", ip: "192.88.98.255", allowed: true},
+		{name: "sixtofour_start", ip: "192.88.99.0", allowed: false},
+		{name: "sixtofour_end", ip: "192.88.99.255", allowed: false},
+		{name: "sixtofour_above", ip: "192.88.100.0", allowed: true},
+
+		// 3. 198.18.0.0/15 (Benchmarking)
+		{name: "benchmark_below", ip: "198.17.255.255", allowed: true},
+		{name: "benchmark_start", ip: "198.18.0.0", allowed: false},
+		{name: "benchmark_end", ip: "198.19.255.255", allowed: false},
+		{name: "benchmark_above", ip: "198.20.0.0", allowed: true},
+
+		// 4. 198.51.100.0/24 (TEST-NET-2)
+		{name: "testnet2_below", ip: "198.51.99.255", allowed: true},
+		{name: "testnet2_start", ip: "198.51.100.0", allowed: false},
+		{name: "testnet2_end", ip: "198.51.100.255", allowed: false},
+		{name: "testnet2_above", ip: "198.51.101.0", allowed: true},
+
+		// 5. 203.0.113.0/24 (TEST-NET-3)
+		{name: "testnet3_below", ip: "203.0.112.255", allowed: true},
+		{name: "testnet3_start", ip: "203.0.113.0", allowed: false},
+		{name: "testnet3_end", ip: "203.0.113.255", allowed: false},
+		{name: "testnet3_above", ip: "203.0.114.0", allowed: true},
+
+		// 6. 240.0.0.0/4 (Reserved for future use, preceded by multicast 224.0.0.0/4)
+		{name: "reserved_below_multicast", ip: "239.255.255.255", allowed: false},
+		{name: "reserved_start", ip: "240.0.0.0", allowed: false},
+		{name: "reserved_high", ip: "255.255.255.254", allowed: false},
+		{name: "reserved_broadcast", ip: "255.255.255.255", allowed: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed := netip.MustParseAddr(tc.ip)
+			policy, err := NewDestinationPolicy(ctx, withIPLookup(func(_ context.Context, _ string) ([]net.IPAddr, error) {
+				return []net.IPAddr{{IP: net.ParseIP(tc.ip)}}, nil
+			}))
+			if err != nil {
+				t.Fatalf("NewDestinationPolicy error = %v", err)
+			}
+
+			// Literal IP checks (host resolution, URL validation, and socket-level check).
+			gotLiteral, literalErr := policy.ResolveAndValidateHost(ctx, tc.ip, "443")
+			_, urlErr := policy.ValidateDestinationURL(ctx, "https://"+tc.ip+"/v1")
+			sockErr := policy.validateSocketAddress(ctx, tc.ip+":443")
+
+			// Offline fake-DNS checks.
+			gotDNS, dnsErr := policy.ResolveAndValidateHost(ctx, "boundary.example", "443")
+
+			if tc.allowed {
+				if literalErr != nil || len(gotLiteral) != 1 || gotLiteral[0] != parsed {
+					t.Fatalf("literal ResolveAndValidateHost(%s) = (%v, %v), want [%s]", tc.ip, gotLiteral, literalErr, tc.ip)
+				}
+				if urlErr != nil {
+					t.Fatalf("literal ValidateDestinationURL(%s) err = %v, want nil", tc.ip, urlErr)
+				}
+				if sockErr != nil {
+					t.Fatalf("literal validateSocketAddress(%s) err = %v, want nil", tc.ip, sockErr)
+				}
+				if dnsErr != nil || len(gotDNS) != 1 || gotDNS[0] != parsed {
+					t.Fatalf("fake-DNS ResolveAndValidateHost(%s) = (%v, %v), want [%s]", tc.ip, gotDNS, dnsErr, tc.ip)
+				}
+				return
+			}
+
+			if !errors.Is(literalErr, ErrDisallowedDestination) {
+				t.Fatalf("literal ResolveAndValidateHost(%s) err = %v, want ErrDisallowedDestination", tc.ip, literalErr)
+			}
+			if !errors.Is(urlErr, ErrDisallowedDestination) {
+				t.Fatalf("literal ValidateDestinationURL(%s) err = %v, want ErrDisallowedDestination", tc.ip, urlErr)
+			}
+			if !errors.Is(sockErr, ErrDisallowedDestination) {
+				t.Fatalf("literal validateSocketAddress(%s) err = %v, want ErrDisallowedDestination", tc.ip, sockErr)
+			}
+			if !errors.Is(dnsErr, ErrDisallowedDestination) {
+				t.Fatalf("fake-DNS ResolveAndValidateHost(%s) err = %v, want ErrDisallowedDestination", tc.ip, dnsErr)
+			}
+
+			client := policy.HTTPClient(ctx)
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://boundary.example/v1/chat/completions", nil)
+			if _, err := client.Do(req); !errors.Is(err, ErrDisallowedDestination) {
+				t.Fatalf("fake-DNS client.Do(%s) err = %v, want ErrDisallowedDestination", tc.ip, err)
+			}
+		})
 	}
 }
 

@@ -136,16 +136,20 @@ func TestAIMigrations(t *testing.T) {
 	}
 
 	var preAIMigrations []db.Migration
+	var upToAIMigrations []db.Migration
 	var sawExtend, sawCreateAI bool
 	for _, m := range allMigrations {
 		switch m.Name {
 		case aiExtendMigrationName:
 			sawExtend = true
+			upToAIMigrations = append(upToAIMigrations, m)
 		case aiTablesMigrationName:
 			sawCreateAI = true
+			upToAIMigrations = append(upToAIMigrations, m)
 		default:
 			if m.Name < aiExtendMigrationName {
 				preAIMigrations = append(preAIMigrations, m)
+				upToAIMigrations = append(upToAIMigrations, m)
 			}
 		}
 	}
@@ -323,11 +327,11 @@ func TestAIMigrations(t *testing.T) {
 		t.Fatalf("clear app.current_tenant_id: %v", err)
 	}
 
-	// Step 3: Apply both registered AI migrations forward-only.
+	// Step 3: Apply both registered AI migrations forward-only (stopping at 000150; 000160 is verified separately).
 	var applied []string
 	ran, err := (db.Migrator{
 		DB:         db.From(ctx),
-		Migrations: allMigrations,
+		Migrations: upToAIMigrations,
 		Starting: func(name string) {
 			applied = append(applied, name)
 		},
@@ -341,7 +345,7 @@ func TestAIMigrations(t *testing.T) {
 	}
 
 	// Re-running Migrate must be a no-op.
-	ranAgain, err := (db.Migrator{DB: db.From(ctx), Migrations: allMigrations}).Migrate(ctx)
+	ranAgain, err := (db.Migrator{DB: db.From(ctx), Migrations: upToAIMigrations}).Migrate(ctx)
 	if err != nil {
 		t.Fatalf("re-run Migrate: %v", err)
 	}

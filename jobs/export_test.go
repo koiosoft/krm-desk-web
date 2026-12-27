@@ -55,3 +55,13 @@ func WithLLMHTTPClient(client *http.Client) func() {
 func ResolveInboundEventTimeForTest(j ProcessIncomingMessageJob, fallback time.Time) time.Time {
 	return resolveInboundEventTime(j, fallback)
 }
+
+// SanitizedQueueErrorForTest exposes sanitizedQueueError to jobs_test.
+func SanitizedQueueErrorForTest(sanitized *string) error {
+	return sanitizedQueueError(sanitized)
+}
+
+// SanitizedTurnErrorForTest exposes sanitizedTurnError to jobs_test.
+func SanitizedTurnErrorForTest(existing *string, err error) *string {
+	return sanitizedTurnError(existing, err)
+}

@@ -3,6 +3,7 @@ package feature_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"go.laravel.com/db"
@@ -355,7 +356,41 @@ func TestAIProfileAndAgentAIConfigPersistenceAndTenantScopedRelationships(t *tes
 		t.Fatalf("tenant 1 transaction failed: %v", err)
 	}
 
-	// Tenant 2 isolation (under runtime role krm_app) & cross-tenant FK rejection.
+	assertForeignKeySQLState23503 := func(err error, wantConstraint string) error {
+		if err == nil {
+			return fmt.Errorf("expected SQLSTATE 23503 (%s), got nil", wantConstraint)
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "SQLSTATE 23503") {
+			return fmt.Errorf("expected SQLSTATE 23503 (%s), got: %w", wantConstraint, err)
+		}
+		if wantConstraint != "" && !strings.Contains(msg, wantConstraint) {
+			return fmt.Errorf("expected constraint %q with SQLSTATE 23503, got: %w", wantConstraint, err)
+		}
+		return nil
+	}
+
+	// Explicitly verify that SQLSTATE 25P02 (aborted transaction) does NOT satisfy the 23503 assertion.
+	var abortedTxErr error
+	_ = db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantTwoID)); err != nil {
+			return err
+		}
+		_, _ = db.Exec(txCtx, "SELECT * FROM table_that_does_not_exist_for_25p02_demo")
+		_, abortedTxErr = db.Exec(txCtx, "SELECT 1")
+		return abortedTxErr
+	})
+	if abortedTxErr == nil || !strings.Contains(abortedTxErr.Error(), "SQLSTATE 25P02") {
+		t.Fatalf("expected SQLSTATE 25P02 from aborted transaction demo, got: %v", abortedTxErr)
+	}
+	if checkErr := assertForeignKeySQLState23503(abortedTxErr, "ai_profiles_tenant_primary_model_foreign"); checkErr == nil {
+		t.Fatalf("assertForeignKeySQLState23503 unexpectedly accepted SQLSTATE 25P02")
+	}
+
+	// Tenant 2 isolation (under runtime role krm_app).
 	if err := db.Transaction(ctx, func(txCtx context.Context) error {
 		if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
 			return err
@@ -382,26 +417,45 @@ func TestAIProfileAndAgentAIConfigPersistenceAndTenantScopedRelationships(t *tes
 			return fmt.Errorf("expected 0 AgentAIConfig rows for tenant 2, got %d", len(t2Configs))
 		}
 
+		return nil
+	}); err != nil {
+		t.Fatalf("tenant 2 isolation check failed: %v", err)
+	}
+
+	// Cross-tenant FK rejections, each in its own independent transaction under krm_app requiring SQLSTATE 23503.
+	crossProfileErr := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantTwoID)); err != nil {
+			return err
+		}
 		crossProfile := models.AIProfile{
 			TenantID:       tenantTwoID,
 			Name:           "Cross Tenant Profile",
 			PrimaryModelID: primaryModelOneID,
 		}
-		if err := model.Create(txCtx, &crossProfile); err == nil {
-			return fmt.Errorf("expected cross-tenant primary_model_id FK violation, got nil")
-		}
+		return model.Create(txCtx, &crossProfile)
+	})
+	if err := assertForeignKeySQLState23503(crossProfileErr, "ai_profiles_tenant_primary_model_foreign"); err != nil {
+		t.Fatalf("cross-tenant ai_profiles insert: %v", err)
+	}
 
+	crossConfigErr := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantTwoID)); err != nil {
+			return err
+		}
 		crossConfig := models.AgentAIConfig{
 			TenantID:    tenantTwoID,
 			AgentID:     agentTwoID,
 			AIProfileID: profileOneID,
 		}
-		if err := model.Create(txCtx, &crossConfig); err == nil {
-			return fmt.Errorf("expected cross-tenant ai_profile_id FK violation, got nil")
-		}
-
-		return nil
-	}); err != nil {
-		t.Fatalf("tenant 2 isolation check failed: %v", err)
+		return model.Create(txCtx, &crossConfig)
+	})
+	if err := assertForeignKeySQLState23503(crossConfigErr, "agent_ai_configs_tenant_profile_foreign"); err != nil {
+		t.Fatalf("cross-tenant agent_ai_configs insert: %v", err)
 	}
 }

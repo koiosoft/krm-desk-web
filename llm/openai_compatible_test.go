@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -648,5 +649,185 @@ func TestOpenAICompatibleEnforcesSSRFOnRedirectsAndMediaURLs(t *testing.T) {
 		},
 	}); !errors.Is(err, ErrDisallowedDestination) {
 		t.Fatalf("production context with test override err = %v, want ErrDisallowedDestination", err)
+	}
+}
+
+func TestOpenAICompatibleBoundsTimeoutMS(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	ctx := context.Background()
+
+	invalidCases := []struct {
+		name      string
+		timeoutMS int
+	}{
+		{name: "zero", timeoutMS: 0},
+		{name: "negative", timeoutMS: -1},
+		{name: "above_max_600001", timeoutMS: 600_001},
+		{name: "duration_overflow", timeoutMS: 4611686018427387903},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var hit atomic.Bool
+			drv := NewOpenAICompatibleDriver(&http.Client{
+				Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+					hit.Store(true)
+					return nil, errors.New("should not execute")
+				}),
+			})
+
+			timeoutMS := tc.timeoutMS
+			_, err := drv.ChatCompletion(ctx, ChatRequest{
+				BaseURL:   "https://api.openai.com/v1",
+				Model:     "gpt-4o-mini",
+				TimeoutMS: &timeoutMS,
+				Messages: []ChatMessage{
+					{Role: RoleUser, Content: "ping"},
+				},
+			})
+			if !errors.Is(err, ErrInvalidRequest) {
+				t.Fatalf("timeout_ms=%d err = %v, want ErrInvalidRequest", tc.timeoutMS, err)
+			}
+			if errors.Is(err, ErrProviderTimeout) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("timeout_ms=%d err = %v, must not be treated as timeout", tc.timeoutMS, err)
+			}
+			if strings.Contains(err.Error(), "4611686018427387903") || strings.Contains(err.Error(), "600001") {
+				t.Fatalf("timeout_ms=%d err = %q leaked raw input value", tc.timeoutMS, err.Error())
+			}
+			if hit.Load() {
+				t.Fatalf("timeout_ms=%d dispatched outbound HTTP request", tc.timeoutMS)
+			}
+		})
+	}
+
+	t.Run("exact_max_600000_allowed", func(t *testing.T) {
+		var gotDeadline bool
+		var deadlineInFuture bool
+		drv := NewOpenAICompatibleDriver(&http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				var deadline time.Time
+				deadline, gotDeadline = r.Context().Deadline()
+				deadlineInFuture = deadline.After(time.Now())
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body: io.NopCloser(strings.NewReader(`{
+						"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]
+					}`)),
+				}, nil
+			}),
+		})
+
+		timeoutMS := 600_000
+		resp, err := drv.ChatCompletion(ctx, ChatRequest{
+			BaseURL:   "https://api.openai.com/v1",
+			Model:     "gpt-4o-mini",
+			TimeoutMS: &timeoutMS,
+			Messages: []ChatMessage{
+				{Role: RoleUser, Content: "ping"},
+			},
+		})
+		if err != nil {
+			t.Fatalf("timeout_ms=%d unexpected err = %v", timeoutMS, err)
+		}
+		if resp.Content != "ok" {
+			t.Fatalf("resp.Content = %q, want ok", resp.Content)
+		}
+		if !gotDeadline || !deadlineInFuture {
+			t.Fatalf("gotDeadline=%t deadlineInFuture=%t, want true/true", gotDeadline, deadlineInFuture)
+		}
+	})
+}
+
+func TestOpenAICompatibleResponseFormatJSONSchemaRoundTrip(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
+
+	var decodedBody struct {
+		ResponseFormat struct {
+			Type       string `json:"type"`
+			JSONSchema struct {
+				Name   string         `json:"name"`
+				Strict bool           `json:"strict"`
+				Schema map[string]any `json:"schema"`
+			} `json:"json_schema"`
+		} `json:"response_format"`
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("read request body error: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if err := json.Unmarshal(raw, &decodedBody); err != nil {
+			t.Errorf("unmarshal request body error: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"choices": [{
+				"finish_reason": "stop",
+				"message": {"role": "assistant", "content": "{\"verdict\":\"APPROVE\",\"reason\":\"ok\"}"}
+			}],
+			"usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}
+		}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	submittedSchema := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"verdict": map[string]any{
+				"type": "string",
+				"enum": []any{"APPROVE", "RETRY", "CLARIFY", "HANDOFF_HUMAN"},
+			},
+			"reason": map[string]any{"type": "string"},
+		},
+		"required":             []any{"verdict", "reason"},
+		"additionalProperties": false,
+	}
+
+	drv := NewOpenAICompatibleDriver(
+		srv.Client(),
+		WithDestinationOptions(WithTestServerURL(srv.URL)),
+	)
+
+	resp, err := drv.ChatCompletion(context.Background(), ChatRequest{
+		BaseURL: srv.URL + "/v1",
+		APIKey:  "sk-schema-test",
+		Model:   "openai/gpt-4o-mini",
+		Messages: []ChatMessage{
+			{Role: RoleUser, Content: "Evaluate draft."},
+		},
+		ResponseFormat: &ResponseFormat{
+			Type: ResponseFormatJSONSchema,
+			JSONSchema: map[string]any{
+				"name":   "jev_verdict",
+				"strict": true,
+				"schema": submittedSchema,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ChatCompletion error = %v", err)
+	}
+	if resp.Content != `{"verdict":"APPROVE","reason":"ok"}` {
+		t.Fatalf("resp.Content = %q", resp.Content)
+	}
+
+	if decodedBody.ResponseFormat.Type != ResponseFormatJSONSchema {
+		t.Fatalf("response_format.type = %q, want %q", decodedBody.ResponseFormat.Type, ResponseFormatJSONSchema)
+	}
+	if decodedBody.ResponseFormat.JSONSchema.Name != "jev_verdict" {
+		t.Fatalf("response_format.json_schema.name = %q, want jev_verdict", decodedBody.ResponseFormat.JSONSchema.Name)
+	}
+	if !decodedBody.ResponseFormat.JSONSchema.Strict {
+		t.Fatal("response_format.json_schema.strict = false, want true")
+	}
+	if !reflect.DeepEqual(decodedBody.ResponseFormat.JSONSchema.Schema, submittedSchema) {
+		t.Fatalf("response_format.json_schema.schema = %#v, want %#v", decodedBody.ResponseFormat.JSONSchema.Schema, submittedSchema)
 	}
 }

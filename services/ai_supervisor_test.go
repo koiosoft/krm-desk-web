@@ -335,7 +335,7 @@ func TestSuperviseResponseStrictJSONContractAndActionTranslation(t *testing.T) {
 	if repeatedRetryRes.Action != services.SupervisorActionHandoffHuman ||
 		repeatedRetryRes.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
 		!repeatedRetryRes.FallbackApplied || !repeatedRetryRes.RetryLimitReached ||
-		!repeatedRetryRes.RequestAIPause || !repeatedRetryRes.RequestSystemNote ||
+		!repeatedRetryRes.RequestSystemNote ||
 		repeatedRetryRes.RetryCount != 1 ||
 		repeatedRetryRes.Reason == nil || len([]rune(*repeatedRetryRes.Reason)) != 240 || !strings.HasSuffix(*repeatedRetryRes.Reason, "...") {
 		t.Fatalf("unexpected repeated RETRY result: %+v", repeatedRetryRes)
@@ -354,7 +354,7 @@ func TestSuperviseResponseStrictJSONContractAndActionTranslation(t *testing.T) {
 	}
 	if handoffRes.Action != services.SupervisorActionHandoffHuman ||
 		handoffRes.TurnLogOutcome != models.AITurnLogOutcomeHandoffHuman ||
-		!handoffRes.RequestAIPause || !handoffRes.RequestSystemNote ||
+		!handoffRes.RequestSystemNote ||
 		handoffRes.HandoffMessage == nil || *handoffRes.HandoffMessage != "Connecting you with a specialist now." ||
 		handoffRes.Verdict == nil || *handoffRes.Verdict != services.JEVVerdictHandoffHuman {
 		t.Fatalf("unexpected HANDOFF_HUMAN result: %+v", handoffRes)
@@ -407,6 +407,14 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 		`{"verdict":"CLARIFY","reason":"needs clarify","fused_message":"   "}`,
 		`{"verdict":"RETRY","reason":"needs retry","retry_feedback":null}`,
 		`{"verdict":"APPROVE","reason":"bad sk-or-v1-jsonsecret888 tenant_id=99",`,
+		`{"verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}`,
+		`{"verdict":"HANDOFF_HUMAN","verdict":"APPROVE","reason":"ok"}`,
+		`{"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}`,
+		`{"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE","reason":"ok"}`,
+		`{"Verdict":"APPROVE","reason":"ok"}`,
+		`{"verdict":"APPROVE","Reason":"ok"}`,
+		`{"verdict":"APPROVE","reason":"first","reason":"second"}`,
+		`{"\u0076erdict":"HANDOFF_HUMAN","verdict":"APPROVE","reason":"ok"}`,
 	}
 
 	assertFallbackResult := func(
@@ -449,7 +457,7 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 				res.TurnLogOutcome != models.AITurnLogOutcomeSent ||
 				res.ResponseText != draft ||
 				res.HandoffMessage != nil ||
-				res.RequestAIPause || res.RequestSystemNote {
+				res.RequestSystemNote {
 				t.Fatalf("unexpected approve fallback result: %+v", res)
 			}
 			return
@@ -459,7 +467,7 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 			res.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
 			res.ResponseText != "" ||
 			res.HandoffMessage == nil || *res.HandoffMessage != "Connecting you with a specialist now." ||
-			!res.RequestAIPause || !res.RequestSystemNote || res.SystemNoteBody == "" {
+			!res.RequestSystemNote || res.SystemNoteBody == "" {
 			t.Fatalf("unexpected handoff_human fallback result: %+v", res)
 		}
 	}
@@ -697,7 +705,7 @@ func TestSuperviseTurnBoundedRetryAndRepeatedRetryHandoff(t *testing.T) {
 		turnRepeatedRetry.RetryCount != 1 ||
 		turnRepeatedRetry.RegenerationCount != 1 ||
 		!turnRepeatedRetry.Supervision.RetryLimitReached ||
-		!turnRepeatedRetry.RequestAIPause || !turnRepeatedRetry.RequestSystemNote {
+		!turnRepeatedRetry.RequestSystemNote {
 		t.Fatalf("unexpected Scenario B result: %+v", turnRepeatedRetry)
 	}
 
@@ -855,4 +863,220 @@ func persistTurnLogWithResults(
 	}
 
 	return persisted
+}
+
+func TestJEVSupervisionResultApplyToTurnLogTokenTotals(t *testing.T) {
+	approve := services.JEVVerdictApprove
+
+	t.Run("preserves primary aggregate total when prompt and completion are zero", func(t *testing.T) {
+		var entry models.AITurnLog
+		services.PrimaryGenerationResult{
+			PrimaryModelID:    1,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Usage:             llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 900},
+			LatencyMS:         120,
+		}.ApplyToTurnLog(&entry)
+
+		services.JEVSupervisionResult{
+			JEVEnabled:         true,
+			Action:             services.SupervisorActionSendGenerated,
+			TurnLogOutcome:     models.AITurnLogOutcomeSent,
+			Verdict:            &approve,
+			DecisionModelID:    2,
+			DecisionCreditTier: models.AIModelCreditTier1x,
+			Usage:              llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 100},
+			LatencyMS:          30,
+		}.ApplyToTurnLog(&entry)
+
+		if entry.TotalTokens == nil || *entry.TotalTokens != 1000 {
+			t.Fatalf("TotalTokens = %v, want 1000", entry.TotalTokens)
+		}
+		if entry.PrimaryPromptTokens == nil || *entry.PrimaryPromptTokens != 0 ||
+			entry.PrimaryCompletionTokens == nil || *entry.PrimaryCompletionTokens != 0 ||
+			entry.DecisionPromptTokens == nil || *entry.DecisionPromptTokens != 0 ||
+			entry.DecisionCompletionTokens == nil || *entry.DecisionCompletionTokens != 0 {
+			t.Fatalf("unexpected breakdown: primary=(%v,%v) decision=(%v,%v)",
+				entry.PrimaryPromptTokens, entry.PrimaryCompletionTokens,
+				entry.DecisionPromptTokens, entry.DecisionCompletionTokens)
+		}
+	})
+
+	t.Run("preserves primary aggregate total through JEVTurnResult.ApplyToTurnLog", func(t *testing.T) {
+		var entry models.AITurnLog
+		services.JEVTurnResult{
+			FinalGeneration: services.PrimaryGenerationResult{
+				PrimaryModelID:    1,
+				PrimaryCreditTier: models.AIModelCreditTier5x,
+			},
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionSendGenerated,
+				TurnLogOutcome:     models.AITurnLogOutcomeSent,
+				Verdict:            &approve,
+				DecisionModelID:    2,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+			},
+			Action:                 services.SupervisorActionSendGenerated,
+			TurnLogOutcome:         models.AITurnLogOutcomeSent,
+			TotalPrimaryUsage:      llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 900},
+			TotalPrimaryLatencyMS:  120,
+			TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 100},
+			TotalDecisionLatencyMS: 30,
+		}.ApplyToTurnLog(&entry)
+
+		if entry.TotalTokens == nil || *entry.TotalTokens != 1000 {
+			t.Fatalf("TotalTokens = %v, want 1000", entry.TotalTokens)
+		}
+	})
+
+	t.Run("preserves token breakdown composition", func(t *testing.T) {
+		var entry models.AITurnLog
+		services.PrimaryGenerationResult{
+			PrimaryModelID:    1,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Usage:             llm.TokenUsage{PromptTokens: 400, CompletionTokens: 200, TotalTokens: 0},
+			LatencyMS:         120,
+		}.ApplyToTurnLog(&entry)
+
+		services.JEVSupervisionResult{
+			JEVEnabled:         true,
+			Action:             services.SupervisorActionSendGenerated,
+			TurnLogOutcome:     models.AITurnLogOutcomeSent,
+			Verdict:            &approve,
+			DecisionModelID:    2,
+			DecisionCreditTier: models.AIModelCreditTier1x,
+			Usage:              llm.TokenUsage{PromptTokens: 80, CompletionTokens: 20, TotalTokens: 0},
+			LatencyMS:          30,
+		}.ApplyToTurnLog(&entry)
+
+		if entry.TotalTokens == nil || *entry.TotalTokens != 700 {
+			t.Fatalf("TotalTokens = %v, want 700", entry.TotalTokens)
+		}
+		if entry.PrimaryPromptTokens == nil || *entry.PrimaryPromptTokens != 400 ||
+			entry.PrimaryCompletionTokens == nil || *entry.PrimaryCompletionTokens != 200 ||
+			entry.DecisionPromptTokens == nil || *entry.DecisionPromptTokens != 80 ||
+			entry.DecisionCompletionTokens == nil || *entry.DecisionCompletionTokens != 20 {
+			t.Fatalf("unexpected breakdown: primary=(%v,%v) decision=(%v,%v)",
+				entry.PrimaryPromptTokens, entry.PrimaryCompletionTokens,
+				entry.DecisionPromptTokens, entry.DecisionCompletionTokens)
+		}
+	})
+
+	t.Run("uses max of primary breakdown sum and existing primary total", func(t *testing.T) {
+		prompt := 400
+		completion := 200
+		smallerExisting := 500
+		entry := models.AITurnLog{
+			PrimaryPromptTokens:     &prompt,
+			PrimaryCompletionTokens: &completion,
+			TotalTokens:             &smallerExisting,
+		}
+
+		services.JEVSupervisionResult{
+			JEVEnabled:         true,
+			Action:             services.SupervisorActionSendGenerated,
+			TurnLogOutcome:     models.AITurnLogOutcomeSent,
+			Verdict:            &approve,
+			DecisionModelID:    2,
+			DecisionCreditTier: models.AIModelCreditTier1x,
+			Usage:              llm.TokenUsage{PromptTokens: 80, CompletionTokens: 20, TotalTokens: 0},
+			LatencyMS:          30,
+		}.ApplyToTurnLog(&entry)
+
+		if entry.TotalTokens == nil || *entry.TotalTokens != 700 {
+			t.Fatalf("TotalTokens = %v, want 700", entry.TotalTokens)
+		}
+	})
+}
+
+func TestParseJEVVerdictStrictKeyMatching(t *testing.T) {
+	t.Run("accepts canonical lowercase keys", func(t *testing.T) {
+		parsed, err := services.ParseJEVVerdict(`{"verdict":"CLARIFY","reason":"Needs email.","fused_message":"Share your email?","retry_feedback":null}`)
+		if err != nil {
+			t.Fatalf("ParseJEVVerdict: %v", err)
+		}
+		if parsed.Verdict != services.JEVVerdictClarify ||
+			parsed.Reason != "Needs email." ||
+			parsed.FusedMessage != "Share your email?" {
+			t.Fatalf("unexpected parsed verdict: %+v", parsed)
+		}
+	})
+
+	rejectedCases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "duplicate exact verdict without reason",
+			raw:  `{"verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}`,
+		},
+		{
+			name: "duplicate exact verdict with reason",
+			raw:  `{"verdict":"HANDOFF_HUMAN","verdict":"APPROVE","reason":"ok"}`,
+		},
+		{
+			name: "case-colliding Verdict and verdict without reason",
+			raw:  `{"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE"}`,
+		},
+		{
+			name: "case-colliding Verdict and verdict with reason",
+			raw:  `{"Verdict":"HANDOFF_HUMAN","verdict":"APPROVE","reason":"ok"}`,
+		},
+		{
+			name: "uppercase Verdict only",
+			raw:  `{"Verdict":"APPROVE","reason":"ok"}`,
+		},
+		{
+			name: "uppercase Reason only",
+			raw:  `{"verdict":"APPROVE","Reason":"ok"}`,
+		},
+		{
+			name: "uppercase Fused_Message",
+			raw:  `{"verdict":"CLARIFY","reason":"ok","Fused_Message":"hi"}`,
+		},
+		{
+			name: "uppercase Retry_Feedback",
+			raw:  `{"verdict":"RETRY","reason":"ok","Retry_Feedback":"fix"}`,
+		},
+		{
+			name: "duplicate reason",
+			raw:  `{"verdict":"APPROVE","reason":"first","reason":"second"}`,
+		},
+		{
+			name: "duplicate fused_message",
+			raw:  `{"verdict":"CLARIFY","reason":"ok","fused_message":"one","fused_message":"two"}`,
+		},
+		{
+			name: "duplicate retry_feedback",
+			raw:  `{"verdict":"RETRY","reason":"ok","retry_feedback":"one","retry_feedback":"two"}`,
+		},
+		{
+			name: "unicode escaped duplicate verdict",
+			raw:  `{"\u0076erdict":"HANDOFF_HUMAN","verdict":"APPROVE","reason":"ok"}`,
+		},
+		{
+			name: "non-object json null",
+			raw:  `null`,
+		},
+		{
+			name: "non-object json array",
+			raw:  `["APPROVE"]`,
+		},
+		{
+			name: "unclosed json object",
+			raw:  `{"verdict":"APPROVE","reason":"ok"`,
+		},
+		{
+			name: "trailing comma",
+			raw:  `{"verdict":"APPROVE","reason":"ok",}`,
+		},
+	}
+
+	for _, tc := range rejectedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := services.ParseJEVVerdict(tc.raw); !errors.Is(err, services.ErrInvalidSupervisorOutput) {
+				t.Fatalf("ParseJEVVerdict(%s) err = %v, want ErrInvalidSupervisorOutput", tc.raw, err)
+			}
+		})
+	}
 }

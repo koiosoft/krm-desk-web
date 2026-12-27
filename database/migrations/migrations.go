@@ -22,4 +22,5 @@ var All = []db.Migration{
 	{Name: "2024_01_01_000130_create_webhook_routing_indexes", Run: createWebhookRoutingIndexes},
 	{Name: "2024_01_01_000140_extend_agents_inboxes_conversations_for_ai", Run: extendAgentsInboxesConversationsForAI},
 	{Name: "2024_01_01_000150_create_ai_tables", Run: createAITables},
+	{Name: "2024_01_01_000160_enforce_composite_tenant_foreign_keys", Run: enforceCompositeTenantForeignKeys},
 }

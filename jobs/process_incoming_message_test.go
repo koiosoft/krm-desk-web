@@ -841,6 +841,7 @@ func TestResolveInboundEventTimeClampsToInclusiveMessagingWindow(t *testing.T) {
 }
 
 func TestProcessIncomingMessageJobQueuesAndExecutesDownloadWhatsAppMediaJob(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	appKey := crypt.GenerateKey(crypt.AES256CBC)
 	client := tests.New(t,
 		laraveltest.Env(map[string]string{"APP_KEY": appKey}),

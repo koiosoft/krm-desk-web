@@ -22,6 +22,7 @@ import (
 const (
 	maxOpenAIResponseBodyBytes int64 = 2 << 20
 	maxOpenAIErrorDrainBytes   int64 = 64 << 10
+	maxTimeoutMS                     = 600_000
 )
 
 var (
@@ -194,6 +195,9 @@ func (d *OpenAICompatibleDriver) ChatCompletion(ctx context.Context, req ChatReq
 	if req.TimeoutMS != nil {
 		if *req.TimeoutMS <= 0 {
 			return ChatResponse{}, invalidRequestErr("timeout_ms must be positive")
+		}
+		if *req.TimeoutMS > maxTimeoutMS {
+			return ChatResponse{}, invalidRequestErr("timeout_ms exceeds maximum")
 		}
 		timeout := time.Duration(*req.TimeoutMS) * time.Millisecond
 		reqCtx, cancel = context.WithTimeout(ctx, timeout)

@@ -16,6 +16,7 @@ import (
 )
 
 func TestMediaConfigWiredInBootstrapAndOverridableInTests(t *testing.T) {
+	t.Setenv("APP_ENV", "testing")
 	client := tests.New(t)
 	media := appconfig.MediaFrom(client.Context())
 

@@ -41,17 +41,14 @@ var (
 
 var (
 	turnLogURLUserInfoPattern    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+@)`)
-	turnLogJSONSecretPattern     = regexp.MustCompile(`(?i)("(?:api[_-]?key|x[-_]api[-_]key|encrypted[_-]api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key)"\s*:\s*)"(?:\\.|[^"\\])*"`)
+	turnLogJSONSecretPattern     = regexp.MustCompile(`(?i)("(?:api[_-]?key|x[-_]api[-_]key|encrypted[_-]api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key|(?:set[-_]?)?cookie)"\s*:\s*)"(?:\\.|[^"\\])*"`)
 	turnLogJSONInternalIDPattern = regexp.MustCompile(`(?i)("(?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|-?\d+)`)
-	turnLogHTMLDocPattern        = regexp.MustCompile(`(?is)(?:<!doctype\s+html\b[^>]*>\s*)?<html(?:\s[^>]*)?>.*?(?:</html>|$)`)
-	turnLogHTMLDoctypePattern    = regexp.MustCompile(`(?is)<!doctype\s+html\b.*$`)
-	turnLogHTMLSectionPattern    = regexp.MustCompile(`(?is)<(?:head|body)(?:\s[^>]*)?>.*?(?:</(?:head|body)>|$)`)
-	turnLogHTMLFragmentPattern   = regexp.MustCompile(`(?is)(?:<(?:title|h[1-6]|p|div|pre|script|style|center|section|main|article|table)(?:\s[^>]*)?>.*?</(?:title|h[1-6]|p|div|pre|script|style|center|section|main|article|table)>\s*)+`)
-	turnLogAuthHeaderPattern     = regexp.MustCompile(`(?i)\b((?:authorization|x[-_]api[-_]key|api[-_]key)\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,;)}\]]+)`)
+	turnLogAuthHeaderPattern     = regexp.MustCompile(`(?i)\b((?:authorization|x[-_]api[-_]key|api[-_]key)\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,;)}\]])+)`)
+	turnLogCookieHeaderPattern   = regexp.MustCompile(`(?i)\b((?:set[-_]?)?cookie\s*:\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,;)}\]])+(?:\s*;\s*(?:expires=(?:[A-Za-z]+,\s+\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s+(?:GMT|UTC|[+-]\d{4})|(?:\[REDACTED\]|[^\s;)}\]])+)|(?:\[REDACTED\]|[^\s;)}\]])+))*(?:\s*,\s*(?:\[REDACTED\]|[A-Za-z0-9_.!#$%&'*+^` + "`" + `|~-]+=(?:\[REDACTED\]|[^\s,;)}\]])*)(?:\s*;\s*(?:expires=(?:[A-Za-z]+,\s+\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s+(?:GMT|UTC|[+-]\d{4})|(?:\[REDACTED\]|[^\s;)}\]])+)|(?:\[REDACTED\]|[^\s;)}\]])+))*)*)`)
 	turnLogBearerBasicPattern    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]+)`)
 	turnLogAPIKeyTokenPattern    = regexp.MustCompile(`\b(?:sk-(?:or-|ant-|proj-|live-|test-)?[A-Za-z0-9._-]{8,}|gsk_[A-Za-z0-9._-]{8,}|AIza[A-Za-z0-9._-]{12,}|whsec_[A-Za-z0-9._-]{8,})\b`)
-	turnLogKVSecretPattern       = regexp.MustCompile(`(?i)\b((?:api[_-]?key|x[-_]api[-_]key|encrypted[_-]api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,&;)}\]]+)`)
-	turnLogKVInternalIDPattern   = regexp.MustCompile(`(?i)\b((?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^\s,&;)}\]]+)`)
+	turnLogKVSecretPattern       = regexp.MustCompile(`(?i)\b((?:api[_-]?key|x[-_]api[-_]key|encrypted[_-]api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key|(?:set[-_]?)?cookie)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,&;)}\]])+)`)
+	turnLogKVInternalIDPattern   = regexp.MustCompile(`(?i)\b((?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,&;)}\]])+)`)
 	turnLogStoragePathPattern    = regexp.MustCompile(`(?i)\btenants/\d+/conversations/\d+/[^\s"']+`)
 )
 
@@ -172,12 +169,10 @@ func SanitizeAITurnLogError(raw string) *string {
 	msg = turnLogURLUserInfoPattern.ReplaceAllString(msg, "${1}[REDACTED]@")
 	msg = turnLogJSONSecretPattern.ReplaceAllString(msg, `${1}"[REDACTED]"`)
 	msg = turnLogJSONInternalIDPattern.ReplaceAllString(msg, `${1}"[REDACTED]"`)
-	msg = turnLogHTMLDocPattern.ReplaceAllString(msg, "[REDACTED]")
-	msg = turnLogHTMLDoctypePattern.ReplaceAllString(msg, "[REDACTED]")
-	msg = turnLogHTMLSectionPattern.ReplaceAllString(msg, "[REDACTED]")
-	msg = turnLogHTMLFragmentPattern.ReplaceAllString(msg, "[REDACTED]")
 	msg = redactAITurnLogJSONPayloads(msg)
+	msg = redactAITurnLogHTMLPayloads(msg)
 	msg = turnLogAuthHeaderPattern.ReplaceAllString(msg, "${1}[REDACTED]")
+	msg = turnLogCookieHeaderPattern.ReplaceAllString(msg, "${1}[REDACTED]")
 	msg = turnLogBearerBasicPattern.ReplaceAllString(msg, "${1} [REDACTED]")
 	msg = turnLogAPIKeyTokenPattern.ReplaceAllString(msg, "[REDACTED]")
 	msg = turnLogKVSecretPattern.ReplaceAllString(msg, "${1}[REDACTED]")
@@ -278,6 +273,318 @@ func looksLikeJSONPayloadStart(s string, i int) bool {
 	default:
 		return false
 	}
+}
+
+var (
+	htmlStartTags = map[string]struct{}{
+		"a": {}, "article": {}, "aside": {},
+		"base": {}, "blockquote": {}, "body": {}, "br": {}, "button": {},
+		"center": {}, "code": {},
+		"details": {}, "dialog": {}, "div": {},
+		"footer": {}, "form": {},
+		"h1": {}, "h2": {}, "h3": {}, "h4": {}, "h5": {}, "h6": {}, "head": {}, "header": {}, "hr": {}, "html": {},
+		"iframe": {}, "img": {}, "input": {},
+		"li": {}, "link": {},
+		"main": {}, "meta": {},
+		"nav": {}, "noscript": {},
+		"ol": {},
+		"p":  {}, "pre": {},
+		"script": {}, "section": {}, "span": {}, "strong": {}, "style": {}, "svg": {},
+		"table": {}, "tbody": {}, "td": {}, "textarea": {}, "tfoot": {}, "th": {}, "thead": {}, "title": {}, "tr": {},
+		"ul": {},
+	}
+	htmlVoidTags = map[string]struct{}{
+		"area": {}, "base": {}, "br": {}, "col": {}, "embed": {}, "hr": {},
+		"img": {}, "input": {}, "link": {}, "meta": {}, "param": {}, "source": {},
+		"track": {}, "wbr": {},
+	}
+)
+
+func redactAITurnLogHTMLPayloads(s string) string {
+	if !strings.Contains(s, "<") {
+		return s
+	}
+
+	var out strings.Builder
+	out.Grow(len(s))
+
+	for i := 0; i < len(s); {
+		if s[i] != '<' || !looksLikeHTMLPayloadStart(s, i) {
+			out.WriteByte(s[i])
+			i++
+			continue
+		}
+
+		end := scanHTMLPayloadEnd(s, i)
+		out.WriteString("[REDACTED]")
+		i = end
+	}
+
+	return out.String()
+}
+
+func looksLikeHTMLPayloadStart(s string, i int) bool {
+	if strings.HasPrefix(s[i:], "<!--") {
+		return true
+	}
+	if isHTMLDoctypeStart(s, i) {
+		return true
+	}
+
+	tag, _, closed, _, hasAttrs, ok := parseOpeningHTMLTag(s, i)
+	if !ok {
+		return false
+	}
+	if _, known := htmlStartTags[tag]; !known {
+		return false
+	}
+	if tag == "a" && !closed && !hasAttrs {
+		return false
+	}
+
+	return closed || hasAttrs || tag != "p"
+}
+
+func scanHTMLPayloadEnd(s string, start int) int {
+	var stack []string
+	i := start
+
+	for i < len(s) {
+		if len(stack) == 0 {
+			j := i
+			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+				j++
+			}
+			if j >= len(s) || s[j] != '<' {
+				break
+			}
+			if j > start {
+				if tag, tagEnd, closed, ok := parseClosingHTMLTag(s, j); ok {
+					if _, known := htmlStartTags[tag]; known {
+						if !closed {
+							return len(s)
+						}
+						i = tagEnd
+						continue
+					}
+				}
+				if !looksLikeHTMLPayloadStart(s, j) {
+					break
+				}
+			}
+			i = j
+		}
+
+		if s[i] != '<' {
+			i++
+			continue
+		}
+
+		if strings.HasPrefix(s[i:], "<!--") {
+			if end := strings.Index(s[i+4:], "-->"); end >= 0 {
+				i = i + 4 + end + 3
+				continue
+			}
+			return len(s)
+		}
+
+		if isHTMLDoctypeStart(s, i) {
+			end, closed := scanHTMLAngleEnd(s, i)
+			if !closed {
+				return len(s)
+			}
+			i = end
+			continue
+		}
+
+		if tag, tagEnd, closed, ok := parseClosingHTMLTag(s, i); ok {
+			if !closed {
+				return len(s)
+			}
+			for idx := len(stack) - 1; idx >= 0; idx-- {
+				if stack[idx] == tag {
+					stack = stack[:idx]
+					break
+				}
+			}
+			i = tagEnd
+			continue
+		}
+
+		if tag, tagEnd, closed, selfClosing, _, ok := parseOpeningHTMLTag(s, i); ok {
+			if !closed {
+				return len(s)
+			}
+			if tag == "script" || tag == "style" {
+				closeEnd := findClosingRawHTMLTag(s, tagEnd, tag)
+				if closeEnd < 0 {
+					return len(s)
+				}
+				i = closeEnd
+				continue
+			}
+			if _, isVoid := htmlVoidTags[tag]; !selfClosing && !isVoid {
+				stack = append(stack, tag)
+			}
+			i = tagEnd
+			continue
+		}
+
+		i++
+	}
+
+	return i
+}
+
+func isHTMLDoctypeStart(s string, i int) bool {
+	const prefix = "<!doctype"
+	if i+len(prefix) > len(s) || !strings.EqualFold(s[i:i+len(prefix)], prefix) {
+		return false
+	}
+	if i+len(prefix) == len(s) {
+		return true
+	}
+	next := s[i+len(prefix)]
+	if next != ' ' && next != '\t' && next != '>' {
+		return false
+	}
+	k := i + len(prefix)
+	for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+		k++
+	}
+	if k == len(s) || s[k] == '>' {
+		return true
+	}
+	if len(s)-k >= 4 && strings.EqualFold(s[k:k+4], "html") {
+		return k+4 == len(s) || s[k+4] == ' ' || s[k+4] == '\t' || s[k+4] == '>'
+	}
+	return strings.HasPrefix("html", strings.ToLower(s[k:]))
+}
+
+func scanHTMLAngleEnd(s string, start int) (int, bool) {
+	var quote byte
+	for k := start + 1; k < len(s); k++ {
+		ch := s[k]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+		case '>':
+			return k + 1, true
+		}
+	}
+	return len(s), false
+}
+
+func parseClosingHTMLTag(s string, start int) (tag string, end int, closed bool, ok bool) {
+	if start+2 >= len(s) || s[start] != '<' || s[start+1] != '/' || !isASCIILetter(s[start+2]) {
+		return "", start, false, false
+	}
+
+	j := start + 3
+	for j < len(s) && isHTMLTagNameChar(s[j]) {
+		j++
+	}
+	tag = strings.ToLower(s[start+2 : j])
+
+	for k := j; k < len(s); k++ {
+		switch s[k] {
+		case ' ', '\t':
+		case '>':
+			return tag, k + 1, true, true
+		default:
+			return "", start, false, false
+		}
+	}
+
+	return tag, len(s), false, true
+}
+
+func parseOpeningHTMLTag(s string, start int) (tag string, end int, closed bool, selfClosing bool, hasAttrs bool, ok bool) {
+	if start+1 >= len(s) || s[start] != '<' || !isASCIILetter(s[start+1]) {
+		return "", start, false, false, false, false
+	}
+
+	j := start + 2
+	for j < len(s) && isHTMLTagNameChar(s[j]) {
+		j++
+	}
+	tag = strings.ToLower(s[start+1 : j])
+
+	if j == len(s) {
+		return tag, len(s), false, false, false, true
+	}
+
+	switch s[j] {
+	case ' ', '\t':
+		hasAttrs = true
+	case '>':
+		return tag, j + 1, true, false, false, true
+	case '/':
+		if j+1 < len(s) && s[j+1] == '>' {
+			return tag, j + 2, true, true, false, true
+		}
+		if j+1 == len(s) {
+			return tag, len(s), false, true, false, true
+		}
+		return "", start, false, false, false, false
+	default:
+		return "", start, false, false, false, false
+	}
+
+	var quote byte
+	var lastNonSpace byte
+	for k := j; k < len(s); k++ {
+		ch := s[k]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '"', '\'':
+			quote = ch
+			lastNonSpace = ch
+		case '<':
+			return "", start, false, false, false, false
+		case '>':
+			return tag, k + 1, true, lastNonSpace == '/', hasAttrs, true
+		case ' ', '\t':
+		default:
+			lastNonSpace = ch
+		}
+	}
+
+	return tag, len(s), false, false, hasAttrs, true
+}
+
+func findClosingRawHTMLTag(s string, from int, tag string) int {
+	for i := from; i < len(s); i++ {
+		if s[i] != '<' {
+			continue
+		}
+		if closedTag, end, closed, ok := parseClosingHTMLTag(s, i); ok && closedTag == tag {
+			if !closed {
+				return len(s)
+			}
+			return end
+		}
+	}
+	return -1
+}
+
+func isASCIILetter(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isHTMLTagNameChar(b byte) bool {
+	return isASCIILetter(b) || (b >= '0' && b <= '9') || b == '-' || b == ':'
 }
 
 // HasError reports whether a non-empty last_error is recorded on the turn log.
