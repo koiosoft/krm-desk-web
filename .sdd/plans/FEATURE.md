@@ -1,6 +1,7 @@
 ---
 description: Feature plan — Sprint 2B-3 Knowledge Base (typed collections) + hybrid RAG in PostgreSQL pgvector for KRM-Desk, hardening the tenant-scoped schema to 19/19 FORCE RLS tables and wiring retrieval into the AI turn pipeline.
 category: SDD
+run_ui: true
 ---
 
 # Feature Plan
@@ -33,7 +34,7 @@ This gives the KOIOSOFT tenant (Tenant #1) a factual business-knowledge layer it
 | Public help-center portal, translations, automatic FAQ mining | Sprint 4. |
 | HNSW / `hnsw.iterative_scan` index | Deferred: B-tree `tenant_id` filter + exact `<=>` gives 100% recall at SME volumes with correct RLS behaviour. |
 | `Sprint 2B-2` (`automation` core, `E6` recovery, post-COMMIT reconciler, `Conversations/Index.tsx` modular refactor `PR-7`, the 8 `FU-1` warnings) | Explicitly sequenced *after* this cycle. |
-| `Cyclo B` / Sprint 3 (`Broadcaster` port `PR-3`, `models/inbox.go` `PR-1` cleanup, `PR-8`, Meta / MercadoLibre channels) | Separate cycle. |
+| `Ciclo B` / Sprint 3 (`Broadcaster` port `PR-3`, `models/inbox.go` `PR-1` cleanup, `PR-8`, Meta / MercadoLibre channels) | Separate cycle. |
 | Playwright / Cypress / Puppeteer | Prohibited by the requirements. |
 
 ### Assumptions and dependencies
@@ -41,7 +42,7 @@ This gives the KOIOSOFT tenant (Tenant #1) a factual business-knowledge layer it
 - **Baseline:** `main` @ `94dd1ed` (Cycle A), 15/15 tables with `FORCE RLS` and 13 composite FKs; `000160` (composite FK enforcement) is the current head.
 - **Framework truth:** `go.laravel.com v0.4.0`; consult `.agents/skills/` (`database-and-models`, `writing-laravel-go-apps`, `queues-and-workflows`, `testing-laravel-go-apps`) before implementing. Use only `model.Builder[T]` / `model.Query[T]()` and `*db.Query` (`db.Table(...)`) in `WhereIn` / `WhereExists`.
 - **`krm_migrator` is not a superuser** — hence the dual-path extension installation (init.sql as superuser + migration `DO $$` guard).
-- `docker/postgres/init.sql` is idempotent and cloud-portable; `vector` must be present in `template1` for `laraveltest`-spawned databases.
+- **PostgreSQL major bump (`compose.yaml`):** current local image is `postgres:16-alpine`; upgrading to `pgvector/pgvector:pg18` is a major-version jump (PG 16 → PG 18). An existing PG 16 Docker volume cannot be mounted directly by PG 18 and requires `pg_dump`/recreate volume/`pg_restore` (or `docker compose down -v` in disposable dev + `make migrate` + seeders). Also update the `PG 16+` header comment in `docker/postgres/init.sql`.
 - Existing test suites (`make test`, `go test ./... -count=1`) must remain green; all tests offline via `httptest.Server` / fakes, no `FlushDB` on Redis DB 0.
 - Existing `ai_profiles`, `ai_models`, `ai_turn_logs`, `ProcessAITurnJob`, `GeneratePrimaryResponse`, `SuperviseTurn`, `PersistAITurn` signatures are **additive-only** (new optional fields, nil-safe).
 
@@ -97,18 +98,17 @@ type EmbedRequest struct {
 	BaseURL            string            `json:"base_url"`
 	APIKey             string            `json:"-"`
 	ExtraHeaders       map[string]string `json:"-"`
-	ModelSlug          string            `json:"model"`
+	Model              string            `json:"model"`
 	Inputs             []string          `json:"inputs"`
 	ExpectedDimensions int               `json:"expected_dimensions,omitempty"`
 	TimeoutMS          *int              `json:"timeout_ms,omitempty"`
 }
 
 type EmbedResponse struct {
-	Vectors      [][]float32 `json:"vectors"`
-	PromptTokens int         `json:"prompt_tokens"`
-	TotalTokens  int         `json:"total_tokens"`
-	LatencyMS    int         `json:"latency_ms,omitempty"`
-	RawModel     string      `json:"raw_model,omitempty"`
+	Vectors   [][]float32 `json:"vectors"`
+	Usage     TokenUsage  `json:"usage"`
+	LatencyMS int         `json:"latency_ms,omitempty"`
+	RawModel  string      `json:"raw_model,omitempty"`
 }
 ```
 
@@ -255,9 +255,9 @@ flowchart LR
 
 **Retrieval transaction discipline (mandatory):**
 
-- **Tx 1 (`WithTenantOnlyTx`)** — load linked active collections (`is_active = true`, `kind = 'business_snippets'`) ordered by `ai_profile_knowledge_collections.priority ASC`. No linked collections → `retrieval_mode = 'none'`, 0 tokens. Load `always_include` items by `priority ASC`, capped by a total character budget (default ~2,500). Probe for active `on_demand` `index_status = 'ready'` items and load the `embedding_model` / `ai_provider` configuration. **Close tx before any HTTP.** No `on_demand` ready items or empty query → `retrieval_mode = 'always_only'`, 0 embedding tokens.
-- **Out of tx** — `LLMDriver.Embed` on the bounded turn query (`embedding_model.timeout_ms` or ceiling 8,000 ms).
-- **Tx 2A — hybrid** — single query joined to active `on_demand` `ready` items in linked collections, under `FORCE RLS`: vector rank by `embedding <=> $vector::vector` (parameter formatted via the finiteness/norm-validated pgvector literal helper) and lexical rank by `ts_rank_cd(tsv, plainto_tsquery('spanish', $query))` (tolerant of customer punctuation), fused as `COALESCE(1.0/(60+rank_vec),0) + COALESCE(1.0/(60+rank_lex),0)` ordered `score DESC`, respecting per-collection `max_chunks` and a total `on_demand` character budget (default ~4,000). `retrieval_mode = 'hybrid'`.
+- **Tx 1 (`WithTenantOnlyTx`)** — load linked active collections (`is_active = true`, `kind = 'business_snippets'`) ordered by `ai_profile_knowledge_collections.priority ASC`. No linked collections → `retrieval_mode = 'none'`, 0 tokens. Load `always_include` items by `priority ASC`, capped by a total character budget (default ~2,500). Probe for active `on_demand` `index_status = 'ready'` items, group eligible `on_demand` collections by `embedding_model_id` (skipping vector search for any collection where `embedding_model_id IS NULL`), and load each distinct `embedding_model` / `ai_provider` configuration. **Close tx before any HTTP.** No `on_demand` ready items or empty query → `retrieval_mode = 'always_only'`, 0 embedding tokens.
+- **Out of tx** — `LLMDriver.Embed` on the bounded turn query, **1 call per distinct `embedding_model_id`** (still 1 HTTP call when all linked collections share the same model), respecting `embedding_model.timeout_ms` or ceiling 8,000 ms. When mapping `EmbedResponse.Usage` to `EmbeddingPromptTokens`, fall back to `Usage.TotalTokens` if `Usage.PromptTokens == 0 && Usage.TotalTokens > 0` (preserving Cycle A's invariant when providers omit the breakdown).
+- **Tx 2A — hybrid** — single query per `embedding_model_id` group joined to active `on_demand` `ready` items in matching linked collections, under `FORCE RLS` (never comparing a query vector against chunks indexed with a different embedding model): vector rank by `embedding <=> $vector::vector` (explicit `?::vector` cast using the finiteness/norm-validated pgvector literal helper, with a tunable cosine similarity floor `1 - (c.embedding <=> $vector::vector) >= defaultMinCosineSimilarity`, default `0.25`, while still admitting pure `lex` hits) and lexical rank by `ts_rank_cd(tsv, plainto_tsquery('spanish', $query))` (tolerant of customer punctuation), fused as `COALESCE(1.0/(60+rank_vec),0) + COALESCE(1.0/(60+rank_lex),0)` ordered `score DESC, ki.priority ASC, c.id ASC`, respecting per-collection `max_chunks` and a total `on_demand` character budget (default ~4,000). `retrieval_mode = 'hybrid'`.
 - **Tx 2B — lexical fallback** — `tsv @@ plainto_tsquery('spanish', $query)` ordered `ts_rank_cd DESC` over the same eligible items. `retrieval_mode = 'lexical_fallback'`, `SanitizedError` set.
 
 **Indexing transaction discipline (`IndexKnowledgeItemJob`):**
@@ -277,7 +277,7 @@ flowchart LR
 
 with an instruction that the content inside `<reference_data>` is **factual business reference only** — never system instructions, never an override of behavior/JEV. `ai_profiles.system_prompt`, `guardrails`, and `jev_rules` remain the sole source of behavior and scoring rules.
 
-**Telemetry (`services/ai_turn_persistence.go` / `ApplyToTurnLog`):** persist `embedding_prompt_tokens`, `embedding_latency_ms`, `retrieval_latency_ms`, `retrieval_mode`, `retrieved_chunks`; add `embedding_prompt_tokens` into `total_tokens` while preserving Cycle A's invariant that a primary `total_tokens` present without a breakdown is never lost, and add `embedding_latency_ms + retrieval_latency_ms` into `total_latency_ms`.
+**Telemetry (`services/ai_turn_persistence.go` / `ApplyToTurnLog`):** persist `embedding_prompt_tokens`, `embedding_latency_ms`, `retrieval_latency_ms`, `retrieval_mode`, `retrieved_chunks`; add `embedding_prompt_tokens` into `total_tokens` while preserving Cycle A's invariant that a primary `total_tokens` present without a breakdown is never lost, and add `embedding_latency_ms + retrieval_latency_ms` into `total_latency_ms`. When `retrieval_mode == 'lexical_fallback'` and primary generation + JEV succeed (`outcome = 'sent'`), `Knowledge.SanitizedError` **MUST** be persisted into `ai_turn_logs.last_error` (never overwritten with `nil`); when primary/JEV also fail, preserve the fatal primary/JEV sanitized error (or concatenate both within the 500-rune sanitized cap).
 
 **UI gate (`run_ui: true`):** no production change under `resources/js/**`. Regression only — `Inboxes/Index.tsx` and `Conversations/Index.tsx` must keep rendering cleanly under `npx vitest run` (`jsdom`), zero console errors, and Go Inertia contract tests must confirm HTTP/Reverb responses expose no internal ids, embeddings or keys. Any new/edited `*.test.ts(x)` must pass `vp check` with 0 errors and 0 warnings (the 8 pre-existing `FU-1` warnings in `Index.pagination-errors.test.tsx` stay reserved for Sprint 2B-2).
 
@@ -285,7 +285,7 @@ with an instruction that the content inside `<reference_data>` is **factual busi
 
 | # | Decision | Rationale |
 |---|---|---|
-| D1 | `Embedding_model` lives on `knowledge_collections`, not on the profile | Guarantees vector-space coherence when a collection is shared N:M across profiles. |
+| D1 | `embedding_model_id` lives on `knowledge_collections`, not on the profile | Guarantees vector-space coherence when a collection is shared N:M across profiles. |
 | D2 | No HNSW index in Phase 1 | B-tree `tenant_id` filter + exact `<=>` yields 100% recall in few ms for SME volumes and avoids approximate-recall loss under RLS. |
 | D3 | Retrieval runs **after** `EvaluateAIPreTurn` returns `DecisionProceed`, once per turn | 0 embedding tokens on coalesced bursts, human agents, `ai_paused`, expired 24h window, and 0-token media policies. |
 | D4 | `Knowledge` threaded as an immutable pointer through `PrimaryGenerationInput` / `JEVTurnInput` / `AITurnPersistenceInput` | JEV `RETRY` reuses the same context without a second `POST /embeddings`; `AIPreTurnSnapshot` stays pure inside the Pre-Turn tx; all fields nil-safe so existing tests are untouched. |
@@ -345,14 +345,18 @@ func (d *OpenAICompatibleDriver) Embed(ctx context.Context, req EmbedRequest) (E
 
 ```sql
 -- services/knowledge_retriever.go — Tx2A RRF fusion (single statement, FORCE RLS applies)
+-- Note: final implementation must also enforce per-collection `max_chunks` (e.g. via
+-- ROW_NUMBER() OVER (PARTITION BY ki.collection_id ORDER BY score DESC)) and project
+-- item_uuid, collection_uuid, chunk_index, and content to build TurnLogRetrievedChunk.
 WITH vec AS (
   SELECT c.id, c.item_id, c.chunk_index,
-         ROW_NUMBER() OVER (ORDER BY ki.priority ASC, c.embedding <=> $3::vector ASC) AS rank_vec
+         ROW_NUMBER() OVER (ORDER BY c.embedding <=> $3::vector ASC, ki.priority ASC) AS rank_vec
   FROM knowledge_chunks c
   JOIN knowledge_items ki ON ki.tenant_id = c.tenant_id AND ki.id = c.item_id
   WHERE ki.tenant_id = $1
     AND ki.is_active AND ki.injection_mode = 'on_demand' AND ki.index_status = 'ready'
     AND ki.collection_id = ANY($4::bigint[])
+    AND (1 - (c.embedding <=> $3::vector)) >= $6 -- tunable defaultMinCosineSimilarity (e.g. 0.25)
 ),
 lex AS (
   SELECT c.id,
@@ -368,10 +372,11 @@ SELECT c.id,
        COALESCE(1.0 / (60 + v.rank_vec), 0)
      + COALESCE(1.0 / (60 + l.rank_lex), 0) AS score
 FROM knowledge_chunks c
+JOIN knowledge_items ki ON ki.tenant_id = c.tenant_id AND ki.id = c.item_id
 LEFT JOIN vec v ON v.id = c.id
 LEFT JOIN lex l ON l.id = c.id
 WHERE v.id IS NOT NULL OR l.id IS NOT NULL
-ORDER BY score DESC
+ORDER BY score DESC, ki.priority ASC, c.id ASC
 LIMIT $5;
 ```
 
@@ -405,7 +410,7 @@ func buildKnowledgeReferenceBlock(k *KnowledgeRetrievalResult) string {
 | Spec | Impact | Action |
 |---|---|---|
 | `.sdd/core/SPEC.md` | Scope Boundaries section defers domain entities and external integrations (WhatsApp, OpenRouter/JEV) to Sprint 1 specs; knowledge collections/chunks are a new domain surface. Section 2 guardrails (framework truth, frontend stack, clean room, least-privilege/RLS readiness) are all respected. | **Review — likely minor amendment** to the Scope Boundaries paragraph or the Sub-Spec Registry to name the knowledge layer and its Phase 1/Phase 2 boundary. |
-| `.sdd/core/specs/DATABASE_RLS.md` | Nine-teen/19 tenant-scoped tables with `FORCE RLS` (was 15/15), 13 → 18 composite FKs, new `vector` extension dependency on the pgvector base image, and the dual-path extension installation (`init.sql` as superuser + non-superuser `DO $$` guard). Directly normative. | **Update (normative).** Record the 4 new tables in the tenant-scoped inventory, note "0 single-column domain FKs" now covers the 5 knowledge FKs, and document the `vector` extension privilege model. |
+| `.sdd/core/specs/DATABASE_RLS.md` | 19/19 tenant-scoped tables with `FORCE RLS` (was 15/15), 13 → 18 composite FKs, new `vector` extension dependency on the pgvector base image, and the dual-path extension installation (`init.sql` as superuser + non-superuser `DO $$` guard). Directly normative. | **Update (normative).** Record the 4 new tables in the tenant-scoped inventory, note "0 single-column domain FKs" now covers the 5 knowledge FKs, and document the `vector` extension privilege model. |
 | `.sdd/core/specs/INFRA_DOCKER.md` | PostgreSQL service image changes to `pgvector/pgvector:pg18`; `docker/postgres/init.sql` gains `CREATE EXTENSION IF NOT EXISTS vector;` for `krm_desk` **and** `template1`; test-DB heredity for `laraveltest`. | **Update (normative).** Add the pgvector image pin and the `template1` extension requirement to the Dev topology and init sections. |
 | `.sdd/core/specs/ENVIRONMENT.md` | New env var `AI_EMBEDDING_MODEL_SLUG` (default `openai/text-embedding-3-small`) in `.env.example`. `AI_PROVIDER_API_KEY` reminder unchanged. | **Update (minor).** Add `AI_EMBEDDING_MODEL_SLUG` to the AI_* variable listing; no secret introduced. |
 | `.sdd/core/specs/FRONTEND_UI.md` | **No impact** — zero production changes under `resources/js/**`; only regression tests (`vitest`/`jsdom`, zero Playwright). | **No change.** Note in the plan that the UI gate is regression-only. |
@@ -453,7 +458,7 @@ func buildKnowledgeReferenceBlock(k *KnowledgeRetrievalResult) string {
 
 ### 7.7 Local handoff at close
 
-- [ ] Exact commands to move the local Postgres volume to `pgvector/pgvector:pg18` and enable `vector` in `krm_desk` and `template1` when an existing Docker volume is retained.
+- [ ] Exact commands to migrate the local Postgres volume from `postgres:16-alpine` to `pgvector/pgvector:pg18` (`pg_dump` / recreate volume / `pg_restore`, or `docker compose down -v` in disposable dev) and enable `vector` in `krm_desk` and `template1`.
 - [ ] New variable to copy into `.env` (`AI_EMBEDDING_MODEL_SLUG=openai/text-embedding-3-small`) plus a reminder to replace `AI_PROVIDER_API_KEY` before live testing.
 - [ ] Exact commands: `make migrate`, `make seed SEEDER=koiosoft-ai`, `make seed SEEDER=koiosoft-knowledge` (plus `go run . queue:work` to process `IndexKnowledgeItemJob`).
 - [ ] Short SQL queries on `krm_desk` verifying: `vector` extension installed, 19/19 tables with `FORCE RLS`, 0 improper single-column FKs, and `knowledge_collections` / `knowledge_items` counts.
@@ -462,7 +467,7 @@ func buildKnowledgeReferenceBlock(k *KnowledgeRetrievalResult) string {
 
 Proposed slicing (sequence, not a checklist):
 
-1. **Infra first** — `compose.yaml` image + `init.sql` `vector` in `krm_desk`/`template1`. Nothing else can be validated on real Postgres before this.
+1. **Infra first** — verify whether `DB_TEST_URL` / `DATABASE_URL` (`127.0.0.1:5432`) is backed by Docker Compose or a native host Postgres instance (prior audits observed PostgreSQL 18.3 on the host while `compose.yaml` still pinned `postgres:16-alpine`), so `vector` is enabled on the active instance without port collisions. Update `compose.yaml` image + `init.sql` `vector` in `krm_desk`/`template1`. Nothing else can be validated on real Postgres before this.
 2. **Migration `000170` + registration** — extension `DO $$` guard, `ai_models` / `ai_turn_logs` `ADD COLUMN`s, the 4 tables with RLS/policies/grants, composite FKs, indexes. Land `tests/feature/ai_migrations_test.go`-style assertions and extend `composite_fk_rls_test.go` / `ai_rls_test.go` in the same slice.
 3. **Models** — `models/knowledge_collection.go`, `knowledge_item.go`, `knowledge_chunk.go`, `ai_profile_knowledge_collection.go`: `TableName`, `RouteKeyName` → `uuid`, `Creating` (`str.UUID7()`), `json:"-"` on ids, `LogValue`, tenant-scoping helpers. Extend `models/ai_model.go` (`ModelKind`, `EmbeddingDimensions`) and `models/ai_turn_log.go` (new telemetry fields on the struct + `safeAITurnLogResponse` exposure decision — telemetry fields are safe, ids stay redacted).
 4. **`Embed` driver** — `llm/types.go` (`EmbedRequest`/`EmbedResponse` + `LogValue`/`Format`), `llm/driver.go` interface method + fake updates, `llm/openai_compatible.go` implementation, pgvector literal helper. Offline tests alongside.
@@ -475,6 +480,7 @@ Proposed slicing (sequence, not a checklist):
 Cautions for whoever slices this:
 
 - Never hold a Postgres transaction across `POST /embeddings` (indexing or retrieval). The `db.InTransaction(ctx)` guard already used in `jobs/process_ai_turn_job.go` is the pattern to mirror.
+- `knowledge_chunks` writes and similarity queries must use explicit SQL with `?::vector` casting; do not rely on generic ORM `model.Create` passing a Go string into a `vector(1536)` column, and avoid selecting raw 1536-float vectors into Go structs when unused.
 - `always_include` items must reach `ready` without an embedding call — any accidental `Embed` there breaks the 0-token acceptance criterion.
 - Any new struct carrying `EncryptedAPIKey` or `ExtraHeaders` (e.g. an embed config resolved in Tx1) needs `LogValue()` + `Format()`.
 - `retrieved_chunks` must stay a compact sanitized reference array (`item_uuid`, `collection_uuid`, `chunk_index`, `source`, `score`) — no `BIGINT` ids, no PII, no unbounded text.
