@@ -1,12 +1,12 @@
 subagents:
   sdd-doc-updater:
-    name: base.sdd-doc-updater
+    name: compiled.sdd-doc-updater
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen3.8-flash"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -20,13 +20,13 @@ subagents:
 
 
   sdd-worker:
-    name: base.sdd-worker
+    name: compiled.sdd-worker
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen4-max"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -39,13 +39,13 @@ subagents:
         thinking: "off"
 
   sdd-ui-worker:
-    name: base.sdd-ui-worker
+    name: compiled.sdd-ui-worker
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen4-max"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -59,7 +59,7 @@ subagents:
 
 
   test-runner:
-    name: base.test-runner
+    name: compiled.test-runner
     model_options:
       - name: "default"
         model: "alibaba-openai/deepseek-v4.1-flash"
@@ -78,13 +78,13 @@ subagents:
         thinking: "off"
 
   test-writer:
-    name: base.test-writer
+    name: compiled.test-writer
     model_options:
       - name: "default"
-        model: "alibaba-openai/qwen4-35b-a3b"
+        model: "alibaba-openai/qwen3.8-flash"
         harness: "pi"
         priority: 1
-        thinking: "off"
+        thinking: "low"
       - name: "cheap"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
@@ -97,7 +97,7 @@ subagents:
         thinking: "off"
 
   sdd-reviewer:
-    name: base.sdd-reviewer
+    name: compiled.sdd-reviewer
     model_options:
       - name: "default"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
@@ -116,7 +116,7 @@ subagents:
         thinking: "off"
 
   sdd-judge:
-    name: base.sdd-judge
+    name: compiled.sdd-judge
     model_options:
       - name: "default"
         model: "alibaba-openai/deepseek-v4.1-flash-1214"
