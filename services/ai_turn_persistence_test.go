@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
@@ -1250,6 +1251,531 @@ func TestPersistAITurnAskTextErrorSkippedPreturnAndTenantIsolation(t *testing.T)
 		})
 		if !errors.Is(err, services.ErrTurnConversationNotFound) {
 			t.Fatalf("expected ErrTurnConversationNotFound for cross-tenant conversation, got %v", err)
+		}
+	})
+}
+
+func TestPersistAITurnKnowledgeTelemetryAndFallbackDiagnostics(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 27, 18, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	t.Run("persists hybrid retrieval telemetry, compact chunks, and adds tokens/latencies with JEV", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-knowledge-hybrid")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": fix.assignedAIAgent.ID,
+			})
+		}); err != nil {
+			t.Fatalf("assign jev agent: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		chunkItemUUID := str.UUID7()
+		chunkCollectionUUID := str.UUID7()
+		knowledge := services.KnowledgeRetrievalResult{
+			RetrievalMode: services.RetrievalModeHybrid,
+			AlwaysInclude: []services.RetrievedSnippet{
+				{
+					ItemUUID:       str.UUID7(),
+					CollectionUUID: chunkCollectionUUID,
+					Title:          "Hours",
+					Content:        "SECRET_KNOWLEDGE_SNIPPET_CONTENT",
+					Priority:       1,
+					Source:         services.RetrievalSourceAlwaysInclude,
+				},
+			},
+			OnDemand: []services.RetrievedChunk{
+				{
+					ChunkUUID:      str.UUID7(),
+					ItemUUID:       chunkItemUUID,
+					CollectionUUID: chunkCollectionUUID,
+					ChunkIndex:     2,
+					Title:          "Shipping",
+					Content:        "SECRET_KNOWLEDGE_CHUNK_CONTENT",
+					Priority:       5,
+					Score:          0.875,
+					Source:         services.RetrievalSourceHybrid,
+				},
+			},
+			EmbeddingPromptTokens: 24,
+			EmbeddingLatencyMS:    42,
+			RetrievalLatencyMS:    67,
+		}
+
+		genResult := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Orders ship in 2 business days.",
+			Usage:             llm.TokenUsage{PromptTokens: 120, CompletionTokens: 30, TotalTokens: 150},
+			LatencyMS:         300,
+		}
+		approve := services.JEVVerdictApprove
+		jevTurn := services.JEVTurnResult{
+			FinalGeneration: genResult,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionSendGenerated,
+				TurnLogOutcome:     models.AITurnLogOutcomeSent,
+				Verdict:            &approve,
+				ResponseText:       "Orders ship in 2 business days.",
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionModelUUID:  fix.decisionModel.UUID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				Usage:              llm.TokenUsage{PromptTokens: 80, CompletionTokens: 20, TotalTokens: 100},
+				LatencyMS:          110,
+			},
+			Action:                 services.SupervisorActionSendGenerated,
+			TurnLogOutcome:         models.AITurnLogOutcomeSent,
+			ResponseText:           "Orders ship in 2 business days.",
+			TotalPrimaryUsage:      genResult.Usage,
+			TotalPrimaryLatencyMS:  300,
+			TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 80, CompletionTokens: 20, TotalTokens: 100},
+			TotalDecisionLatencyMS: 110,
+		}
+
+		in := services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &knowledge,
+			Generation: &genResult,
+			JEVTurn:    &jevTurn,
+		}
+
+		var logBuf bytes.Buffer
+		slog.New(slog.NewTextHandler(&logBuf, nil)).Info("persist_input", slog.Any("input", in))
+		if !strings.Contains(logBuf.String(), "has_knowledge=true") ||
+			strings.Contains(logBuf.String(), "SECRET_KNOWLEDGE_SNIPPET_CONTENT") ||
+			strings.Contains(logBuf.String(), "SECRET_KNOWLEDGE_CHUNK_CONTENT") {
+			t.Fatalf("unexpected AITurnPersistenceInput slog output: %s", logBuf.String())
+		}
+
+		persisted, err := services.PersistAITurn(ctx, in)
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		var reloaded models.AITurnLog
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var loadErr error
+			reloaded, loadErr = model.Query[models.AITurnLog]().
+				WhereEq("tenant_id", fix.tenantID).
+				WhereEq("id", persisted.TurnLog.ID).
+				First(txCtx)
+			return loadErr
+		}); err != nil {
+			t.Fatalf("reload turn log: %v", err)
+		}
+
+		if reloaded.RetrievalMode == nil || *reloaded.RetrievalMode != models.AITurnLogRetrievalModeHybrid {
+			t.Fatalf("RetrievalMode = %v, want %q", reloaded.RetrievalMode, models.AITurnLogRetrievalModeHybrid)
+		}
+		if reloaded.EmbeddingPromptTokens != 24 || reloaded.EmbeddingLatencyMS != 42 || reloaded.RetrievalLatencyMS != 67 {
+			t.Fatalf("unexpected embedding/retrieval telemetry: %+v", reloaded)
+		}
+		if reloaded.TotalTokens == nil || *reloaded.TotalTokens != 274 {
+			t.Fatalf("TotalTokens = %v, want 274 (150 primary + 100 JEV + 24 embedding)", reloaded.TotalTokens)
+		}
+		if reloaded.TotalLatencyMS == nil || *reloaded.TotalLatencyMS != 519 {
+			t.Fatalf("TotalLatencyMS = %v, want 519 (300 primary + 110 JEV + 42 embedding + 67 retrieval)", reloaded.TotalLatencyMS)
+		}
+		if len(reloaded.RetrievedChunks.V) != 1 {
+			t.Fatalf("RetrievedChunks len = %d, want 1", len(reloaded.RetrievedChunks.V))
+		}
+		gotChunk := reloaded.RetrievedChunks.V[0]
+		if gotChunk.ItemUUID != chunkItemUUID ||
+			gotChunk.CollectionUUID != chunkCollectionUUID ||
+			gotChunk.ChunkIndex != 2 ||
+			gotChunk.Source != services.RetrievalSourceHybrid ||
+			gotChunk.Score != 0.875 {
+			t.Fatalf("unexpected compact chunk: %+v", gotChunk)
+		}
+		if reloaded.LastError != nil {
+			t.Fatalf("expected nil LastError for hybrid sent, got %v", reloaded.LastError)
+		}
+	})
+
+	t.Run("adds embedding_prompt_tokens without losing primary aggregate total_tokens when no breakdown exists", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-knowledge-aggregate-total")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		knowledge := services.KnowledgeRetrievalResult{
+			RetrievalMode:         services.RetrievalModeHybrid,
+			EmbeddingPromptTokens: 25,
+			EmbeddingLatencyMS:    30,
+			RetrievalLatencyMS:    55,
+		}
+		genResult := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Aggregate total reply.",
+			Usage:             llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 900},
+			LatencyMS:         250,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &knowledge,
+			Generation: &genResult,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.TurnLog.TotalTokens == nil || *persisted.TurnLog.TotalTokens != 925 {
+			t.Fatalf("TotalTokens = %v, want 925 (900 aggregate primary + 25 embedding)", persisted.TurnLog.TotalTokens)
+		}
+		if persisted.TurnLog.TotalLatencyMS == nil || *persisted.TurnLog.TotalLatencyMS != 335 {
+			t.Fatalf("TotalLatencyMS = %v, want 335 (250 primary + 30 embedding + 55 retrieval)", persisted.TurnLog.TotalLatencyMS)
+		}
+
+		approve := services.JEVVerdictApprove
+		jevWithAggregate := services.JEVTurnResult{
+			FinalGeneration: genResult,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionSendGenerated,
+				TurnLogOutcome:     models.AITurnLogOutcomeSent,
+				Verdict:            &approve,
+				ResponseText:       "Aggregate total reply with JEV.",
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionModelUUID:  fix.decisionModel.UUID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				Usage:              llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 100},
+				LatencyMS:          80,
+			},
+			Action:                 services.SupervisorActionSendGenerated,
+			TurnLogOutcome:         models.AITurnLogOutcomeSent,
+			ResponseText:           "Aggregate total reply with JEV.",
+			TotalPrimaryUsage:      genResult.Usage,
+			TotalPrimaryLatencyMS:  250,
+			TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 100},
+			TotalDecisionLatencyMS: 80,
+		}
+
+		persistedJEV, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &knowledge,
+			Generation: &genResult,
+			JEVTurn:    &jevWithAggregate,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn with JEV aggregate: %v", err)
+		}
+		if persistedJEV.TurnLog.TotalTokens == nil || *persistedJEV.TurnLog.TotalTokens != 1025 {
+			t.Fatalf("JEV TotalTokens = %v, want 1025 (900 aggregate primary + 100 aggregate JEV + 25 embedding)", persistedJEV.TurnLog.TotalTokens)
+		}
+		if persistedJEV.TurnLog.TotalLatencyMS == nil || *persistedJEV.TurnLog.TotalLatencyMS != 415 {
+			t.Fatalf("JEV TotalLatencyMS = %v, want 415 (250 primary + 80 JEV + 30 embedding + 55 retrieval)", persistedJEV.TurnLog.TotalLatencyMS)
+		}
+	})
+
+	t.Run("supersedes initial Generation provider-only TotalTokens with retried JEVTurn TotalPrimaryUsage", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-jev-retried-aggregate-total")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		knowledge := services.KnowledgeRetrievalResult{
+			RetrievalMode:         services.RetrievalModeHybrid,
+			EmbeddingPromptTokens: 25,
+			EmbeddingLatencyMS:    30,
+			RetrievalLatencyMS:    55,
+		}
+		initialGen := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Initial provider-only draft.",
+			Usage:             llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 900},
+			LatencyMS:         250,
+		}
+		retriedGen := initialGen
+		retriedGen.Content = "Retried provider-only draft."
+		retriedGen.RetryCount = 1
+
+		clarify := services.JEVVerdictClarify
+		jevRetried := services.JEVTurnResult{
+			FinalGeneration: retriedGen,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionSendFused,
+				TurnLogOutcome:     models.AITurnLogOutcomeSent,
+				Verdict:            &clarify,
+				ResponseText:       "Retried JEV reply.",
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionModelUUID:  fix.decisionModel.UUID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				Usage:              llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 50},
+				LatencyMS:          80,
+				RetryCount:         1,
+			},
+			RegenerationCount:      1,
+			RetryCount:             1,
+			Action:                 services.SupervisorActionSendFused,
+			TurnLogOutcome:         models.AITurnLogOutcomeSent,
+			ResponseText:           "Retried JEV reply.",
+			TotalPrimaryUsage:      llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 1800},
+			TotalPrimaryLatencyMS:  520,
+			TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 0, CompletionTokens: 0, TotalTokens: 100},
+			TotalDecisionLatencyMS: 160,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &knowledge,
+			Generation: &initialGen,
+			JEVTurn:    &jevRetried,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.TurnLog.RetryCount != 1 {
+			t.Fatalf("RetryCount = %d, want 1", persisted.TurnLog.RetryCount)
+		}
+		if persisted.TurnLog.TotalTokens == nil || *persisted.TurnLog.TotalTokens != 1925 {
+			t.Fatalf("TotalTokens = %v, want 1925 (1800 retried primary + 100 JEV + 25 embedding)", persisted.TurnLog.TotalTokens)
+		}
+		if persisted.TurnLog.TotalLatencyMS == nil || *persisted.TurnLog.TotalLatencyMS != 765 {
+			t.Fatalf("TotalLatencyMS = %v, want 765 (520 retried primary + 160 JEV + 30 embedding + 55 retrieval)", persisted.TurnLog.TotalLatencyMS)
+		}
+	})
+
+	t.Run("preserves Knowledge.SanitizedError in last_error when lexical_fallback still ends with outcome sent", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-knowledge-lexical-sent")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": fix.assignedAIAgent.ID,
+			})
+		}); err != nil {
+			t.Fatalf("assign jev agent: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		diag := "embedding request timeout after 8000ms for sk-or-secret999"
+		knowledge := services.KnowledgeRetrievalResult{
+			RetrievalMode:         services.RetrievalModeLexicalFallback,
+			EmbeddingPromptTokens: 0,
+			EmbeddingLatencyMS:    8000,
+			RetrievalLatencyMS:    8025,
+			SanitizedError:        &diag,
+		}
+		genResult := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Lexical fallback response.",
+			Usage:             llm.TokenUsage{PromptTokens: 90, CompletionTokens: 30, TotalTokens: 120},
+			LatencyMS:         200,
+		}
+		approve := services.JEVVerdictApprove
+		jevTurn := services.JEVTurnResult{
+			FinalGeneration: genResult,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionSendGenerated,
+				TurnLogOutcome:     models.AITurnLogOutcomeSent,
+				Verdict:            &approve,
+				ResponseText:       "Lexical fallback response.",
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionModelUUID:  fix.decisionModel.UUID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				Usage:              llm.TokenUsage{PromptTokens: 50, CompletionTokens: 10, TotalTokens: 60},
+				LatencyMS:          80,
+			},
+			Action:                 services.SupervisorActionSendGenerated,
+			TurnLogOutcome:         models.AITurnLogOutcomeSent,
+			ResponseText:           "Lexical fallback response.",
+			TotalPrimaryUsage:      genResult.Usage,
+			TotalPrimaryLatencyMS:  200,
+			TotalDecisionUsage:     llm.TokenUsage{PromptTokens: 50, CompletionTokens: 10, TotalTokens: 60},
+			TotalDecisionLatencyMS: 80,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &knowledge,
+			Generation: &genResult,
+			JEVTurn:    &jevTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		if persisted.Outcome != models.AITurnLogOutcomeSent {
+			t.Fatalf("Outcome = %q, want %q", persisted.Outcome, models.AITurnLogOutcomeSent)
+		}
+		if persisted.TurnLog.RetrievalMode == nil || *persisted.TurnLog.RetrievalMode != models.AITurnLogRetrievalModeLexicalFallback {
+			t.Fatalf("RetrievalMode = %v, want %q", persisted.TurnLog.RetrievalMode, models.AITurnLogRetrievalModeLexicalFallback)
+		}
+		if persisted.TurnLog.LastError == nil {
+			t.Fatal("expected Knowledge.SanitizedError preserved in last_error on lexical_fallback sent outcome, got nil")
+		}
+		if !strings.Contains(*persisted.TurnLog.LastError, "embedding request timeout after 8000ms") ||
+			strings.Contains(*persisted.TurnLog.LastError, "sk-or-secret999") {
+			t.Fatalf("unexpected sanitized last_error: %q", *persisted.TurnLog.LastError)
+		}
+
+		var reloaded models.AITurnLog
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var loadErr error
+			reloaded, loadErr = model.Query[models.AITurnLog]().
+				WhereEq("tenant_id", fix.tenantID).
+				WhereEq("id", persisted.TurnLog.ID).
+				First(txCtx)
+			return loadErr
+		}); err != nil {
+			t.Fatalf("reload turn log: %v", err)
+		}
+		if reloaded.LastError == nil || *reloaded.LastError != *persisted.TurnLog.LastError {
+			t.Fatalf("reloaded.LastError = %v, want %v", reloaded.LastError, persisted.TurnLog.LastError)
+		}
+	})
+
+	t.Run("retains fatal primary or JEV error and combines with fallback diagnostic within 500-rune cap", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-knowledge-both-fail")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		embedErr := "embedder 503 unavailable"
+		primaryErr := "primary provider 502 bad gateway"
+		knowledge := services.KnowledgeRetrievalResult{
+			RetrievalMode:      services.RetrievalModeLexicalFallback,
+			EmbeddingLatencyMS: 120,
+			RetrievalLatencyMS: 140,
+			SanitizedError:     &embedErr,
+		}
+		genResult := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			LatencyMS:         400,
+			SanitizedError:    &primaryErr,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &knowledge,
+			Generation: &genResult,
+			Outcome:    models.AITurnLogOutcomeError,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn short combined: %v", err)
+		}
+		if persisted.TurnLog.LastError == nil ||
+			!strings.Contains(*persisted.TurnLog.LastError, primaryErr) ||
+			!strings.Contains(*persisted.TurnLog.LastError, embedErr) {
+			t.Fatalf("expected both primary and fallback errors retained, got %v", persisted.TurnLog.LastError)
+		}
+
+		longJEVErr := strings.Repeat("J", 490)
+		longEmbedErr := strings.Repeat("E", 120)
+		jevFallback := services.JEVTurnResult{
+			FinalGeneration: services.PrimaryGenerationResult{
+				PrimaryModelID:    fix.primaryModel.ID,
+				PrimaryModelUUID:  fix.primaryModel.UUID,
+				PrimaryCreditTier: models.AIModelCreditTier5x,
+				Content:           "draft",
+				Usage:             llm.TokenUsage{PromptTokens: 40, CompletionTokens: 10, TotalTokens: 50},
+				LatencyMS:         100,
+			},
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionHandoffHuman,
+				TurnLogOutcome:     models.AITurnLogOutcomeFallbackHandoff,
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				LatencyMS:          200,
+				FallbackApplied:    true,
+				SanitizedError:     &longJEVErr,
+			},
+			Action:                 services.SupervisorActionHandoffHuman,
+			TurnLogOutcome:         models.AITurnLogOutcomeFallbackHandoff,
+			TotalPrimaryUsage:      llm.TokenUsage{PromptTokens: 40, CompletionTokens: 10, TotalTokens: 50},
+			TotalPrimaryLatencyMS:  100,
+			TotalDecisionLatencyMS: 200,
+			SanitizedError:         &longJEVErr,
+		}
+		longKnowledge := services.KnowledgeRetrievalResult{
+			RetrievalMode:  services.RetrievalModeLexicalFallback,
+			SanitizedError: &longEmbedErr,
+		}
+
+		capped, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Knowledge:  &longKnowledge,
+			Generation: &jevFallback.FinalGeneration,
+			JEVTurn:    &jevFallback,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn capped combined: %v", err)
+		}
+		if capped.TurnLog.LastError == nil {
+			t.Fatal("expected non-nil capped LastError")
+		}
+		if runeLen := utf8.RuneCountInString(*capped.TurnLog.LastError); runeLen > 500 {
+			t.Fatalf("LastError exceeded 500 runes: got %d", runeLen)
+		}
+		if !strings.HasPrefix(*capped.TurnLog.LastError, longJEVErr) {
+			t.Fatalf("expected fatal JEV error retained at start of LastError, got %q", *capped.TurnLog.LastError)
 		}
 	})
 }

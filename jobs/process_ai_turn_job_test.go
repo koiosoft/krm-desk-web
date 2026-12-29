@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/broadcast"
@@ -38,6 +40,7 @@ import (
 type stubAIJobLLMDriver struct {
 	driverName string
 	fn         func(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error)
+	embedFn    func(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error)
 }
 
 func (s *stubAIJobLLMDriver) Driver() string {
@@ -46,6 +49,21 @@ func (s *stubAIJobLLMDriver) Driver() string {
 
 func (s *stubAIJobLLMDriver) ChatCompletion(ctx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
 	return s.fn(ctx, req)
+}
+
+func (s *stubAIJobLLMDriver) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
+	if s.embedFn != nil {
+		return s.embedFn(ctx, req)
+	}
+	return llm.EmbedResponse{}, errors.New("stubAIJobLLMDriver.Embed not implemented")
+}
+
+type stubAIJobKnowledgeRetriever struct {
+	fn func(ctx context.Context, input services.KnowledgeRetrievalInput) (services.KnowledgeRetrievalResult, error)
+}
+
+func (s *stubAIJobKnowledgeRetriever) Retrieve(ctx context.Context, input services.KnowledgeRetrievalInput) (services.KnowledgeRetrievalResult, error) {
+	return s.fn(ctx, input)
 }
 
 type failingAIQueueDriver struct {
@@ -1791,4 +1809,719 @@ func TestSanitizedQueueError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestProcessAITurnJobKnowledgeRetrievalOnceWithJEVAndTelemetry(t *testing.T) {
+	t0 := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+
+	t.Run("proceeds once outside tx with coalesced query, forwards knowledge to primary/JEV/persistence without second retrieval on retry", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		client.TravelTo(t0)
+		ctx := client.Context()
+
+		fix := seedAIJobFixture(t, ctx, "job-rag-jev")
+		setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		var secondTriggerID int64
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.conversation, db.Values{
+				"assigned_agent_id": fix.assignedAIAgent.ID,
+			}); err != nil {
+				return err
+			}
+
+			// Previous turn boundary (must not be included in current-turn coalesced query).
+			oldOutbound := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionOutbound,
+				SenderType:     models.MessageSenderTypeAgent,
+				SenderAgentID:  &fix.assignedAIAgent.ID,
+				Body:           "Previous AI reply",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      t0.Add(1 * time.Second),
+			}
+			if err := model.Create(txCtx, &oldOutbound); err != nil {
+				return err
+			}
+
+			burst1 := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "  First   coalesced question  ",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      t0.Add(2 * time.Second),
+			}
+			if err := model.Create(txCtx, &burst1); err != nil {
+				return err
+			}
+
+			burst2 := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           strings.Repeat("a", services.DefaultMaxRetrievalQueryRunes+50),
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+				CreatedAt:      t0.Add(3 * time.Second),
+			}
+			if err := model.Create(txCtx, &burst2); err != nil {
+				return err
+			}
+			secondTriggerID = burst2.ID
+			return nil
+		}); err != nil {
+			t.Fatalf("seed coalesced burst: %v", err)
+		}
+
+		customHTTPClient := &http.Client{Timeout: 7 * time.Second}
+		var retrieveCalls atomic.Int32
+		var txOpenDuringRetrieve atomic.Bool
+		var capturedInput services.KnowledgeRetrievalInput
+
+		var primaryCalls, decisionCalls atomic.Int32
+		reg := llm.NewRegistry()
+		if err := reg.Register(&stubAIJobLLMDriver{
+			driverName: models.AIProviderDriverOpenAICompatible,
+			fn: func(callCtx context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
+				if strings.Contains(req.BaseURL, "decision.example.com") {
+					n := decisionCalls.Add(1)
+					client.Travel(40 * time.Millisecond)
+					if n == 1 {
+						return llm.ChatResponse{
+							Content: `{"verdict":"RETRY","reason":"Need return days","retry_feedback":"Cite the 30-day policy."}`,
+							Usage:   llm.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30},
+						}, nil
+					}
+					return llm.ChatResponse{
+						Content: `{"verdict":"APPROVE","reason":"Grounded"}`,
+						Usage:   llm.TokenUsage{PromptTokens: 25, CompletionTokens: 10, TotalTokens: 35},
+					}, nil
+				}
+
+				n := primaryCalls.Add(1)
+				if !strings.Contains(req.SystemPrompt, "30-day policy applies to all orders.") {
+					return llm.ChatResponse{}, fmt.Errorf("primary attempt %d missing retrieved knowledge in system prompt", n)
+				}
+				client.Travel(100 * time.Millisecond)
+				if n == 1 {
+					return llm.ChatResponse{
+						Content: "Initial draft.",
+						Usage:   llm.TokenUsage{PromptTokens: 30, CompletionTokens: 10, TotalTokens: 40},
+					}, nil
+				}
+				return llm.ChatResponse{
+					Content: "A 30-day return policy applies.",
+					Usage:   llm.TokenUsage{PromptTokens: 40, CompletionTokens: 12, TotalTokens: 52},
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		defer jobs.WithLLMRegistry(reg)()
+		defer jobs.WithLLMHTTPClient(customHTTPClient)()
+
+		itemUUID := str.UUID7()
+		colUUID := str.UUID7()
+		defer jobs.WithKnowledgeRetriever(&stubAIJobKnowledgeRetriever{
+			fn: func(retCtx context.Context, input services.KnowledgeRetrievalInput) (services.KnowledgeRetrievalResult, error) {
+				retrieveCalls.Add(1)
+				if db.InTransaction(retCtx) {
+					txOpenDuringRetrieve.Store(true)
+				}
+				capturedInput = input
+				client.Travel(25 * time.Millisecond)
+				return services.KnowledgeRetrievalResult{
+					RetrievalMode: services.RetrievalModeHybrid,
+					AlwaysInclude: []services.RetrievedSnippet{
+						{
+							ItemUUID:       itemUUID,
+							CollectionUUID: colUUID,
+							Title:          "Returns",
+							Content:        "30-day policy applies to all orders.",
+							Priority:       1,
+							Source:         services.RetrievalSourceAlwaysInclude,
+						},
+					},
+					OnDemand: []services.RetrievedChunk{
+						{
+							ChunkUUID:      str.UUID7(),
+							ItemUUID:       itemUUID,
+							CollectionUUID: colUUID,
+							ChunkIndex:     0,
+							Title:          "Shipping",
+							Content:        "Free shipping over $50.",
+							Source:         services.RetrievalSourceHybrid,
+							Score:          0.91,
+						},
+					},
+					TurnLogChunks: []services.TurnLogRetrievedChunk{
+						{
+							ItemUUID:       itemUUID,
+							CollectionUUID: colUUID,
+							ChunkIndex:     0,
+							Source:         services.RetrievalSourceHybrid,
+							Score:          0.91,
+						},
+					},
+					EmbeddingPromptTokens: 18,
+					EmbeddingLatencyMS:    15,
+					RetrievalLatencyMS:    25,
+				}, nil
+			},
+		})()
+
+		queued := queuetest.New(client)
+		err := (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: secondTriggerID,
+			EnqueuedAt:       t0.Add(3 * time.Second),
+		}).Handle(ctx)
+		if err != nil {
+			t.Fatalf("Handle: %v", err)
+		}
+
+		if retrieveCalls.Load() != 1 {
+			t.Fatalf("retrieveCalls = %d, want 1 (including across JEV RETRY)", retrieveCalls.Load())
+		}
+		if txOpenDuringRetrieve.Load() {
+			t.Fatal("database transaction must remain closed during Retrieve")
+		}
+		if capturedInput.TenantID != fix.tenantID {
+			t.Fatalf("TenantID = %d, want %d", capturedInput.TenantID, fix.tenantID)
+		}
+		if capturedInput.AIProfileID != fix.jevProfile.ID {
+			t.Fatalf("AIProfileID = %d, want %d", capturedInput.AIProfileID, fix.jevProfile.ID)
+		}
+		if capturedInput.EmbedRegistry != reg {
+			t.Fatal("expected resolved EmbedRegistry to match overrideLLMRegistry")
+		}
+		if capturedInput.HTTPClient != customHTTPClient {
+			t.Fatal("expected resolved HTTPClient to match overrideLLMClient")
+		}
+		if strings.Contains(capturedInput.Query, "Hello AI") || strings.Contains(capturedInput.Query, "Previous AI reply") {
+			t.Fatalf("query unexpectedly included pre-outbound messages: %q", capturedInput.Query)
+		}
+		if !strings.HasPrefix(capturedInput.Query, "First   coalesced question\na") {
+			t.Fatalf("query did not join coalesced inbound burst: %q", capturedInput.Query[:min(60, len(capturedInput.Query))])
+		}
+		if utf8.RuneCountInString(capturedInput.Query) != services.DefaultMaxRetrievalQueryRunes {
+			t.Fatalf("query rune length = %d, want bounded %d", utf8.RuneCountInString(capturedInput.Query), services.DefaultMaxRetrievalQueryRunes)
+		}
+		if primaryCalls.Load() != 2 || decisionCalls.Load() != 2 {
+			t.Fatalf("primaryCalls=%d decisionCalls=%d, want 2/2", primaryCalls.Load(), decisionCalls.Load())
+		}
+
+		logs := loadAIJobTurnLogs(t, ctx, fix.tenantID, fix.conversation.ID)
+		if len(logs) != 1 {
+			t.Fatalf("expected 1 turn log, got %d", len(logs))
+		}
+		tl := logs[0]
+		if tl.RetrievalMode == nil || *tl.RetrievalMode != services.RetrievalModeHybrid {
+			t.Fatalf("RetrievalMode = %v, want %q", tl.RetrievalMode, services.RetrievalModeHybrid)
+		}
+		if tl.EmbeddingPromptTokens != 18 {
+			t.Fatalf("EmbeddingPromptTokens = %d, want 18", tl.EmbeddingPromptTokens)
+		}
+		if tl.EmbeddingLatencyMS != 15 || tl.RetrievalLatencyMS != 25 {
+			t.Fatalf("embedding/retrieval latency = %d/%d, want 15/25", tl.EmbeddingLatencyMS, tl.RetrievalLatencyMS)
+		}
+		// Primary (40+52=92) + Decision (30+35=65) + Embedding (18) = 175
+		if tl.TotalTokens == nil || *tl.TotalTokens != 175 {
+			t.Fatalf("TotalTokens = %v, want 175", tl.TotalTokens)
+		}
+		// Primary (200) + Decision (80) + Embedding (15) + Retrieval (25) = 320
+		if tl.TotalLatencyMS == nil || *tl.TotalLatencyMS != 320 {
+			t.Fatalf("TotalLatencyMS = %v, want 320", tl.TotalLatencyMS)
+		}
+		if len(tl.RetrievedChunks.V) != 1 {
+			t.Fatalf("RetrievedChunks len = %d, want 1", len(tl.RetrievedChunks.V))
+		}
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+	})
+
+	t.Run("defaults to PostgresHybridKnowledgeRetriever when override is nil", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		client.TravelTo(t0)
+		ctx := client.Context()
+
+		fix := seedAIJobFixture(t, ctx, "job-rag-default")
+		setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			col := models.KnowledgeCollection{
+				TenantID:   fix.tenantID,
+				UUID:       str.UUID7(),
+				Name:       "Default Policy",
+				Slug:       "default-policy",
+				Kind:       models.KnowledgeCollectionKindBusinessSnippets,
+				Visibility: models.KnowledgeCollectionVisibilityAIOnly,
+				IsActive:   true,
+			}
+			if err := model.Create(txCtx, &col); err != nil {
+				return err
+			}
+			item := models.KnowledgeItem{
+				TenantID:      fix.tenantID,
+				UUID:          str.UUID7(),
+				CollectionID:  col.ID,
+				Slug:          "store-hours",
+				Title:         "Store Hours",
+				Content:       "Open Monday through Friday 9am to 6pm.",
+				InjectionMode: models.KnowledgeItemInjectionModeAlwaysInclude,
+				Priority:      1,
+				ContentHash:   "hash-store-hours",
+				IsActive:      true,
+				IndexStatus:   models.KnowledgeItemIndexStatusReady,
+			}
+			if err := model.Create(txCtx, &item); err != nil {
+				return err
+			}
+			bridge := models.AIProfileKnowledgeCollection{
+				TenantID:     fix.tenantID,
+				AIProfileID:  fix.defaultProfile.ID,
+				CollectionID: col.ID,
+				Priority:     1,
+				MaxChunks:    3,
+			}
+			return model.Create(txCtx, &bridge)
+		}); err != nil {
+			t.Fatalf("seed always_include collection: %v", err)
+		}
+
+		var sawHours bool
+		reg := llm.NewRegistry()
+		if err := reg.Register(&stubAIJobLLMDriver{
+			driverName: models.AIProviderDriverOpenAICompatible,
+			fn: func(_ context.Context, req llm.ChatRequest) (llm.ChatResponse, error) {
+				if strings.Contains(req.SystemPrompt, "Open Monday through Friday 9am to 6pm.") {
+					sawHours = true
+				}
+				return llm.ChatResponse{
+					Content: "We are open Monday through Friday.",
+					Usage:   llm.TokenUsage{PromptTokens: 20, CompletionTokens: 8, TotalTokens: 28},
+				}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		defer jobs.WithLLMRegistry(reg)()
+
+		queued := queuetest.New(client)
+		err := (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+		if err != nil {
+			t.Fatalf("Handle default retriever: %v", err)
+		}
+		if !sawHours {
+			t.Fatal("expected default PostgresHybridKnowledgeRetriever to inject always_include knowledge")
+		}
+		logs := loadAIJobTurnLogs(t, ctx, fix.tenantID, fix.conversation.ID)
+		if len(logs) != 1 || logs[0].RetrievalMode == nil || *logs[0].RetrievalMode != services.RetrievalModeAlwaysOnly {
+			t.Fatalf("expected retrieval_mode always_only, got %+v", logs)
+		}
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+	})
+
+	t.Run("persists sanitized error and fails without calling LLM when Retrieve fails", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		client.TravelTo(t0)
+		ctx := client.Context()
+
+		fix := seedAIJobFixture(t, ctx, "job-rag-error")
+		setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		var llmCalls atomic.Int32
+		reg := llm.NewRegistry()
+		if err := reg.Register(&stubAIJobLLMDriver{
+			driverName: models.AIProviderDriverOpenAICompatible,
+			fn: func(_ context.Context, _ llm.ChatRequest) (llm.ChatResponse, error) {
+				llmCalls.Add(1)
+				return llm.ChatResponse{Content: "unreachable"}, nil
+			},
+		}); err != nil {
+			t.Fatalf("reg.Register: %v", err)
+		}
+		defer jobs.WithLLMRegistry(reg)()
+		defer jobs.WithKnowledgeRetriever(&stubAIJobKnowledgeRetriever{
+			fn: func(context.Context, services.KnowledgeRetrievalInput) (services.KnowledgeRetrievalResult, error) {
+				return services.KnowledgeRetrievalResult{}, errors.New("db query failed Authorization: Bearer sk-or-v1-secret999")
+			},
+		})()
+
+		err := (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+		if err == nil {
+			t.Fatal("expected error when Retrieve fails")
+		}
+		if llmCalls.Load() != 0 {
+			t.Fatalf("llmCalls = %d, want 0 when Retrieve fails", llmCalls.Load())
+		}
+		if strings.Contains(err.Error(), "sk-or-v1-secret999") {
+			t.Fatalf("returned error leaked secret: %v", err)
+		}
+
+		logs := loadAIJobTurnLogs(t, ctx, fix.tenantID, fix.conversation.ID)
+		if len(logs) != 1 || logs[0].Outcome != models.AITurnLogOutcomeError || logs[0].LastError == nil {
+			t.Fatalf("expected 1 sanitized error turn log, got %+v", logs)
+		}
+		if strings.Contains(*logs[0].LastError, "sk-or-v1-secret999") {
+			t.Fatalf("persisted last_error leaked secret: %q", *logs[0].LastError)
+		}
+	})
+}
+
+func TestProcessAITurnJobZeroRetrievalOnAllNonProceedExits(t *testing.T) {
+	t0 := time.Date(2026, 12, 27, 11, 0, 0, 0, time.UTC)
+
+	assertZeroRetrieval := func(t *testing.T, name string, setup func(t *testing.T, client *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			client := newAIJobTestClient(t)
+			client.TravelTo(t0)
+			ctx := client.Context()
+
+			fix := seedAIJobFixture(t, ctx, "zero-ret-"+name)
+			setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+			_ = queuetest.New(client)
+			_ = broadcasttest.New(client)
+
+			var retrieveCalls, embedCalls, llmCalls atomic.Int32
+			reg := llm.NewRegistry()
+			if err := reg.Register(&stubAIJobLLMDriver{
+				driverName: models.AIProviderDriverOpenAICompatible,
+				fn: func(_ context.Context, _ llm.ChatRequest) (llm.ChatResponse, error) {
+					llmCalls.Add(1)
+					return llm.ChatResponse{Content: "unreachable"}, nil
+				},
+				embedFn: func(_ context.Context, _ llm.EmbedRequest) (llm.EmbedResponse, error) {
+					embedCalls.Add(1)
+					return llm.EmbedResponse{}, errors.New("unreachable embed")
+				},
+			}); err != nil {
+				t.Fatalf("reg.Register: %v", err)
+			}
+			defer jobs.WithLLMRegistry(reg)()
+			defer jobs.WithKnowledgeRetriever(&stubAIJobKnowledgeRetriever{
+				fn: func(context.Context, services.KnowledgeRetrievalInput) (services.KnowledgeRetrievalResult, error) {
+					retrieveCalls.Add(1)
+					return services.KnowledgeRetrievalResult{EmbeddingPromptTokens: 99}, nil
+				},
+			})()
+
+			if err := setup(t, client, ctx, &fix); err != nil {
+				t.Fatalf("setup %s: %v", name, err)
+			}
+
+			if retrieveCalls.Load() != 0 {
+				t.Fatalf("retrieveCalls = %d, want 0", retrieveCalls.Load())
+			}
+			if embedCalls.Load() != 0 {
+				t.Fatalf("embedCalls = %d, want 0", embedCalls.Load())
+			}
+			if llmCalls.Load() != 0 {
+				t.Fatalf("llmCalls = %d, want 0", llmCalls.Load())
+			}
+
+			logs := loadAIJobTurnLogs(t, ctx, fix.tenantID, fix.conversation.ID)
+			for _, tl := range logs {
+				if tl.EmbeddingPromptTokens != 0 {
+					t.Fatalf("EmbeddingPromptTokens = %d, want 0 on %s", tl.EmbeddingPromptTokens, name)
+				}
+			}
+		})
+	}
+
+	assertZeroRetrieval(t, "absorbed_burst", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			msg2 := models.Message{
+				TenantID:       fix.tenantID,
+				UUID:           str.UUID7(),
+				ConversationID: fix.conversation.ID,
+				Direction:      models.MessageDirectionInbound,
+				SenderType:     models.MessageSenderTypeContact,
+				Body:           "Newer burst message",
+				DeliveryStatus: models.MessageDeliveryStatusSent,
+			}
+			return model.Create(txCtx, &msg2)
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "human_agent_handling", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			userID, err := db.SelectOne[int64](txCtx, `SELECT user_id FROM tenant_users WHERE tenant_id = ? LIMIT 1`, fix.tenantID)
+			if err != nil {
+				return err
+			}
+			human := models.Agent{
+				TenantID:    fix.tenantID,
+				UUID:        str.UUID7(),
+				Kind:        models.AgentKindHuman,
+				UserID:      &userID,
+				DisplayName: "Human Agent",
+				IsActive:    true,
+			}
+			if err := model.Create(txCtx, &human); err != nil {
+				return err
+			}
+			return model.Update(txCtx, &fix.conversation, db.Values{"assigned_agent_id": human.ID})
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "ai_paused", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{"ai_paused": true})
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "expired_24h_window", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(-1*time.Minute))
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "media_handoff_human", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			att := models.Attachment{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   fix.conversation.ID,
+				MessageID:        fix.triggerMessageID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "",
+				OriginalFilename: "receipt.png",
+				MimeType:         "image/png",
+				SizeBytes:        512,
+				Status:           models.AttachmentStatusPending,
+			}
+			return model.Create(txCtx, &att)
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "media_ask_text", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		askMsg := "Describe the image in text."
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy":           models.AIProfileMediaPolicyAskText,
+				"media_ask_text_message": askMsg,
+			}); err != nil {
+				return err
+			}
+			att := models.Attachment{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   fix.conversation.ID,
+				MessageID:        fix.triggerMessageID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "",
+				OriginalFilename: "receipt.png",
+				MimeType:         "image/png",
+				SizeBytes:        512,
+				Status:           models.AttachmentStatusPending,
+			}
+			return model.Create(txCtx, &att)
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "conversation_not_open", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"status": models.ConversationStatusResolved,
+			})
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "wait_attachment", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy": models.AIProfileMediaPolicyAnalyzeWithAI,
+			}); err != nil {
+				return err
+			}
+			att := models.Attachment{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   fix.conversation.ID,
+				MessageID:        fix.triggerMessageID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "",
+				OriginalFilename: "receipt.png",
+				MimeType:         "image/png",
+				SizeBytes:        512,
+				Status:           models.AttachmentStatusPending,
+			}
+			return model.Create(txCtx, &att)
+		}); err != nil {
+			return err
+		}
+		err := (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+		if err == nil || !strings.Contains(err.Error(), "released itself") {
+			return fmt.Errorf("expected queue.Release error for wait_attachment, got %v", err)
+		}
+		return nil
+	})
+
+	assertZeroRetrieval(t, "media_vision_unsupported", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.primaryModel, db.Values{
+				"supports_vision": false,
+			}); err != nil {
+				return err
+			}
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy": models.AIProfileMediaPolicyAnalyzeWithAI,
+			}); err != nil {
+				return err
+			}
+			att := models.Attachment{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   fix.conversation.ID,
+				MessageID:        fix.triggerMessageID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "tenants/1/receipt.png",
+				OriginalFilename: "receipt.png",
+				MimeType:         "image/png",
+				SizeBytes:        512,
+				Status:           models.AttachmentStatusReady,
+			}
+			return model.Create(txCtx, &att)
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
+
+	assertZeroRetrieval(t, "attachment_failed_fallback", func(t *testing.T, _ *laraveltest.Client, ctx context.Context, fix *aiTurnJobFixture) error {
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy": models.AIProfileMediaPolicyAnalyzeWithAI,
+			}); err != nil {
+				return err
+			}
+			att := models.Attachment{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				ConversationID:   fix.conversation.ID,
+				MessageID:        fix.triggerMessageID,
+				StorageDisk:      models.AttachmentStorageDiskLocal,
+				StoragePath:      "",
+				OriginalFilename: "receipt.png",
+				MimeType:         "image/png",
+				SizeBytes:        0,
+				Status:           models.AttachmentStatusFailed,
+			}
+			return model.Create(txCtx, &att)
+		}); err != nil {
+			return err
+		}
+		return (jobs.ProcessAITurnJob{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			EnqueuedAt:       t0,
+		}).Handle(ctx)
+	})
 }

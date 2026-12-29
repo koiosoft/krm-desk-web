@@ -678,10 +678,17 @@ func TestCompositeFKMigrationFreshTopOfAIAndIdempotence(t *testing.T) {
 		_ = seedCompositeFKTenant(t, ctx, "pre160-one")
 		_ = seedCompositeFKTenant(t, ctx, "pre160-two")
 
+		var upToCompositeFKMigrations []db.Migration
+		for _, m := range allMigrations {
+			if m.Name <= compositeFKMigrationName {
+				upToCompositeFKMigrations = append(upToCompositeFKMigrations, m)
+			}
+		}
+
 		var applied []string
 		ran, err := (db.Migrator{
 			DB:         db.From(ctx),
-			Migrations: allMigrations,
+			Migrations: upToCompositeFKMigrations,
 			Starting: func(name string) {
 				applied = append(applied, name)
 			},
@@ -1332,5 +1339,410 @@ func walkExplainPlan(node explainNode, visit func(explainNode)) {
 	visit(node)
 	for _, child := range node.Plans {
 		walkExplainPlan(child, visit)
+	}
+}
+
+func TestKnowledgeCompositeFKsAndRLSUnderKrmApp(t *testing.T) {
+	adminURL := resolveCompositeFKTestAdminURL(t)
+	dbURL := createDisposableCompositeFKDB(t, adminURL, "cfk_kb_rls")
+	client := bootCompositeFKEphemeralApp(t, dbURL)
+	ctx := client.Context()
+
+	allMigrations, err := laravel.Migrations(bootstrap.Options())
+	if err != nil {
+		t.Fatalf("collect migrations: %v", err)
+	}
+	if _, err := (db.Migrator{DB: db.From(ctx), Migrations: allMigrations}).Migrate(ctx); err != nil {
+		t.Fatalf("migrate ephemeral DB: %v", err)
+	}
+
+	// Grant baseline DML for pre-000170 tables; the 4 knowledge tables rely on 000170's own krm_app grants.
+	grantKrmAppRequiredDML(t, ctx)
+
+	t1 := seedCompositeFKTenant(t, ctx, "kb-one")
+	t2 := seedCompositeFKTenant(t, ctx, "kb-two")
+
+	// Seed active embedding models on t1 and t2 as superuser/owner setup.
+	seedEmbedModel := func(tenantID, providerID int64, slug string) int64 {
+		var modelID int64
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", strconv.FormatInt(tenantID, 10)); err != nil {
+				return err
+			}
+			var qErr error
+			modelID, qErr = db.SelectOne[int64](txCtx, `
+				INSERT INTO ai_models (tenant_id, uuid, ai_provider_id, name, model_slug, model_kind, embedding_dimensions)
+				VALUES (?, gen_random_uuid(), ?, 'Embed Model', ?, 'embedding', 1536)
+				RETURNING id
+			`, tenantID, providerID, slug)
+			return qErr
+		}); err != nil {
+			t.Fatalf("seed embedding model for tenant %d: %v", tenantID, err)
+		}
+		return modelID
+	}
+	t1EmbedModelID := seedEmbedModel(t1.tenantID, t1.providerID, "openai/text-embedding-3-small")
+	t2EmbedModelID := seedEmbedModel(t2.tenantID, t2.providerID, "openai/text-embedding-3-small")
+
+	vecParts := make([]string, 1536)
+	for i := range vecParts {
+		vecParts[i] = "0"
+	}
+	vecParts[0] = "1"
+	unitVec := "[" + strings.Join(vecParts, ",") + "]"
+
+	type kbSeededIDs struct {
+		collectionID int64
+		itemID       int64
+		chunkID      int64
+		bridgeID     int64
+	}
+
+	insertKBAsKrmApp := func(ft compositeFKFixtureTenant, embedModelID int64, suffix string) kbSeededIDs {
+		var ids kbSeededIDs
+		withKrmAppTx(t, ctx, setLocalTenantContext(ft.tenantID), func(txCtx context.Context) error {
+			var err error
+			ids.collectionID, err = db.SelectOne[int64](txCtx, `
+				INSERT INTO knowledge_collections (tenant_id, uuid, name, slug, embedding_model_id)
+				VALUES (?, gen_random_uuid(), ?, ?, ?)
+				RETURNING id
+			`, ft.tenantID, "Col "+suffix, "col-"+suffix, embedModelID)
+			if err != nil {
+				return fmt.Errorf("identity insert knowledge_collections: %w", err)
+			}
+
+			ids.itemID, err = db.SelectOne[int64](txCtx, `
+				INSERT INTO knowledge_items (tenant_id, uuid, collection_id, slug, title, content, content_hash)
+				VALUES (?, gen_random_uuid(), ?, ?, ?, ?, ?)
+				RETURNING id
+			`, ft.tenantID, ids.collectionID, "item-"+suffix, "Title "+suffix, "Contenido español "+suffix, "hash-"+suffix)
+			if err != nil {
+				return fmt.Errorf("identity insert knowledge_items: %w", err)
+			}
+
+			ids.chunkID, err = db.SelectOne[int64](txCtx, `
+				INSERT INTO knowledge_chunks (tenant_id, uuid, item_id, chunk_index, content, embedding, embedding_model)
+				VALUES (?, gen_random_uuid(), ?, 0, ?, ?::vector(1536), 'openai/text-embedding-3-small')
+				RETURNING id
+			`, ft.tenantID, ids.itemID, "Contenido español "+suffix, unitVec)
+			if err != nil {
+				return fmt.Errorf("identity insert knowledge_chunks: %w", err)
+			}
+
+			ids.bridgeID, err = db.SelectOne[int64](txCtx, `
+				INSERT INTO ai_profile_knowledge_collections (tenant_id, ai_profile_id, collection_id)
+				VALUES (?, ?, ?)
+				RETURNING id
+			`, ft.tenantID, ft.profileID, ids.collectionID)
+			if err != nil {
+				return fmt.Errorf("identity insert ai_profile_knowledge_collections: %w", err)
+			}
+
+			return nil
+		})
+		return ids
+	}
+
+	// 1. Identity inserts without explicit IDs on all 4 knowledge tables under SET LOCAL ROLE krm_app.
+	kb1 := insertKBAsKrmApp(t1, t1EmbedModelID, "t1")
+	kb2 := insertKBAsKrmApp(t2, t2EmbedModelID, "t2")
+	if kb1.collectionID <= 0 || kb1.itemID <= 0 || kb1.chunkID <= 0 || kb1.bridgeID <= 0 ||
+		kb2.collectionID <= 0 || kb2.itemID <= 0 || kb2.chunkID <= 0 || kb2.bridgeID <= 0 {
+		t.Fatalf("expected positive identity IDs, got kb1=%+v kb2=%+v", kb1, kb2)
+	}
+
+	knowledgeTables := []string{
+		"knowledge_collections",
+		"knowledge_items",
+		"knowledge_chunks",
+		"ai_profile_knowledge_collections",
+	}
+
+	// 2. Tenant visibility and mutation isolation under SET LOCAL ROLE krm_app.
+	withKrmAppTx(t, ctx, setLocalTenantContext(t2.tenantID), func(txCtx context.Context) error {
+		for _, tbl := range knowledgeTables {
+			crossCnt, err := db.SelectOne[int64](txCtx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE tenant_id = ?", tbl), t1.tenantID)
+			if err != nil {
+				return err
+			}
+			if crossCnt != 0 {
+				t.Fatalf("expected 0 %s rows of t1 visible under t2, got %d", tbl, crossCnt)
+			}
+		}
+
+		// Cross-tenant UPDATE/DELETE affect 0 rows under krm_app.
+		execExpectingZeroRows(t, txCtx, "cross-tenant UPDATE knowledge_collections",
+			`UPDATE knowledge_collections SET name = 'Hijacked' WHERE id = ?`, kb1.collectionID)
+		execExpectingZeroRows(t, txCtx, "cross-tenant UPDATE knowledge_items",
+			`UPDATE knowledge_items SET title = 'Hijacked' WHERE id = ?`, kb1.itemID)
+		execExpectingZeroRows(t, txCtx, "cross-tenant UPDATE knowledge_chunks",
+			`UPDATE knowledge_chunks SET content = 'Hijacked' WHERE id = ?`, kb1.chunkID)
+		execExpectingZeroRows(t, txCtx, "cross-tenant UPDATE ai_profile_knowledge_collections",
+			`UPDATE ai_profile_knowledge_collections SET max_chunks = 1 WHERE id = ?`, kb1.bridgeID)
+		execExpectingZeroRows(t, txCtx, "cross-tenant DELETE knowledge_items",
+			`DELETE FROM knowledge_items WHERE id = ?`, kb1.itemID)
+
+		// Cross-tenant INSERT blocked by RLS WITH CHECK (SQLSTATE 42501).
+		execExpectingSQLState(t, txCtx, "cross-tenant INSERT knowledge_collections", "42501", "row-level security",
+			`INSERT INTO knowledge_collections (tenant_id, uuid, name, slug) VALUES (?, gen_random_uuid(), 'Leak', 'leak')`, t1.tenantID)
+		execExpectingSQLState(t, txCtx, "cross-tenant INSERT knowledge_items", "42501", "row-level security",
+			`INSERT INTO knowledge_items (tenant_id, uuid, collection_id, slug, title, content, content_hash) VALUES (?, gen_random_uuid(), ?, 'leak', 'L', 'L', 'h')`, t1.tenantID, kb1.collectionID)
+		execExpectingSQLState(t, txCtx, "cross-tenant INSERT knowledge_chunks", "42501", "row-level security",
+			`INSERT INTO knowledge_chunks (tenant_id, uuid, item_id, chunk_index, content, embedding, embedding_model) VALUES (?, gen_random_uuid(), ?, 1, 'L', ?::vector(1536), 'm')`, t1.tenantID, kb1.itemID, unitVec)
+		execExpectingSQLState(t, txCtx, "cross-tenant INSERT ai_profile_knowledge_collections", "42501", "row-level security",
+			`INSERT INTO ai_profile_knowledge_collections (tenant_id, ai_profile_id, collection_id) VALUES (?, ?, ?)`, t1.tenantID, t1.profileID, kb1.collectionID)
+
+		return nil
+	})
+
+	// 3. Independent transactions producing SQLSTATE 23503 for every cross-tenant domain reference across all 5 composite knowledge FKs.
+	crossFKCases := []struct {
+		name           string
+		wantConstraint string
+		sql            string
+		args           []any
+	}{
+		{
+			name:           "1_insert_knowledge_collections_cross_embedding_model",
+			wantConstraint: "knowledge_collections_tenant_embedding_model_foreign",
+			sql:            `INSERT INTO knowledge_collections (tenant_id, uuid, name, slug, embedding_model_id) VALUES (?, gen_random_uuid(), 'Cross Col', 'cross-col', ?)`,
+			args:           []any{t1.tenantID, t2EmbedModelID},
+		},
+		{
+			name:           "1_update_knowledge_collections_cross_embedding_model",
+			wantConstraint: "knowledge_collections_tenant_embedding_model_foreign",
+			sql:            `UPDATE knowledge_collections SET embedding_model_id = ? WHERE id = ?`,
+			args:           []any{t2EmbedModelID, kb1.collectionID},
+		},
+		{
+			name:           "2_insert_knowledge_items_cross_collection",
+			wantConstraint: "knowledge_items_tenant_collection_foreign",
+			sql:            `INSERT INTO knowledge_items (tenant_id, uuid, collection_id, slug, title, content, content_hash) VALUES (?, gen_random_uuid(), ?, 'cross-item', 'T', 'C', 'h')`,
+			args:           []any{t1.tenantID, kb2.collectionID},
+		},
+		{
+			name:           "2_update_knowledge_items_cross_collection",
+			wantConstraint: "knowledge_items_tenant_collection_foreign",
+			sql:            `UPDATE knowledge_items SET collection_id = ? WHERE id = ?`,
+			args:           []any{kb2.collectionID, kb1.itemID},
+		},
+		{
+			name:           "3_insert_knowledge_chunks_cross_item",
+			wantConstraint: "knowledge_chunks_tenant_item_foreign",
+			sql:            `INSERT INTO knowledge_chunks (tenant_id, uuid, item_id, chunk_index, content, embedding, embedding_model) VALUES (?, gen_random_uuid(), ?, 0, 'Cross', ?::vector(1536), 'm')`,
+			args:           []any{t1.tenantID, kb2.itemID, unitVec},
+		},
+		{
+			name:           "3_update_knowledge_chunks_cross_item",
+			wantConstraint: "knowledge_chunks_tenant_item_foreign",
+			sql:            `UPDATE knowledge_chunks SET item_id = ? WHERE id = ?`,
+			args:           []any{kb2.itemID, kb1.chunkID},
+		},
+		{
+			name:           "4_insert_bridge_cross_ai_profile",
+			wantConstraint: "ai_profile_knowledge_collections_tenant_profile_foreign",
+			sql:            `INSERT INTO ai_profile_knowledge_collections (tenant_id, ai_profile_id, collection_id) VALUES (?, ?, ?)`,
+			args:           []any{t1.tenantID, t2.profileID, kb1.collectionID},
+		},
+		{
+			name:           "4_update_bridge_cross_ai_profile",
+			wantConstraint: "ai_profile_knowledge_collections_tenant_profile_foreign",
+			sql:            `UPDATE ai_profile_knowledge_collections SET ai_profile_id = ? WHERE id = ?`,
+			args:           []any{t2.profileID, kb1.bridgeID},
+		},
+		{
+			name:           "5_insert_bridge_cross_collection",
+			wantConstraint: "ai_profile_knowledge_collections_tenant_collection_foreign",
+			sql:            `INSERT INTO ai_profile_knowledge_collections (tenant_id, ai_profile_id, collection_id) VALUES (?, ?, ?)`,
+			args:           []any{t1.tenantID, t1.profileID, kb2.collectionID},
+		},
+		{
+			name:           "5_update_bridge_cross_collection",
+			wantConstraint: "ai_profile_knowledge_collections_tenant_collection_foreign",
+			sql:            `UPDATE ai_profile_knowledge_collections SET collection_id = ? WHERE id = ?`,
+			args:           []any{kb2.collectionID, kb1.bridgeID},
+		},
+	}
+
+	for _, tc := range crossFKCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := db.Transaction(ctx, func(txCtx context.Context) error {
+				if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+					return err
+				}
+				if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", strconv.FormatInt(t1.tenantID, 10)); err != nil {
+					return err
+				}
+				_, err := db.Exec(txCtx, tc.sql, tc.args...)
+				return err
+			})
+			if err == nil {
+				t.Fatalf("%s: expected SQLSTATE 23503 (%s), got nil", tc.name, tc.wantConstraint)
+			}
+			msg := err.Error()
+			if strings.Contains(msg, "SQLSTATE 25P02") {
+				t.Fatalf("%s: unexpected SQLSTATE 25P02 masking FK check: %v", tc.name, err)
+			}
+			if !strings.Contains(msg, "SQLSTATE 23503") || !strings.Contains(msg, tc.wantConstraint) {
+				t.Fatalf("%s: expected SQLSTATE 23503 on %s, got: %v", tc.name, tc.wantConstraint, err)
+			}
+		})
+	}
+
+	// 4. Verify all 5 composite knowledge FKs and zero improper single-column domain FKs across all 19 tenant tables.
+	expectedKnowledgeFKs := []expectedCompositeFKSpec{
+		{
+			table:        "knowledge_collections",
+			name:         "knowledge_collections_tenant_embedding_model_foreign",
+			refTable:     "ai_models",
+			delType:      "a",
+			matchType:    "s",
+			defSubstring: "FOREIGN KEY (tenant_id, embedding_model_id) REFERENCES ai_models(tenant_id, id)",
+		},
+		{
+			table:        "knowledge_items",
+			name:         "knowledge_items_tenant_collection_foreign",
+			refTable:     "knowledge_collections",
+			delType:      "c",
+			matchType:    "s",
+			defSubstring: "FOREIGN KEY (tenant_id, collection_id) REFERENCES knowledge_collections(tenant_id, id) ON DELETE CASCADE",
+		},
+		{
+			table:        "knowledge_chunks",
+			name:         "knowledge_chunks_tenant_item_foreign",
+			refTable:     "knowledge_items",
+			delType:      "c",
+			matchType:    "s",
+			defSubstring: "FOREIGN KEY (tenant_id, item_id) REFERENCES knowledge_items(tenant_id, id) ON DELETE CASCADE",
+		},
+		{
+			table:        "ai_profile_knowledge_collections",
+			name:         "ai_profile_knowledge_collections_tenant_profile_foreign",
+			refTable:     "ai_profiles",
+			delType:      "c",
+			matchType:    "s",
+			defSubstring: "FOREIGN KEY (tenant_id, ai_profile_id) REFERENCES ai_profiles(tenant_id, id) ON DELETE CASCADE",
+		},
+		{
+			table:        "ai_profile_knowledge_collections",
+			name:         "ai_profile_knowledge_collections_tenant_collection_foreign",
+			refTable:     "knowledge_collections",
+			delType:      "c",
+			matchType:    "s",
+			defSubstring: "FOREIGN KEY (tenant_id, collection_id) REFERENCES knowledge_collections(tenant_id, id) ON DELETE CASCADE",
+		},
+	}
+
+	type kbFKCatalogRow struct {
+		TableName   string `db:"table_name"`
+		ConName     string `db:"conname"`
+		RefTable    string `db:"ref_table"`
+		ConfDelType string `db:"confdeltype"`
+		MatchType   string `db:"confmatchtype"`
+		ConDef      string `db:"condef"`
+	}
+	kbFKRows, err := db.Select[kbFKCatalogRow](ctx, `
+		SELECT
+			c.relname AS table_name,
+			con.conname,
+			rc.relname AS ref_table,
+			con.confdeltype::text AS confdeltype,
+			con.confmatchtype::text AS confmatchtype,
+			pg_get_constraintdef(con.oid) AS condef
+		FROM pg_constraint con
+		JOIN pg_class c ON c.oid = con.conrelid
+		JOIN pg_class rc ON rc.oid = con.confrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public'
+		  AND con.contype = 'f'
+		  AND c.relname = ANY(?)
+	`, knowledgeTables)
+	if err != nil {
+		t.Fatalf("query knowledge FK catalog: %v", err)
+	}
+	kbFKByKey := make(map[string]kbFKCatalogRow, len(kbFKRows))
+	for _, r := range kbFKRows {
+		kbFKByKey[r.TableName+"."+r.ConName] = r
+	}
+	for _, want := range expectedKnowledgeFKs {
+		got, ok := kbFKByKey[want.table+"."+want.name]
+		if !ok {
+			t.Fatalf("missing composite knowledge FK %s.%s", want.table, want.name)
+		}
+		if got.RefTable != want.refTable || got.ConfDelType != want.delType || got.MatchType != want.matchType || !strings.Contains(got.ConDef, want.defSubstring) {
+			t.Fatalf("composite knowledge FK %s.%s mismatch: got %+v, want %+v", want.table, want.name, got, want)
+		}
+	}
+
+	all19Tables := append(slices.Clone(allTenantScopedTables), knowledgeTables...)
+	singleColFKs, err := db.Select[struct {
+		TableName string `db:"table_name"`
+		ConName   string `db:"conname"`
+		ColName   string `db:"col_name"`
+		RefTable  string `db:"ref_table"`
+	}](ctx, `
+		SELECT
+			c.relname AS table_name,
+			con.conname,
+			att.attname AS col_name,
+			rc.relname AS ref_table
+		FROM pg_constraint con
+		JOIN pg_class c ON c.oid = con.conrelid
+		JOIN pg_class rc ON rc.oid = con.confrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		JOIN pg_attribute att ON att.attrelid = c.oid AND att.attnum = con.conkey[1]
+		WHERE n.nspname = 'public'
+		  AND con.contype = 'f'
+		  AND array_length(con.conkey, 1) = 1
+		  AND c.relname = ANY(?)
+	`, all19Tables)
+	if err != nil {
+		t.Fatalf("query single-column FKs across 19 tables: %v", err)
+	}
+	for _, fk := range singleColFKs {
+		allowedTenantRef := fk.ColName == "tenant_id" && fk.RefTable == "tenants"
+		allowedUserRef := fk.RefTable == "users" &&
+			((fk.TableName == "contact_notes" && fk.ColName == "author_user_id") ||
+				(fk.TableName == "tenant_users" && fk.ColName == "user_id"))
+		if !allowedTenantRef && !allowedUserRef {
+			t.Fatalf("unexpected single-column domain FK on tenant-scoped table: %+v", fk)
+		}
+	}
+
+	// 5. Complete tenant deletion cascade across all 19 tables (including all 4 knowledge tables).
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("relax tenants force rls: %v", err)
+	}
+	if _, err := db.Exec(ctx, "DELETE FROM tenants WHERE id = ?", t1.tenantID); err != nil {
+		t.Fatalf("delete populated tenant %d failed: %v", t1.tenantID, err)
+	}
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("restore tenants force rls: %v", err)
+	}
+
+	for _, tbl := range all19Tables {
+		if tbl == "tenants" {
+			continue
+		}
+		if _, err := db.Exec(ctx, fmt.Sprintf("ALTER TABLE %s NO FORCE ROW LEVEL SECURITY", tbl)); err != nil {
+			t.Fatalf("relax %s force rls: %v", tbl, err)
+		}
+		t1Cnt, err := db.SelectOne[int64](ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE tenant_id = ?", tbl), t1.tenantID)
+		if err != nil {
+			t.Fatalf("count t1 rows in %s: %v", tbl, err)
+		}
+		t2Cnt, err := db.SelectOne[int64](ctx, fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE tenant_id = ?", tbl), t2.tenantID)
+		if err != nil {
+			t.Fatalf("count t2 rows in %s: %v", tbl, err)
+		}
+		if _, err := db.Exec(ctx, fmt.Sprintf("ALTER TABLE %s FORCE ROW LEVEL SECURITY", tbl)); err != nil {
+			t.Fatalf("restore %s force rls: %v", tbl, err)
+		}
+		if t1Cnt != 0 {
+			t.Fatalf("expected 0 remaining rows in %s for deleted tenant %d, got %d", tbl, t1.tenantID, t1Cnt)
+		}
+		if t2Cnt == 0 {
+			t.Fatalf("expected surviving tenant %d rows in %s, got 0", t2.tenantID, tbl)
+		}
 	}
 }

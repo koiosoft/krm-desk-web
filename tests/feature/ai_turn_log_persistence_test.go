@@ -183,10 +183,41 @@ func TestAITurnLogAppendOnlyPersistenceAndTenantIsolation(t *testing.T) {
 			return fmt.Errorf("expected ErrInvalidAITurnLogRetryCount, got %v", err)
 		}
 
+		badMode := "vector_only"
+		invalidMode := models.AITurnLog{
+			TenantID:       t1.tenantID,
+			ConversationID: t1.conversationID,
+			Outcome:        models.AITurnLogOutcomeSent,
+			RetrievalMode:  &badMode,
+		}
+		if err := model.Create(txCtx, &invalidMode); !errors.Is(err, models.ErrInvalidAITurnLogRetrievalMode) {
+			return fmt.Errorf("expected ErrInvalidAITurnLogRetrievalMode, got %v", err)
+		}
+
+		invalidTelemetry := models.AITurnLog{
+			TenantID:              t1.tenantID,
+			ConversationID:        t1.conversationID,
+			Outcome:               models.AITurnLogOutcomeSent,
+			EmbeddingPromptTokens: -1,
+		}
+		if err := model.Create(txCtx, &invalidTelemetry); !errors.Is(err, models.ErrInvalidAITurnLogTelemetry) {
+			return fmt.Errorf("expected ErrInvalidAITurnLogTelemetry, got %v", err)
+		}
+
 		// 2. Append-only creation with date.Now(ctx), all telemetry columns, and sanitized last_error.
 		verdict := "approved"
 		primaryTier := primaryModel.CreditTier
 		decisionTier := decisionModel.CreditTier
+		retrievalMode := models.AITurnLogRetrievalModeHybrid
+		retrievedChunks := []models.AITurnLogRetrievedChunk{
+			{
+				ItemUUID:       "019442a0-7f5b-7c10-9a2e-000000000701",
+				CollectionUUID: "019442a0-7f5b-7c10-9a2e-000000000601",
+				ChunkIndex:     1,
+				Source:         "hybrid",
+				Score:          0.885,
+			},
+		}
 		reason := "jev_approved_after_retry"
 		rawErr := "provider 502 Authorization: Bearer sk-or-v1-secret123456 tenant_id=999"
 		pPrompt, pComp, dPrompt, dComp, totalTok := 120, 45, 25, 8, 198
@@ -209,11 +240,16 @@ func TestAITurnLogAppendOnlyPersistenceAndTenantIsolation(t *testing.T) {
 			DecisionPromptTokens:     &dPrompt,
 			DecisionCompletionTokens: &dComp,
 			TotalTokens:              &totalTok,
+			EmbeddingPromptTokens:    18,
 			PrimaryLatencyMS:         &pLat,
 			DecisionLatencyMS:        &dLat,
 			TotalLatencyMS:           &totalLat,
+			EmbeddingLatencyMS:       37,
+			RetrievalLatencyMS:       54,
 			PrimaryCreditTier:        &primaryTier,
 			DecisionCreditTier:       &decisionTier,
+			RetrievalMode:            &retrievalMode,
+			RetrievedChunks:          db.NewJSON(retrievedChunks),
 			Reason:                   &reason,
 			LastError:                &rawErr,
 		}
@@ -253,6 +289,10 @@ func TestAITurnLogAppendOnlyPersistenceAndTenantIsolation(t *testing.T) {
 		}
 		if skipped.RetryCount != 0 {
 			return fmt.Errorf("expected default RetryCount=0, got %d", skipped.RetryCount)
+		}
+		if skipped.EmbeddingPromptTokens != 0 || skipped.EmbeddingLatencyMS != 0 || skipped.RetrievalLatencyMS != 0 ||
+			skipped.RetrievalMode != nil || len(skipped.RetrievedChunks.V) != 0 {
+			return fmt.Errorf("expected default zero RAG telemetry on skipped AITurnLog, got %+v", skipped)
 		}
 		if _, err := skipped.DecisionModelQuery().First(txCtx); !db.IsNotFound(err) {
 			return fmt.Errorf("expected nil DecisionModelQuery to return NotFound, got %v", err)
@@ -320,6 +360,16 @@ func TestAITurnLogAppendOnlyPersistenceAndTenantIsolation(t *testing.T) {
 		}
 		if reloaded.DecisionCreditTier == nil || *reloaded.DecisionCreditTier != decisionTier {
 			return fmt.Errorf("reloaded.DecisionCreditTier = %v, want %q", reloaded.DecisionCreditTier, decisionTier)
+		}
+		if reloaded.EmbeddingPromptTokens != 18 || reloaded.EmbeddingLatencyMS != 37 || reloaded.RetrievalLatencyMS != 54 {
+			return fmt.Errorf("reloaded RAG token/latency = (%d, %d, %d), want (18, 37, 54)",
+				reloaded.EmbeddingPromptTokens, reloaded.EmbeddingLatencyMS, reloaded.RetrievalLatencyMS)
+		}
+		if reloaded.RetrievalMode == nil || *reloaded.RetrievalMode != retrievalMode {
+			return fmt.Errorf("reloaded.RetrievalMode = %v, want %q", reloaded.RetrievalMode, retrievalMode)
+		}
+		if len(reloaded.RetrievedChunks.V) != 1 || reloaded.RetrievedChunks.V[0] != retrievedChunks[0] {
+			return fmt.Errorf("reloaded.RetrievedChunks = %+v, want %+v", reloaded.RetrievedChunks.V, retrievedChunks)
 		}
 		if reloaded.Reason == nil || *reloaded.Reason != reason {
 			return fmt.Errorf("reloaded.Reason = %v, want %q", reloaded.Reason, reason)

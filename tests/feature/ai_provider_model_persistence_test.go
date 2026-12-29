@@ -91,6 +91,12 @@ func TestAIProviderAndAIModelPersistenceAndTenantScopedRelationships(t *testing.
 		if baseModel.UUID == "" {
 			return fmt.Errorf("expected AIModel.UUID auto-populated")
 		}
+		if baseModel.ModelKind != models.AIModelKindChat {
+			return fmt.Errorf("expected default ModelKind=%q, got %q", models.AIModelKindChat, baseModel.ModelKind)
+		}
+		if baseModel.EmbeddingDimensions != nil {
+			return fmt.Errorf("expected default EmbeddingDimensions=nil, got %v", baseModel.EmbeddingDimensions)
+		}
 		if baseModel.SupportsVision {
 			return fmt.Errorf("expected default SupportsVision=false")
 		}
@@ -123,6 +129,59 @@ func TestAIProviderAndAIModelPersistenceAndTenantScopedRelationships(t *testing.
 		}
 		visionModelID = visionModel.ID
 
+		embeddingDims := 1536
+		embeddingModel := models.AIModel{
+			TenantID:            tenantOneID,
+			AIProviderID:        provider.ID,
+			Name:                "Text Embedding 3 Small",
+			ModelSlug:           "openai/text-embedding-3-small",
+			ModelKind:           models.AIModelKindEmbedding,
+			EmbeddingDimensions: &embeddingDims,
+			CreditTier:          models.AIModelCreditTier1x,
+		}
+		if err := model.Create(txCtx, &embeddingModel); err != nil {
+			return fmt.Errorf("create embedding AIModel: %w", err)
+		}
+		if embeddingModel.ModelKind != models.AIModelKindEmbedding || embeddingModel.EmbeddingDimensions == nil || *embeddingModel.EmbeddingDimensions != 1536 {
+			return fmt.Errorf("unexpected embedding AIModel fields: %+v", embeddingModel)
+		}
+
+		embeddingModels, err := model.Query[models.AIModel]().
+			Scope(models.AIModelsForTenant(tenantOneID)).
+			Scope(models.AIModelsWithKind(models.AIModelKindEmbedding)).
+			Scope(models.ActiveAIModels).
+			Get(txCtx)
+		if err != nil {
+			return fmt.Errorf("query embedding AIModels: %w", err)
+		}
+		if len(embeddingModels) != 1 || embeddingModels[0].ID != embeddingModel.ID {
+			return fmt.Errorf("expected 1 embedding AIModel, got %+v", embeddingModels)
+		}
+
+		// Verify DB check constraints for invalid model_kind / embedding_dimensions combinations.
+		invalidChatWithDims := models.AIModel{
+			TenantID:            tenantOneID,
+			AIProviderID:        provider.ID,
+			Name:                "Invalid Chat With Dims",
+			ModelSlug:           "invalid/chat-dims",
+			ModelKind:           models.AIModelKindChat,
+			EmbeddingDimensions: &embeddingDims,
+		}
+		if err := model.Create(txCtx, &invalidChatWithDims); err == nil {
+			return fmt.Errorf("expected check constraint failure for chat model with embedding_dimensions")
+		}
+
+		invalidEmbeddingWithoutDims := models.AIModel{
+			TenantID:     tenantOneID,
+			AIProviderID: provider.ID,
+			Name:         "Invalid Embedding Without Dims",
+			ModelSlug:    "invalid/embedding-no-dims",
+			ModelKind:    models.AIModelKindEmbedding,
+		}
+		if err := model.Create(txCtx, &invalidEmbeddingWithoutDims); err == nil {
+			return fmt.Errorf("expected check constraint failure for embedding model without embedding_dimensions")
+		}
+
 		// Verify model.Builder[T] scopes and tenant-scoped provider relationship.
 		loadedProviders, err := model.Query[models.AIProvider]().
 			Scope(models.AIProvidersForTenant(tenantOneID)).
@@ -132,16 +191,16 @@ func TestAIProviderAndAIModelPersistenceAndTenantScopedRelationships(t *testing.
 		if err != nil {
 			return fmt.Errorf("query AIProvider with models: %w", err)
 		}
-		if len(loadedProviders) != 1 || len(loadedProviders[0].Models) != 2 {
-			return fmt.Errorf("expected 1 provider with 2 models, got %+v", loadedProviders)
+		if len(loadedProviders) != 1 || len(loadedProviders[0].Models) != 3 {
+			return fmt.Errorf("expected 1 provider with 3 models, got %+v", loadedProviders)
 		}
 
 		relatedModels, err := provider.ModelsQuery().OrderBy("id").Get(txCtx)
 		if err != nil {
 			return fmt.Errorf("provider.ModelsQuery(): %w", err)
 		}
-		if len(relatedModels) != 2 {
-			return fmt.Errorf("expected 2 models from ModelsQuery, got %d", len(relatedModels))
+		if len(relatedModels) != 3 {
+			return fmt.Errorf("expected 3 models from ModelsQuery, got %d", len(relatedModels))
 		}
 
 		loadedModels, err := model.Query[models.AIModel]().
@@ -152,7 +211,7 @@ func TestAIProviderAndAIModelPersistenceAndTenantScopedRelationships(t *testing.
 		if err != nil {
 			return fmt.Errorf("query AIModel with tenant provider: %w", err)
 		}
-		if len(loadedModels) != 2 || loadedModels[1].Provider == nil || loadedModels[1].Provider.ID != provider.ID {
+		if len(loadedModels) != 3 || loadedModels[1].Provider == nil || loadedModels[1].Provider.ID != provider.ID {
 			return fmt.Errorf("expected tenant-scoped Provider loaded on AIModel, got %+v", loadedModels)
 		}
 
@@ -211,8 +270,8 @@ func TestAIProviderAndAIModelPersistenceAndTenantScopedRelationships(t *testing.
 			Scope(models.AIModelsForProvider(tenantOneID, provider.ID)).
 			Scope(models.ActiveAIModels).
 			Count(txCtx)
-		if err != nil || activeCount != 1 {
-			return fmt.Errorf("expected 1 active model after deactivation, got (%d, %v)", activeCount, err)
+		if err != nil || activeCount != 2 {
+			return fmt.Errorf("expected 2 active models after deactivation, got (%d, %v)", activeCount, err)
 		}
 
 		return nil

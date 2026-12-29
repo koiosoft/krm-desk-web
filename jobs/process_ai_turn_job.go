@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,8 +27,9 @@ const (
 )
 
 var (
-	overrideLLMRegistry *llm.Registry
-	overrideLLMClient   *http.Client
+	overrideLLMRegistry   *llm.Registry
+	overrideLLMClient     *http.Client
+	overrideKnowledgeRetr services.KnowledgeRetriever
 )
 
 // ProcessAITurnJob orchestrates a delayed AI conversation turn:
@@ -106,7 +108,7 @@ func (j ProcessAITurnJob) Handle(ctx context.Context) error {
 		})
 
 	case services.AIPreTurnDecisionProceed:
-		if preTurn.Snapshot == nil {
+		if preTurn.Snapshot == nil || !preTurn.ShouldCallLLM {
 			return queue.Fail(services.ErrInvalidPrimarySnapshot)
 		}
 
@@ -118,8 +120,22 @@ func (j ProcessAITurnJob) Handle(ctx context.Context) error {
 	resolvedConvUUID := resolveJobConversationUUID(convUUID, &snapshot)
 	mediaStorage, maxMediaBytes := resolveAIMediaDeps(ctx)
 
+	retrievalQuery := buildCoalescedRetrievalQuery(snapshot)
+	retrievalRes, retrievalErr := resolveKnowledgeRetriever().Retrieve(ctx, services.KnowledgeRetrievalInput{
+		TenantID:      j.TenantID,
+		AIProfileID:   snapshot.AIProfileID,
+		Query:         retrievalQuery,
+		EmbedRegistry: overrideLLMRegistry,
+		HTTPClient:    overrideLLMClient,
+	})
+	if retrievalErr != nil {
+		return j.persistRetrievalError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, retrievalErr)
+	}
+	knowledge := &retrievalRes
+
 	primaryResult, primaryErr := services.GeneratePrimaryResponse(ctx, services.PrimaryGenerationInput{
 		Snapshot:        snapshot,
+		Knowledge:       knowledge,
 		PriorRetryCount: models.AITurnLogRetryNone,
 		Registry:        overrideLLMRegistry,
 		HTTPClient:      overrideLLMClient,
@@ -127,13 +143,13 @@ func (j ProcessAITurnJob) Handle(ctx context.Context) error {
 		MaxMediaBytes:   maxMediaBytes,
 	})
 	if primaryErr != nil {
-		return j.persistPrimaryError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, &primaryResult, primaryErr)
+		return j.persistPrimaryError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, knowledge, &primaryResult, primaryErr)
 	}
 	if strings.TrimSpace(primaryResult.Content) == "" {
 		emptyErr := errors.New(emptyPrimaryResponseError)
 		msg := emptyErr.Error()
 		primaryResult.SanitizedError = &msg
-		return j.persistPrimaryError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, &primaryResult, emptyErr)
+		return j.persistPrimaryError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, knowledge, &primaryResult, emptyErr)
 	}
 
 	if !snapshot.JEVEnabled {
@@ -146,6 +162,7 @@ func (j ProcessAITurnJob) Handle(ctx context.Context) error {
 			RetryCount:       primaryResult.RetryCount,
 			Snapshot:         &snapshot,
 			PreTurn:          &preTurn,
+			Knowledge:        knowledge,
 			Generation:       &primaryResult,
 		})
 	}
@@ -153,20 +170,21 @@ func (j ProcessAITurnJob) Handle(ctx context.Context) error {
 	jevResult, jevErr := services.SuperviseTurn(ctx, services.JEVTurnInput{
 		Snapshot:          snapshot,
 		InitialGeneration: primaryResult,
+		Knowledge:         knowledge,
 		Registry:          overrideLLMRegistry,
 		HTTPClient:        overrideLLMClient,
 		MediaStorage:      mediaStorage,
 		MaxMediaBytes:     maxMediaBytes,
 	})
 	if jevErr != nil {
-		return j.persistJEVError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, &primaryResult, &jevResult, jevErr)
+		return j.persistJEVError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, knowledge, &primaryResult, &jevResult, jevErr)
 	}
 	if jevResult.TurnLogOutcome == models.AITurnLogOutcomeSent && strings.TrimSpace(jevResult.ResponseText) == "" {
 		emptyErr := errors.New(emptyPrimaryResponseError)
 		msg := emptyErr.Error()
 		jevResult.TurnLogOutcome = models.AITurnLogOutcomeError
 		jevResult.SanitizedError = &msg
-		return j.persistJEVError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, &primaryResult, &jevResult, emptyErr)
+		return j.persistJEVError(ctx, tenantUUID, resolvedConvUUID, &snapshot, &preTurn, knowledge, &primaryResult, &jevResult, emptyErr)
 	}
 
 	return j.persistAndDispatch(ctx, services.AITurnPersistenceInput{
@@ -178,6 +196,7 @@ func (j ProcessAITurnJob) Handle(ctx context.Context) error {
 		RetryCount:       jevResult.RetryCount,
 		Snapshot:         &snapshot,
 		PreTurn:          &preTurn,
+		Knowledge:        knowledge,
 		JEVTurn:          &jevResult,
 	})
 }
@@ -194,12 +213,47 @@ func (j ProcessAITurnJob) persistAndDispatch(ctx context.Context, input services
 	return executeAITurnPostCommitWork(ctx, persisted.PostCommit)
 }
 
+func (j ProcessAITurnJob) persistRetrievalError(
+	ctx context.Context,
+	tenantUUID string,
+	convUUID string,
+	snapshot *services.AIPreTurnSnapshot,
+	preTurn *services.AIPreTurnResult,
+	retErr error,
+) error {
+	lastErr := services.SanitizeKnowledgeRetrievalError(retErr)
+	if lastErr == nil {
+		lastErr = sanitizedTurnError(nil, retErr)
+	}
+	persistCtx := persistErrorContext(ctx)
+
+	_, persistErr := services.PersistAITurn(persistCtx, services.AITurnPersistenceInput{
+		TenantID:         j.TenantID,
+		TenantUUID:       tenantUUID,
+		ConversationID:   j.ConversationID,
+		ConversationUUID: convUUID,
+		TriggerMessageID: j.TriggerMessageID,
+		RetryCount:       models.AITurnLogRetryNone,
+		Snapshot:         snapshot,
+		PreTurn:          preTurn,
+		Outcome:          models.AITurnLogOutcomeError,
+		LastError:        lastErr,
+	})
+	failErr := queue.Fail(sanitizedQueueError(lastErr))
+	if persistErr != nil {
+		return errors.Join(failErr, persistErr)
+	}
+
+	return failErr
+}
+
 func (j ProcessAITurnJob) persistPrimaryError(
 	ctx context.Context,
 	tenantUUID string,
 	convUUID string,
 	snapshot *services.AIPreTurnSnapshot,
 	preTurn *services.AIPreTurnResult,
+	knowledge *services.KnowledgeRetrievalResult,
 	primaryResult *services.PrimaryGenerationResult,
 	primaryErr error,
 ) error {
@@ -215,6 +269,7 @@ func (j ProcessAITurnJob) persistPrimaryError(
 		RetryCount:       primaryResult.RetryCount,
 		Snapshot:         snapshot,
 		PreTurn:          preTurn,
+		Knowledge:        knowledge,
 		Generation:       primaryResult,
 		Outcome:          models.AITurnLogOutcomeError,
 		LastError:        lastErr,
@@ -233,6 +288,7 @@ func (j ProcessAITurnJob) persistJEVError(
 	convUUID string,
 	snapshot *services.AIPreTurnSnapshot,
 	preTurn *services.AIPreTurnResult,
+	knowledge *services.KnowledgeRetrievalResult,
 	primaryResult *services.PrimaryGenerationResult,
 	jevResult *services.JEVTurnResult,
 	jevErr error,
@@ -252,6 +308,7 @@ func (j ProcessAITurnJob) persistJEVError(
 		TriggerMessageID: j.TriggerMessageID,
 		Snapshot:         snapshot,
 		PreTurn:          preTurn,
+		Knowledge:        knowledge,
 		Outcome:          models.AITurnLogOutcomeError,
 		LastError:        lastErr,
 	}
@@ -300,6 +357,47 @@ func executeAITurnPostCommitWork(ctx context.Context, work services.AITurnPostCo
 			return ws.PublishConversationUpdated(execCtx, ev)
 		},
 	})
+}
+
+func resolveKnowledgeRetriever() services.KnowledgeRetriever {
+	if overrideKnowledgeRetr != nil {
+		return overrideKnowledgeRetr
+	}
+
+	return services.NewPostgresHybridKnowledgeRetriever()
+}
+
+func buildCoalescedRetrievalQuery(snapshot services.AIPreTurnSnapshot) string {
+	if len(snapshot.Messages) == 0 {
+		return ""
+	}
+
+	endIdx := len(snapshot.Messages) - 1
+	if snapshot.TriggerMessageID > 0 {
+		for i := len(snapshot.Messages) - 1; i >= 0; i-- {
+			if snapshot.Messages[i].ID == snapshot.TriggerMessageID {
+				endIdx = i
+				break
+			}
+		}
+	}
+
+	var coalesced []string
+	for i := endIdx; i >= 0; i-- {
+		msg := snapshot.Messages[i]
+		if msg.Direction == models.MessageDirectionOutbound {
+			break
+		}
+		if msg.Direction == models.MessageDirectionInbound {
+			coalesced = append(coalesced, msg.Body)
+		}
+	}
+	if len(coalesced) == 0 {
+		return ""
+	}
+
+	slices.Reverse(coalesced)
+	return services.ConcatCoalescedRetrievalQuery(coalesced, services.DefaultMaxRetrievalQueryRunes)
 }
 
 func resolveJobConversationUUID(convUUID string, snapshot *services.AIPreTurnSnapshot) string {

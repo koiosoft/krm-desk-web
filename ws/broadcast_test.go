@@ -92,16 +92,18 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 	}
 	safeAttachments := conversation.NewAttachments([]models.Attachment{attModel})
 
+	defaultAIAgentID := int64(801)
 	inboxModel := models.Inbox{
-		ID:              901,
-		TenantID:        101,
-		UUID:            testInboxUUID,
-		Name:            "Support Email",
-		Channel:         models.InboxChannelEmail,
-		Category:        models.InboxCategoryGeneral,
-		EncryptedConfig: secretConfig,
-		WebhookSecret:   webhookSecret,
-		IsActive:        true,
+		ID:               901,
+		TenantID:         101,
+		UUID:             testInboxUUID,
+		Name:             "Support Email",
+		Channel:          models.InboxChannelEmail,
+		Category:         models.InboxCategoryGeneral,
+		DefaultAIAgentID: &defaultAIAgentID,
+		EncryptedConfig:  secretConfig,
+		WebhookSecret:    webhookSecret,
+		IsActive:         true,
 	}
 
 	agentModel := &models.Agent{
@@ -267,13 +269,24 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		"id": true, "tenant_id": true, "inbox_id": true, "conversation_id": true,
 		"contact_id": true, "sender_agent_id": true, "assigned_agent_id": true,
 		"agent_id": true, "user_id": true, "attachment_id": true, "message_id": true,
+		"default_ai_agent_id": true, "ai_provider_id": true, "ai_profile_id": true,
+		"primary_model_id": true, "decision_model_id": true, "embedding_model_id": true,
+		"collection_id": true, "item_id": true, "chunk_id": true,
 		"storage_path": true, "storage_disk": true, "last_error": true,
-		"encrypted_config": true, "access_token": true, "app_secret": true, "webhook_secret": true,
+		"encrypted_config": true, "encrypted_api_key": true, "api_key": true, "extra_headers": true,
+		"access_token": true, "app_secret": true, "webhook_secret": true,
+		"embedding": true, "embeddings": true, "embedding_model": true, "retrieved_chunks": true,
+		"knowledge_collections": true, "knowledge_items": true, "knowledge_chunks": true,
 	}
 	forbiddenFields := []string{
 		"ID", "TenantID", "InboxID", "ConversationID", "ContactID", "SenderAgentID",
 		"AssignedAgentID", "AgentID", "UserID", "AttachmentID", "MessageID",
-		"StoragePath", "StorageDisk", "LastError", "EncryptedConfig", "AccessToken", "AppSecret", "WebhookSecret",
+		"DefaultAIAgentID", "AIProviderID", "AIProfileID", "PrimaryModelID", "DecisionModelID",
+		"EmbeddingModelID", "CollectionID", "ItemID", "ChunkID",
+		"StoragePath", "StorageDisk", "LastError", "EncryptedConfig", "EncryptedAPIKey",
+		"APIKey", "ExtraHeaders", "AccessToken", "AppSecret", "WebhookSecret",
+		"Embedding", "Embeddings", "EmbeddingModel", "RetrievedChunks",
+		"KnowledgeCollections", "KnowledgeItems", "KnowledgeChunks",
 	}
 
 	for _, b := range recorded {

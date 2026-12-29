@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
@@ -19,6 +20,7 @@ import (
 	"app/models"
 	"app/services"
 	"app/tests"
+	"app/ws"
 )
 
 func assertNoHardeningLeaksInPayload(t *testing.T, body string, payload map[string]any, forbiddenSecrets ...string) {
@@ -31,23 +33,45 @@ func assertNoHardeningLeaksInPayload(t *testing.T, body string, payload map[stri
 	}
 
 	forbiddenKeys := map[string]bool{
-		"id":                  true,
-		"tenant_id":           true,
-		"inbox_id":            true,
-		"contact_id":          true,
-		"assigned_agent_id":   true,
-		"sender_agent_id":     true,
-		"agent_id":            true,
-		"user_id":             true,
-		"default_ai_agent_id": true,
-		"ai_provider_id":      true,
-		"ai_profile_id":       true,
-		"primary_model_id":    true,
-		"decision_model_id":   true,
-		"encrypted_config":    true,
-		"encrypted_api_key":   true,
-		"webhook_secret":      true,
-		"storage_path":        true,
+		"id":                    true,
+		"tenant_id":             true,
+		"inbox_id":              true,
+		"contact_id":            true,
+		"conversation_id":       true,
+		"message_id":            true,
+		"attachment_id":         true,
+		"assigned_agent_id":     true,
+		"sender_agent_id":       true,
+		"agent_id":              true,
+		"user_id":               true,
+		"default_ai_agent_id":   true,
+		"ai_provider_id":        true,
+		"ai_profile_id":         true,
+		"primary_model_id":      true,
+		"decision_model_id":     true,
+		"embedding_model_id":    true,
+		"collection_id":         true,
+		"item_id":               true,
+		"chunk_id":              true,
+		"encrypted_config":      true,
+		"encrypted_api_key":     true,
+		"api_key":               true,
+		"extra_headers":         true,
+		"webhook_secret":        true,
+		"storage_path":          true,
+		"embedding":             true,
+		"embeddings":            true,
+		"embedding_model":       true,
+		"embedding_dimensions":  true,
+		"tsv":                   true,
+		"content_hash":          true,
+		"knowledge_collections": true,
+		"knowledge_items":       true,
+		"knowledge_chunks":      true,
+		"retrieved_chunks":      true,
+		"system_prompt":         true,
+		"guardrails":            true,
+		"jev_rules":             true,
 	}
 
 	var walk func(v any, path string)
@@ -239,6 +263,129 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 			return err
 		}
 
+		// Seed AI provider keys, extra_headers, embedding model, knowledge collection/item/chunk, and turn log
+		// so Inertia & Reverb responses are verified not to expose any AI/RAG internals.
+		encAIKey, err := crypt.EncryptString(txCtx, "sk-or-v1-inertia-provider-secret")
+		if err != nil {
+			return err
+		}
+		aiProv := models.AIProvider{
+			TenantID:        tenant.ID,
+			Name:            "Hardening AI Provider",
+			Driver:          models.AIProviderDriverOpenAICompatible,
+			BaseURL:         "https://openrouter.ai/api/v1",
+			EncryptedAPIKey: &encAIKey,
+			ExtraHeaders:    db.NewJSON(map[string]string{"X-Secret-Provider-Header": "extra-header-secret-value"}),
+			IsActive:        true,
+		}
+		if err := model.Create(txCtx, &aiProv); err != nil {
+			return err
+		}
+		chatModel := models.AIModel{
+			TenantID:     tenant.ID,
+			AIProviderID: aiProv.ID,
+			Name:         "Hardening Chat",
+			ModelSlug:    "openai/gpt-4o-mini",
+			ModelKind:    models.AIModelKindChat,
+			CreditTier:   models.AIModelCreditTier1x,
+			IsActive:     true,
+		}
+		if err := model.Create(txCtx, &chatModel); err != nil {
+			return err
+		}
+		dims := models.KnowledgeChunkEmbeddingDimensions
+		embedModel := models.AIModel{
+			TenantID:            tenant.ID,
+			AIProviderID:        aiProv.ID,
+			Name:                "Hardening Embed",
+			ModelSlug:           "openai/text-embedding-3-small",
+			ModelKind:           models.AIModelKindEmbedding,
+			EmbeddingDimensions: &dims,
+			CreditTier:          models.AIModelCreditTier1x,
+			IsActive:            true,
+		}
+		if err := model.Create(txCtx, &embedModel); err != nil {
+			return err
+		}
+		aiProfile := models.AIProfile{
+			TenantID:       tenant.ID,
+			Name:           "Hardening Profile",
+			SystemPrompt:   "internal-system-prompt-secret",
+			PrimaryModelID: chatModel.ID,
+			IsActive:       true,
+		}
+		if err := model.Create(txCtx, &aiProfile); err != nil {
+			return err
+		}
+		if err := model.Create(txCtx, &models.AgentAIConfig{
+			TenantID:    tenant.ID,
+			AgentID:     retainedAI.ID,
+			AIProfileID: aiProfile.ID,
+		}); err != nil {
+			return err
+		}
+		kCol := models.KnowledgeCollection{
+			TenantID:         tenant.ID,
+			Name:             "Hardening Knowledge",
+			Slug:             "hardening-knowledge",
+			Kind:             models.KnowledgeCollectionKindBusinessSnippets,
+			Visibility:       models.KnowledgeCollectionVisibilityAIOnly,
+			EmbeddingModelID: &embedModel.ID,
+			IsActive:         true,
+		}
+		if err := model.Create(txCtx, &kCol); err != nil {
+			return err
+		}
+		kItem := models.KnowledgeItem{
+			TenantID:      tenant.ID,
+			CollectionID:  kCol.ID,
+			Slug:          "internal-fact",
+			Title:         "Internal Fact",
+			Content:       "super-secret-knowledge-snippet-body",
+			InjectionMode: models.KnowledgeItemInjectionModeOnDemand,
+			Priority:      10,
+			ContentHash:   services.ComputeKnowledgeContentHash("Internal Fact", "super-secret-knowledge-snippet-body", models.KnowledgeItemInjectionModeOnDemand),
+			IndexStatus:   models.KnowledgeItemIndexStatusReady,
+			IsActive:      true,
+		}
+		if err := model.Create(txCtx, &kItem); err != nil {
+			return err
+		}
+		vec := make(db.Vector, models.KnowledgeChunkEmbeddingDimensions)
+		vec[0] = 0.875
+		if _, err := models.IndexKnowledgeChunk(txCtx, models.KnowledgeChunkIndexInput{
+			TenantID:       tenant.ID,
+			ItemID:         kItem.ID,
+			ChunkIndex:     0,
+			Content:        kItem.Content,
+			Embedding:      vec,
+			EmbeddingModel: embedModel.ModelSlug,
+		}); err != nil {
+			return err
+		}
+		retMode := models.AITurnLogRetrievalModeHybrid
+		turnLog := models.AITurnLog{
+			TenantID:          tenant.ID,
+			ConversationID:    conv.ID,
+			TriggerMessageID:  &inboundMsg.ID,
+			ResponseMessageID: &aiMsg.ID,
+			AgentID:           &retainedAI.ID,
+			AIProfileID:       &aiProfile.ID,
+			PrimaryModelID:    &chatModel.ID,
+			Outcome:           models.AITurnLogOutcomeSent,
+			RetrievalMode:     &retMode,
+			RetrievedChunks: db.NewJSON([]models.AITurnLogRetrievedChunk{{
+				ItemUUID:       kItem.UUID,
+				CollectionUUID: kCol.UUID,
+				ChunkIndex:     0,
+				Source:         "hybrid",
+				Score:          0.032,
+			}}),
+		}
+		if err := model.Create(txCtx, &turnLog); err != nil {
+			return err
+		}
+
 		// Delete assigned/default AI agent -> composite FKs SET NULL both inboxes.default_ai_agent_id and conversations.assigned_agent_id.
 		if _, err := db.Exec(txCtx, "DELETE FROM agents WHERE tenant_id = ? AND id = ?", tenant.ID, deletedAIAgent.ID); err != nil {
 			return err
@@ -283,6 +430,12 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		"other-tenant-secret",
 		"Other Tenant Inbox",
 		"tenants/1/conversations/1/receipt.png",
+		"sk-or-v1-inertia-provider-secret",
+		"X-Secret-Provider-Header",
+		"extra-header-secret-value",
+		"internal-system-prompt-secret",
+		"super-secret-knowledge-snippet-body",
+		"0.875",
 	}
 
 	// 1. GET /inboxes
@@ -399,5 +552,29 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 	if m2["uuid"] != systemMsg.UUID || m2["direction"] != models.MessageDirectionInternalNote ||
 		m2["sender_type"] != models.MessageSenderTypeSystem || m2["sender_agent"] != nil {
 		t.Fatalf("unexpected system message prop: %#v", m2)
+	}
+
+	// 3. GET /conversations index list also exposes zero internal IDs, embeddings, provider keys, or extra headers.
+	convIndexRes := authed.Get("/conversations").
+		AssertOK().
+		AssertHeader("X-Inertia", "true").
+		AssertJSONPath("component", "Conversations/Index")
+	var convIndexRaw map[string]any
+	if err := json.Unmarshal([]byte(convIndexRes.Body), &convIndexRaw); err != nil {
+		t.Fatalf("unmarshal GET /conversations payload: %v", err)
+	}
+	assertNoHardeningLeaksInPayload(t, convIndexRes.Body, convIndexRaw, forbiddenSecrets...)
+
+	// 4. Reverb broadcast payloads for inbox and conversation updates also expose zero internal IDs, embeddings, provider keys, or extra headers.
+	broadcasts := broadcasttest.New(client)
+	if err := ws.PublishInboxUpdated(ctx, ws.NewInboxUpdated(tenant.UUID, waInbox, "updated", now)); err != nil {
+		t.Fatalf("PublishInboxUpdated: %v", err)
+	}
+	if err := ws.PublishInternalNote(ctx, ws.NewInternalNote(tenant.UUID, conv.UUID, waInbox.UUID, systemMsg, nil)); err != nil {
+		t.Fatalf("PublishInternalNote: %v", err)
+	}
+	for _, b := range broadcasts.Broadcasts() {
+		raw := string(b.Data)
+		assertNoHardeningLeaksInPayload(t, raw, b.Payload(), forbiddenSecrets...)
 	}
 }

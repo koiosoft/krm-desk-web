@@ -52,6 +52,10 @@ func (d *stubCoalescingLLMDriver) ChatCompletion(ctx context.Context, req llm.Ch
 	return d.fn(ctx, req)
 }
 
+func (d *stubCoalescingLLMDriver) Embed(ctx context.Context, req llm.EmbedRequest) (llm.EmbedResponse, error) {
+	return llm.EmbedResponse{}, fmt.Errorf("stubCoalescingLLMDriver.Embed not implemented")
+}
+
 func (d *stubCoalescingLLMDriver) snapshotRequests() []llm.ChatRequest {
 	d.mu.Lock()
 	defer d.mu.Unlock()

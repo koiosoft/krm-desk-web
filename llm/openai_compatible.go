@@ -128,8 +128,8 @@ func WithDestinationOptions(opts ...DestinationOption) OpenAICompatibleOption {
 }
 
 // OpenAICompatibleDriver implements LLMDriver against OpenAI-compatible
-// /chat/completions endpoints (OpenRouter, OpenAI, DeepSeek, Groq, vLLM,
-// Ollama) with SSRF safeguards and sanitized error classification.
+// /chat/completions and /embeddings endpoints (OpenRouter, OpenAI, DeepSeek,
+// Groq, vLLM, Ollama) with SSRF safeguards and sanitized error classification.
 type OpenAICompatibleDriver struct {
 	httpClient *http.Client
 	destOpts   []DestinationOption
@@ -189,55 +189,70 @@ func (d *OpenAICompatibleDriver) ChatCompletion(ctx context.Context, req ChatReq
 		return ChatResponse{}, err
 	}
 
-	reqCtx := ctx
-	var cancel context.CancelFunc
-	safeClient := policy.HTTPClient(ctx)
-	if req.TimeoutMS != nil {
-		if *req.TimeoutMS <= 0 {
-			return ChatResponse{}, invalidRequestErr("timeout_ms must be positive")
-		}
-		if *req.TimeoutMS > maxTimeoutMS {
-			return ChatResponse{}, invalidRequestErr("timeout_ms exceeds maximum")
-		}
-		timeout := time.Duration(*req.TimeoutMS) * time.Millisecond
-		reqCtx, cancel = context.WithTimeout(ctx, timeout)
-		defer cancel()
-		safeClient.Timeout = timeout
-	}
-
-	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpointURL, bytes.NewReader(payloadBytes))
+	body, latencyMS, err := executeOpenAIPost(
+		ctx,
+		policy,
+		endpointURL,
+		req.APIKey,
+		req.ExtraHeaders,
+		req.TimeoutMS,
+		payloadBytes,
+	)
 	if err != nil {
-		return ChatResponse{}, invalidRequestErr("failed to build outbound request")
-	}
-
-	if err := applyRequestHeaders(httpReq, req); err != nil {
 		return ChatResponse{}, err
 	}
 
-	startedAt := time.Now()
-	resp, err := safeClient.Do(httpReq)
-	if err != nil {
-		return ChatResponse{}, classifyTransportError(ctx, reqCtx, err)
-	}
-	defer func() {
-		_ = resp.Body.Close()
-	}()
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxOpenAIErrorDrainBytes))
-		return ChatResponse{}, classifyHTTPStatus(resp.StatusCode)
-	}
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenAIResponseBodyBytes+1))
-	if err != nil {
-		return ChatResponse{}, classifyTransportError(ctx, reqCtx, err)
-	}
-	if int64(len(body)) > maxOpenAIResponseBodyBytes {
-		return ChatResponse{}, ErrProviderResponseTooLarge
-	}
-
-	latencyMS := int(max(0, time.Since(startedAt).Milliseconds()))
 	return parseOpenAIChatResponse(body, modelSlug, latencyMS)
+}
+
+// Embed executes an OpenAI-compatible embeddings request subject to production
+// URL/SSRF validation, header sanitization, 2 MiB response caps, vector
+// validation, and sanitized error classification.
+func (d *OpenAICompatibleDriver) Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error) {
+	if d == nil {
+		return EmbedResponse{}, errors.New("llm: driver is nil")
+	}
+	if ctx == nil {
+		return EmbedResponse{}, errors.New("llm: context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return EmbedResponse{}, classifyContextError(err)
+	}
+
+	policy, err := d.destinationPolicy(ctx)
+	if err != nil {
+		return EmbedResponse{}, err
+	}
+
+	baseURL, err := policy.ValidateBaseURL(ctx, req.BaseURL)
+	if err != nil {
+		return EmbedResponse{}, err
+	}
+
+	endpointURL := buildEmbeddingsURL(baseURL)
+	if _, err := policy.ValidateDestinationURL(ctx, endpointURL); err != nil {
+		return EmbedResponse{}, err
+	}
+
+	payloadBytes, modelSlug, err := buildOpenAIEmbedPayload(req)
+	if err != nil {
+		return EmbedResponse{}, err
+	}
+
+	body, latencyMS, err := executeOpenAIPost(
+		ctx,
+		policy,
+		endpointURL,
+		req.APIKey,
+		req.ExtraHeaders,
+		req.TimeoutMS,
+		payloadBytes,
+	)
+	if err != nil {
+		return EmbedResponse{}, err
+	}
+
+	return parseOpenAIEmbedResponse(body, modelSlug, len(req.Inputs), req.ExpectedDimensions, latencyMS)
 }
 
 func (d *OpenAICompatibleDriver) destinationPolicy(ctx context.Context) (*DestinationPolicy, error) {
@@ -250,11 +265,79 @@ func (d *OpenAICompatibleDriver) destinationPolicy(ctx context.Context) (*Destin
 	return NewDestinationPolicy(ctx, opts...)
 }
 
+func executeOpenAIPost(
+	ctx context.Context,
+	policy *DestinationPolicy,
+	endpointURL string,
+	apiKey string,
+	extraHeaders map[string]string,
+	timeoutMS *int,
+	payloadBytes []byte,
+) ([]byte, int, error) {
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	safeClient := policy.HTTPClient(ctx)
+	if timeoutMS != nil {
+		if *timeoutMS <= 0 {
+			return nil, 0, invalidRequestErr("timeout_ms must be positive")
+		}
+		if *timeoutMS > maxTimeoutMS {
+			return nil, 0, invalidRequestErr("timeout_ms exceeds maximum")
+		}
+		timeout := time.Duration(*timeoutMS) * time.Millisecond
+		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+		safeClient.Timeout = timeout
+	}
+
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpointURL, bytes.NewReader(payloadBytes))
+	if err != nil {
+		return nil, 0, invalidRequestErr("failed to build outbound request")
+	}
+
+	if err := applyRequestHeaders(httpReq, apiKey, extraHeaders); err != nil {
+		return nil, 0, err
+	}
+
+	startedAt := time.Now()
+	resp, err := safeClient.Do(httpReq)
+	if err != nil {
+		return nil, 0, classifyTransportError(ctx, reqCtx, err)
+	}
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxOpenAIErrorDrainBytes))
+		return nil, 0, classifyHTTPStatus(resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxOpenAIResponseBodyBytes+1))
+	if err != nil {
+		return nil, 0, classifyTransportError(ctx, reqCtx, err)
+	}
+	if int64(len(body)) > maxOpenAIResponseBodyBytes {
+		return nil, 0, ErrProviderResponseTooLarge
+	}
+
+	latencyMS := int(max(0, time.Since(startedAt).Milliseconds()))
+	return body, latencyMS, nil
+}
+
 func buildChatCompletionsURL(baseURL *url.URL) string {
+	return buildEndpointURL(baseURL, "/chat/completions")
+}
+
+func buildEmbeddingsURL(baseURL *url.URL) string {
+	return buildEndpointURL(baseURL, "/embeddings")
+}
+
+func buildEndpointURL(baseURL *url.URL, suffix string) string {
 	u := *baseURL
 	trimmedPath := strings.TrimRight(u.Path, "/")
-	if !strings.HasSuffix(trimmedPath, "/chat/completions") {
-		trimmedPath += "/chat/completions"
+	if !strings.HasSuffix(trimmedPath, suffix) {
+		trimmedPath += suffix
 	}
 	u.Path = trimmedPath
 	u.RawPath = ""
@@ -418,10 +501,40 @@ func resolveMediaURL(ctx context.Context, policy *DestinationPolicy, media Media
 	return rawURL, nil
 }
 
-func applyRequestHeaders(httpReq *http.Request, req ChatRequest) error {
-	if len(req.ExtraHeaders) > 0 {
-		keys := make([]string, 0, len(req.ExtraHeaders))
-		for k := range req.ExtraHeaders {
+type openAIEmbedRequestPayload struct {
+	Model string   `json:"model"`
+	Input []string `json:"input"`
+}
+
+func buildOpenAIEmbedPayload(req EmbedRequest) ([]byte, string, error) {
+	modelSlug := strings.TrimSpace(req.Model)
+	if modelSlug == "" {
+		return nil, "", invalidRequestErr("model is required")
+	}
+	if len(req.Inputs) == 0 {
+		return nil, "", invalidRequestErr("at least one input is required")
+	}
+	if req.ExpectedDimensions < 0 {
+		return nil, "", invalidRequestErr("expected_dimensions must be non-negative")
+	}
+
+	payload := openAIEmbedRequestPayload{
+		Model: modelSlug,
+		Input: req.Inputs,
+	}
+
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, "", invalidRequestErr("failed to encode embed request")
+	}
+
+	return raw, modelSlug, nil
+}
+
+func applyRequestHeaders(httpReq *http.Request, apiKey string, extraHeaders map[string]string) error {
+	if len(extraHeaders) > 0 {
+		keys := make([]string, 0, len(extraHeaders))
+		for k := range extraHeaders {
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)
@@ -431,23 +544,23 @@ func applyRequestHeaders(httpReq *http.Request, req ChatRequest) error {
 			if trimmedKey == "" {
 				continue
 			}
-			if hasHeaderUnsafeChars(trimmedKey) || hasHeaderUnsafeChars(req.ExtraHeaders[rawKey]) {
+			if hasHeaderUnsafeChars(trimmedKey) || hasHeaderUnsafeChars(extraHeaders[rawKey]) {
 				return invalidRequestErr("invalid extra header")
 			}
 			if isReservedRequestHeader(trimmedKey) {
 				continue
 			}
-			httpReq.Header.Set(textproto.CanonicalMIMEHeaderKey(trimmedKey), req.ExtraHeaders[rawKey])
+			httpReq.Header.Set(textproto.CanonicalMIMEHeaderKey(trimmedKey), extraHeaders[rawKey])
 		}
 	}
 
 	httpReq.Header.Set("Accept", "application/json")
 	httpReq.Header.Set("Content-Type", "application/json")
-	if apiKey := strings.TrimSpace(req.APIKey); apiKey != "" {
-		if hasHeaderUnsafeChars(apiKey) {
+	if trimmedKey := strings.TrimSpace(apiKey); trimmedKey != "" {
+		if hasHeaderUnsafeChars(trimmedKey) {
 			return invalidRequestErr("invalid api key")
 		}
-		httpReq.Header.Set("Authorization", "Bearer "+apiKey)
+		httpReq.Header.Set("Authorization", "Bearer "+trimmedKey)
 	} else {
 		httpReq.Header.Del("Authorization")
 	}
@@ -518,10 +631,7 @@ func parseOpenAIChatResponse(body []byte, fallbackModel string, latencyMS int) (
 		return ChatResponse{}, err
 	}
 
-	usage := payload.Usage
-	if usage.TotalTokens == 0 && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
-		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	}
+	usage := normalizeTokenUsage(payload.Usage)
 
 	model := strings.TrimSpace(payload.Model)
 	if model == "" {
@@ -535,6 +645,109 @@ func parseOpenAIChatResponse(body []byte, fallbackModel string, latencyMS int) (
 		Usage:        usage,
 		LatencyMS:    latencyMS,
 	}, nil
+}
+
+type openAIEmbedResponsePayload struct {
+	Model string `json:"model"`
+	Data  []struct {
+		Index     int       `json:"index"`
+		Embedding []float64 `json:"embedding"`
+	} `json:"data"`
+	Usage TokenUsage `json:"usage"`
+	Error *struct {
+		Code any `json:"code"`
+	} `json:"error"`
+}
+
+func parseOpenAIEmbedResponse(
+	body []byte,
+	fallbackModel string,
+	expectedCount int,
+	expectedDimensions int,
+	latencyMS int,
+) (EmbedResponse, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return EmbedResponse{}, ErrProviderInvalidJSON
+	}
+
+	var payload openAIEmbedResponsePayload
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return EmbedResponse{}, ErrProviderInvalidJSON
+	}
+
+	if len(payload.Data) == 0 {
+		if payload.Error != nil {
+			if code, ok := extractNumericErrorCode(payload.Error.Code); ok && (code < 200 || code >= 300) {
+				return EmbedResponse{}, classifyHTTPStatus(code)
+			}
+		}
+		return EmbedResponse{}, ErrProviderInvalidResponse
+	}
+	if len(payload.Data) != expectedCount {
+		return EmbedResponse{}, ErrProviderInvalidResponse
+	}
+
+	vectors := make([][]float32, expectedCount)
+	seen := make([]bool, expectedCount)
+	for _, item := range payload.Data {
+		if item.Index < 0 || item.Index >= expectedCount || seen[item.Index] {
+			return EmbedResponse{}, ErrProviderInvalidResponse
+		}
+		vec, err := validateEmbeddingVector(item.Embedding, expectedDimensions)
+		if err != nil {
+			return EmbedResponse{}, err
+		}
+		seen[item.Index] = true
+		vectors[item.Index] = vec
+	}
+
+	rawModel := strings.TrimSpace(payload.Model)
+	if rawModel == "" {
+		rawModel = fallbackModel
+	}
+
+	return EmbedResponse{
+		Vectors:   vectors,
+		Usage:     normalizeTokenUsage(payload.Usage),
+		LatencyMS: latencyMS,
+		RawModel:  rawModel,
+	}, nil
+}
+
+func validateEmbeddingVector(raw []float64, expectedDimensions int) ([]float32, error) {
+	if len(raw) == 0 {
+		return nil, ErrProviderInvalidResponse
+	}
+	if expectedDimensions > 0 && len(raw) != expectedDimensions {
+		return nil, ErrProviderInvalidResponse
+	}
+
+	vec := make([]float32, len(raw))
+	var sumSq float64
+	for i, val := range raw {
+		if math.IsNaN(val) || math.IsInf(val, 0) {
+			return nil, ErrProviderInvalidResponse
+		}
+		f32 := float32(val)
+		if math.IsNaN(float64(f32)) || math.IsInf(float64(f32), 0) {
+			return nil, ErrProviderInvalidResponse
+		}
+		vec[i] = f32
+		sumSq += float64(f32) * float64(f32)
+	}
+	if sumSq == 0 || math.IsNaN(sumSq) || math.IsInf(sumSq, 0) {
+		return nil, ErrProviderInvalidResponse
+	}
+
+	return vec, nil
+}
+
+func normalizeTokenUsage(usage TokenUsage) TokenUsage {
+	if usage.TotalTokens == 0 && (usage.PromptTokens > 0 || usage.CompletionTokens > 0) {
+		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	}
+	return usage
 }
 
 func decodeChoiceContent(raw json.RawMessage) (string, error) {

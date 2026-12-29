@@ -124,3 +124,54 @@ type ChatResponse struct {
 	Usage        TokenUsage `json:"usage"`
 	LatencyMS    int        `json:"latency_ms,omitempty"`
 }
+
+// EmbedRequest carries provider endpoint/auth configuration, model identifier,
+// input texts, and optional dimension/timeout settings for Embed.
+type EmbedRequest struct {
+	BaseURL            string            `json:"base_url"`
+	APIKey             string            `json:"-"`
+	ExtraHeaders       map[string]string `json:"-"`
+	Model              string            `json:"model"`
+	Inputs             []string          `json:"inputs"`
+	ExpectedDimensions int               `json:"expected_dimensions,omitempty"`
+	TimeoutMS          *int              `json:"timeout_ms,omitempty"`
+}
+
+// HasAPIKey reports whether a non-empty API key is set on the request.
+func (r EmbedRequest) HasAPIKey() bool {
+	return strings.TrimSpace(r.APIKey) != ""
+}
+
+// LogValue redacts APIKey, ExtraHeaders, and input texts from slog output.
+func (r EmbedRequest) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("base_url", r.BaseURL),
+		slog.String("model", r.Model),
+		slog.Bool("has_api_key", r.HasAPIKey()),
+		slog.Int("extra_header_count", len(r.ExtraHeaders)),
+		slog.Int("input_count", len(r.Inputs)),
+		slog.Int("expected_dimensions", r.ExpectedDimensions),
+	)
+}
+
+// Format prevents fmt formatting verbs from leaking APIKey or ExtraHeaders.
+func (r EmbedRequest) Format(f fmt.State, _ rune) {
+	_, _ = fmt.Fprintf(
+		f,
+		"EmbedRequest{base_url:%q, model:%q, has_api_key:%t, extra_header_count:%d, input_count:%d}",
+		r.BaseURL,
+		r.Model,
+		r.HasAPIKey(),
+		len(r.ExtraHeaders),
+		len(r.Inputs),
+	)
+}
+
+// EmbedResponse carries generated embedding vectors, token usage, latency, and
+// provider-reported model metadata returned by LLMDriver.Embed.
+type EmbedResponse struct {
+	Vectors   [][]float32 `json:"vectors"`
+	Usage     TokenUsage  `json:"usage"`
+	LatencyMS int         `json:"latency_ms"`
+	RawModel  string      `json:"raw_model"`
+}

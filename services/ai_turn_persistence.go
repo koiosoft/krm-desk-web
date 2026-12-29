@@ -40,7 +40,7 @@ var (
 )
 
 // AITurnPersistenceInput carries the resolved turn context, optional Pre-Turn,
-// primary generation, and JEV supervision results to commit atomically in Tx2.
+// knowledge retrieval, primary generation, and JEV supervision results to commit atomically in Tx2.
 type AITurnPersistenceInput struct {
 	TenantID         int64
 	TenantUUID       string
@@ -52,6 +52,7 @@ type AITurnPersistenceInput struct {
 
 	Snapshot   *AIPreTurnSnapshot
 	PreTurn    *AIPreTurnResult
+	Knowledge  *KnowledgeRetrievalResult
 	Generation *PrimaryGenerationResult
 	JEVTurn    *JEVTurnResult
 
@@ -73,6 +74,7 @@ func (in AITurnPersistenceInput) LogValue() slog.Value {
 		slog.Int("retry_count", in.RetryCount),
 		slog.Bool("has_snapshot", in.Snapshot != nil),
 		slog.Bool("has_preturn", in.PreTurn != nil),
+		slog.Bool("has_knowledge", in.Knowledge != nil),
 		slog.Bool("has_generation", in.Generation != nil),
 		slog.Bool("has_jev_turn", in.JEVTurn != nil),
 		slog.Bool("has_error", in.LastError != nil && strings.TrimSpace(*in.LastError) != ""),
@@ -783,6 +785,8 @@ func buildBaseTurnLog(snapshot *AIPreTurnSnapshot, input AITurnPersistenceInput)
 	}
 
 	if input.JEVTurn != nil {
+		// Let JEVTurn's aggregated TotalPrimaryUsage supersede an earlier single-attempt Generation total.
+		entry.TotalTokens = nil
 		input.JEVTurn.ApplyToTurnLog(&entry)
 	} else if input.Generation == nil {
 		applyZeroTokenMetrics(&entry, snapshot)
@@ -797,13 +801,55 @@ func buildBaseTurnLog(snapshot *AIPreTurnSnapshot, input AITurnPersistenceInput)
 		entry.Reason = sanitizeTurnReason(*entry.Reason)
 	}
 
+	var fatalErr *string
 	if input.LastError != nil && strings.TrimSpace(*input.LastError) != "" {
-		entry.LastError = models.SanitizeAITurnLogError(*input.LastError)
+		fatalErr = models.SanitizeAITurnLogError(*input.LastError)
 	} else if entry.LastError != nil {
-		entry.LastError = models.SanitizeAITurnLogError(*entry.LastError)
+		fatalErr = models.SanitizeAITurnLogError(*entry.LastError)
+	}
+
+	if input.Knowledge != nil {
+		entry.LastError = nil
+		input.Knowledge.ApplyToTurnLog(&entry)
+		addKnowledgeTelemetry(&entry)
+		entry.LastError = mergeTurnLogErrors(fatalErr, entry.LastError)
+	} else {
+		entry.LastError = fatalErr
 	}
 
 	return entry
+}
+
+func addKnowledgeTelemetry(entry *models.AITurnLog) {
+	if entry == nil {
+		return
+	}
+
+	totalTokens := max(0, entry.EmbeddingPromptTokens)
+	if entry.TotalTokens != nil {
+		totalTokens += max(0, *entry.TotalTokens)
+	}
+	entry.TotalTokens = &totalTokens
+
+	totalLatencyMS := max(0, entry.EmbeddingLatencyMS) + max(0, entry.RetrievalLatencyMS)
+	if entry.TotalLatencyMS != nil {
+		totalLatencyMS += max(0, *entry.TotalLatencyMS)
+	}
+	entry.TotalLatencyMS = &totalLatencyMS
+}
+
+func mergeTurnLogErrors(fatalErr, knowledgeErr *string) *string {
+	if fatalErr == nil {
+		return knowledgeErr
+	}
+	if knowledgeErr == nil {
+		return fatalErr
+	}
+	if *fatalErr == *knowledgeErr || strings.Contains(*fatalErr, *knowledgeErr) {
+		return fatalErr
+	}
+
+	return models.SanitizeAITurnLogError(*fatalErr + "; " + *knowledgeErr)
 }
 
 func applyZeroTokenMetrics(entry *models.AITurnLog, snapshot *AIPreTurnSnapshot) {

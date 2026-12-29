@@ -15,6 +15,7 @@ var All = []laravel.Seeder{
 	{Name: "database", Run: database, WithoutEvents: true},
 	{Name: "koiosoft", Run: SeedKoiosoft, WithoutEvents: true},
 	{Name: "koiosoft-ai", Run: SeedKoiosoftAI, WithoutEvents: true},
+	{Name: "koiosoft-knowledge", Run: SeedKoiosoftKnowledge, WithoutEvents: true},
 	{Name: "demo", Run: SeedDemo, WithoutEvents: true},
 }
 

@@ -1,0 +1,68 @@
+[
+    {
+        "slug": "koiosoft-identidad",
+        "title": "Identidad de KOIOSOFT",
+        "content": "KOIOSOFT es una firma de arquitectura de software e ingeniería asistida por IA liderada por Roger Zavala, con más de 25 años de experiencia construyendo plataformas críticas en LATAM, enfocada en entregas rápidas sin deuda técnica.",
+        "injection_mode": "always_include",
+        "priority": 10,
+        "metadata": {
+            "category": "identity",
+            "source": "koiosoft_approved_facts"
+        }
+    },
+    {
+        "slug": "koiosoft-diagnostico-tecnico",
+        "title": "Diagnóstico Técnico Gratuito",
+        "content": "KOIOSOFT ofrece una llamada técnica de diagnóstico gratuito de 15 minutos con el Arquitecto Principal para evaluar la viabilidad y el alcance de cada proyecto.",
+        "injection_mode": "always_include",
+        "priority": 20,
+        "metadata": {
+            "category": "cta",
+            "source": "koiosoft_approved_facts"
+        }
+    },
+    {
+        "slug": "koiosoft-servicios-principales",
+        "title": "Servicios Principales de KOIOSOFT",
+        "content": "KOIOSOFT ofrece tres líneas principales de servicio: desarrollo Web y Mobile acelerado, integración de Inteligencia Artificial y automatización RAG, y auditoría o consultoría de arquitectura con diagnóstico exprés de 3 días.",
+        "injection_mode": "on_demand",
+        "priority": 100,
+        "metadata": {
+            "category": "services",
+            "source": "koiosoft_approved_facts"
+        }
+    },
+    {
+        "slug": "koiosoft-stack-metodologia",
+        "title": "Stack Tecnológico y Metodología",
+        "content": "El stack tecnológico principal de KOIOSOFT incluye React, Angular, Flutter, NestJS, Go, Python y PostgreSQL. Sus proyectos aplican una metodología estructurada de Ingeniería Aumentada por IA (Requerimiento, Planificación y Arquitectura, y Ejecución y QA), evitando el vibe coding.",
+        "injection_mode": "on_demand",
+        "priority": 110,
+        "metadata": {
+            "category": "methodology",
+            "source": "koiosoft_approved_facts"
+        }
+    },
+    {
+        "slug": "koiosoft-casos-de-exito",
+        "title": "Casos de Éxito de KOIOSOFT",
+        "content": "Casos de éxito destacados de KOIOSOFT: Farma24 (plataforma B2B de distribución drogueril desarrollada con NestJS, Supabase y Angular), Galilei Smart Solutions / SoliPlus (solución FinTech geoespacial móvil para créditos, cobranza y rutas) y Teamcore / Retail Global (arquitectura core en Python y PostgreSQL para entornos Cencosud, Diageo y J&J).",
+        "injection_mode": "on_demand",
+        "priority": 120,
+        "metadata": {
+            "category": "case_studies",
+            "source": "koiosoft_approved_facts"
+        }
+    },
+    {
+        "slug": "koiosoft-modalidad-trabajo-alcance",
+        "title": "Modalidad de Trabajo y Alcance",
+        "content": "KOIOSOFT trabaja por fases claras con entregas verificables y documentación técnica completa, dimensionando el alcance según los objetivos y requerimientos técnicos de cada proyecto.",
+        "injection_mode": "on_demand",
+        "priority": 130,
+        "metadata": {
+            "category": "engagement",
+            "source": "koiosoft_approved_facts"
+        }
+    }
+]

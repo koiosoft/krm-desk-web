@@ -152,6 +152,19 @@ func (d *stubHTTPDriver) ChatCompletion(ctx context.Context, req ChatRequest) (C
 	}, nil
 }
 
+func (d *stubHTTPDriver) Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error) {
+	if ctx == nil {
+		return EmbedResponse{}, errors.New("context is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return EmbedResponse{}, err
+	}
+
+	return EmbedResponse{
+		RawModel: req.Model,
+	}, nil
+}
+
 func TestRegistryInjectableHTTPClientAndFactory(t *testing.T) {
 	defaultClient := &http.Client{Timeout: 5 * time.Second}
 	reg := NewRegistry(WithHTTPClient(defaultClient))
@@ -230,6 +243,14 @@ func TestDefaultDriverRetainsContextGuards(t *testing.T) {
 
 	if _, err := drv.ChatCompletion(context.Background(), ChatRequest{}); !errors.Is(err, ErrDisallowedDestination) {
 		t.Fatalf("ChatCompletion error = %v, want ErrDisallowedDestination", err)
+	}
+
+	if _, err := drv.Embed(nil, EmbedRequest{}); err == nil {
+		t.Fatal("Embed(nil, ...) = nil, want error")
+	}
+
+	if _, err := drv.Embed(cancelledCtx, EmbedRequest{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Embed(cancelledCtx, ...) error = %v, want context.Canceled", err)
 	}
 }
 
@@ -423,6 +444,96 @@ func TestChatRequestRedactsSecretsAndMediaBytes(t *testing.T) {
 	for _, secret := range []string{"sk-or-super-secret-token-value", "secret-header-value", "binary-image-bytes-secret"} {
 		if strings.Contains(formatted, secret) {
 			t.Fatalf("fmt output leaked %q: %s", secret, formatted)
+		}
+	}
+}
+
+func TestEmbedRequestRedactsSecretsAndPreservesJSONContract(t *testing.T) {
+	timeoutMS := 8000
+	req := EmbedRequest{
+		BaseURL: "https://openrouter.ai/api/v1",
+		APIKey:  "sk-or-embed-secret-token",
+		ExtraHeaders: map[string]string{
+			"X-Embed-Secret": "embed-header-secret",
+		},
+		Model:              "openai/text-embedding-3-small",
+		Inputs:             []string{"sensitive customer query text"},
+		ExpectedDimensions: 1536,
+		TimeoutMS:          &timeoutMS,
+	}
+
+	rawJSON, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("json.Marshal(EmbedRequest) error = %v", err)
+	}
+	for _, secret := range []string{"sk-or-embed-secret-token", "embed-header-secret"} {
+		if strings.Contains(string(rawJSON), secret) {
+			t.Fatalf("json output leaked %q: %s", secret, rawJSON)
+		}
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(rawJSON, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal error = %v", err)
+	}
+	for _, key := range []string{"base_url", "model", "inputs", "expected_dimensions", "timeout_ms"} {
+		if _, ok := decoded[key]; !ok {
+			t.Fatalf("json output missing %q: %s", key, rawJSON)
+		}
+	}
+
+	omittedJSON, err := json.Marshal(EmbedRequest{
+		BaseURL: "https://openrouter.ai/api/v1",
+		Model:   "openai/text-embedding-3-small",
+		Inputs:  []string{"hello"},
+	})
+	if err != nil {
+		t.Fatalf("json.Marshal minimal EmbedRequest error = %v", err)
+	}
+	var minimal map[string]any
+	if err := json.Unmarshal(omittedJSON, &minimal); err != nil {
+		t.Fatalf("json.Unmarshal minimal error = %v", err)
+	}
+	for _, key := range []string{"expected_dimensions", "timeout_ms"} {
+		if _, ok := minimal[key]; ok {
+			t.Fatalf("json output unexpectedly included %q: %s", key, omittedJSON)
+		}
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	logger.Info("llm embed request", "req", req)
+	logOut := logBuf.String()
+	for _, secret := range []string{"sk-or-embed-secret-token", "embed-header-secret", "sensitive customer query text"} {
+		if strings.Contains(logOut, secret) {
+			t.Fatalf("slog output leaked %q: %s", secret, logOut)
+		}
+	}
+
+	formatted := fmt.Sprintf("%v", req)
+	for _, secret := range []string{"sk-or-embed-secret-token", "embed-header-secret", "sensitive customer query text"} {
+		if strings.Contains(formatted, secret) {
+			t.Fatalf("fmt output leaked %q: %s", secret, formatted)
+		}
+	}
+
+	resp := EmbedResponse{
+		Vectors:   [][]float32{{0.1, -0.2}},
+		Usage:     TokenUsage{PromptTokens: 4, TotalTokens: 4},
+		LatencyMS: 42,
+		RawModel:  "openai/text-embedding-3-small",
+	}
+	respJSON, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("json.Marshal(EmbedResponse) error = %v", err)
+	}
+	var respDecoded map[string]any
+	if err := json.Unmarshal(respJSON, &respDecoded); err != nil {
+		t.Fatalf("json.Unmarshal(EmbedResponse) error = %v", err)
+	}
+	for _, key := range []string{"vectors", "usage", "latency_ms", "raw_model"} {
+		if _, ok := respDecoded[key]; !ok {
+			t.Fatalf("EmbedResponse json missing %q: %s", key, respJSON)
 		}
 	}
 }

@@ -17,12 +17,15 @@ import (
 	"go.laravel.com/laraveltest"
 
 	"app/bootstrap"
+	"app/database/migrations"
 	"app/models"
 )
 
 const (
-	aiExtendMigrationName = "2024_01_01_000140_extend_agents_inboxes_conversations_for_ai"
-	aiTablesMigrationName = "2024_01_01_000150_create_ai_tables"
+	aiExtendMigrationName        = "2024_01_01_000140_extend_agents_inboxes_conversations_for_ai"
+	aiTablesMigrationName        = "2024_01_01_000150_create_ai_tables"
+	knowledgeBaseMigrationName   = "2024_01_01_000170_create_knowledge_base_and_rag_tables"
+	compositeFKHeadMigrationName = "2024_01_01_000160_enforce_composite_tenant_foreign_keys"
 )
 
 func resolveAIMigrationsTestAdminURL(t *testing.T) string {
@@ -1172,4 +1175,570 @@ func TestAIMigrations(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ai_providers -> ai_models cascade check failed: %v", err)
 	}
+}
+
+func bootKnowledgeMigrationEphemeralApp(t *testing.T, dbURL string) *laraveltest.Client {
+	t.Helper()
+
+	return laraveltest.New(t, bootstrap.Options(), laraveltest.Env(map[string]string{
+		"APP_ENV":              "testing",
+		"APP_DEBUG":            "true",
+		"BCRYPT_ROUNDS":        "4",
+		"BROADCAST_CONNECTION": "discard",
+		"CACHE_STORE":          "memory",
+		"DATABASE_URL":         dbURL,
+		"DB_READ_HOSTS":        "",
+		"FEATURE_STORE":        "memory",
+		"INERTIA_SSR":          "false",
+		"MAIL_MAILER":          "log",
+		"OTEL_SDK_DISABLED":    "true",
+		"QUEUE_CONNECTION":     "sync",
+		"SEARCH_ENGINE":        "database",
+		"SESSION_DRIVER":       "memory",
+		"SMS_SENDER":           "log",
+		"WORKFLOW_STORE":       "memory",
+	}))
+}
+
+func assertKnowledgeBaseSchemaAndExtensionInheritance(t *testing.T, ctx context.Context) {
+	t.Helper()
+
+	extRow, err := db.SelectOne[struct {
+		ExtName   string `db:"extname"`
+		Namespace string `db:"nspname"`
+	}](ctx, `
+		SELECT e.extname, n.nspname
+		FROM pg_extension e
+		JOIN pg_namespace n ON n.oid = e.extnamespace
+		WHERE e.extname = 'vector'
+	`)
+	if err != nil {
+		t.Fatalf("query pgvector extension: %v", err)
+	}
+	if extRow.ExtName != "vector" || extRow.Namespace != "public" {
+		t.Fatalf("unexpected pgvector extension metadata: %+v", extRow)
+	}
+
+	type colMeta struct {
+		TableName     string  `db:"table_name"`
+		ColumnName    string  `db:"column_name"`
+		DataType      string  `db:"data_type"`
+		UdtName       string  `db:"udt_name"`
+		IsNullable    string  `db:"is_nullable"`
+		IsIdentity    string  `db:"is_identity"`
+		IsGenerated   string  `db:"is_generated"`
+		ColumnDefault *string `db:"column_default"`
+	}
+	rows, err := db.Select[colMeta](ctx, `
+		SELECT table_name, column_name, data_type, udt_name, is_nullable, is_identity, is_generated, column_default
+		FROM information_schema.columns
+		WHERE table_schema = 'public'
+		  AND table_name IN (
+			'knowledge_collections',
+			'knowledge_items',
+			'knowledge_chunks',
+			'ai_profile_knowledge_collections',
+			'ai_models',
+			'ai_turn_logs'
+		  )
+		ORDER BY table_name, ordinal_position
+	`)
+	if err != nil {
+		t.Fatalf("query knowledge migration columns: %v", err)
+	}
+	cols := make(map[string]colMeta, len(rows))
+	for _, r := range rows {
+		cols[r.TableName+"."+r.ColumnName] = r
+	}
+
+	if _, hasUpdatedAt := cols["knowledge_chunks.updated_at"]; hasUpdatedAt {
+		t.Fatal("knowledge_chunks must omit updated_at")
+	}
+	if _, hasUpdatedAt := cols["ai_turn_logs.updated_at"]; hasUpdatedAt {
+		t.Fatal("ai_turn_logs must omit updated_at")
+	}
+
+	expectedCols := []struct {
+		key             string
+		dataType        string
+		isNullable      string
+		isIdentity      string
+		isGenerated     string
+		defaultContains string
+	}{
+		{"knowledge_collections.id", "bigint", "NO", "YES", "NEVER", ""},
+		{"knowledge_collections.tenant_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"knowledge_collections.uuid", "uuid", "NO", "NO", "NEVER", ""},
+		{"knowledge_collections.name", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_collections.slug", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_collections.kind", "text", "NO", "NO", "NEVER", "business_snippets"},
+		{"knowledge_collections.visibility", "text", "NO", "NO", "NEVER", "ai_only"},
+		{"knowledge_collections.embedding_model_id", "bigint", "YES", "NO", "NEVER", ""},
+		{"knowledge_collections.is_active", "boolean", "NO", "NO", "NEVER", "true"},
+		{"knowledge_items.id", "bigint", "NO", "YES", "NEVER", ""},
+		{"knowledge_items.tenant_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.uuid", "uuid", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.collection_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.slug", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.title", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.content", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.injection_mode", "text", "NO", "NO", "NEVER", "on_demand"},
+		{"knowledge_items.priority", "integer", "NO", "NO", "NEVER", "100"},
+		{"knowledge_items.content_hash", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_items.index_status", "text", "NO", "NO", "NEVER", "pending"},
+		{"knowledge_items.last_error", "text", "YES", "NO", "NEVER", ""},
+		{"knowledge_items.is_active", "boolean", "NO", "NO", "NEVER", "true"},
+		{"knowledge_items.metadata", "jsonb", "NO", "NO", "NEVER", "{}"},
+		{"knowledge_chunks.id", "bigint", "NO", "YES", "NEVER", ""},
+		{"knowledge_chunks.tenant_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"knowledge_chunks.uuid", "uuid", "NO", "NO", "NEVER", ""},
+		{"knowledge_chunks.item_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"knowledge_chunks.chunk_index", "integer", "NO", "NO", "NEVER", ""},
+		{"knowledge_chunks.content", "text", "NO", "NO", "NEVER", ""},
+		{"knowledge_chunks.embedding", "USER-DEFINED", "NO", "NO", "NEVER", ""},
+		{"knowledge_chunks.tsv", "tsvector", "YES", "NO", "ALWAYS", ""},
+		{"knowledge_chunks.embedding_model", "text", "NO", "NO", "NEVER", ""},
+		{"ai_profile_knowledge_collections.id", "bigint", "NO", "YES", "NEVER", ""},
+		{"ai_profile_knowledge_collections.tenant_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"ai_profile_knowledge_collections.ai_profile_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"ai_profile_knowledge_collections.collection_id", "bigint", "NO", "NO", "NEVER", ""},
+		{"ai_profile_knowledge_collections.priority", "integer", "NO", "NO", "NEVER", "100"},
+		{"ai_profile_knowledge_collections.max_chunks", "integer", "NO", "NO", "NEVER", "4"},
+		{"ai_models.model_kind", "text", "NO", "NO", "NEVER", "chat"},
+		{"ai_models.embedding_dimensions", "integer", "YES", "NO", "NEVER", ""},
+		{"ai_turn_logs.embedding_prompt_tokens", "integer", "NO", "NO", "NEVER", "0"},
+		{"ai_turn_logs.embedding_latency_ms", "integer", "NO", "NO", "NEVER", "0"},
+		{"ai_turn_logs.retrieval_latency_ms", "integer", "NO", "NO", "NEVER", "0"},
+		{"ai_turn_logs.retrieval_mode", "text", "YES", "NO", "NEVER", ""},
+		{"ai_turn_logs.retrieved_chunks", "jsonb", "NO", "NO", "NEVER", "[]"},
+	}
+
+	for _, want := range expectedCols {
+		got, ok := cols[want.key]
+		if !ok {
+			t.Fatalf("missing column %s", want.key)
+		}
+		if got.DataType != want.dataType || got.IsNullable != want.isNullable ||
+			got.IsIdentity != want.isIdentity || got.IsGenerated != want.isGenerated {
+			t.Fatalf("column %s = %+v, want type=%s nullable=%s identity=%s generated=%s",
+				want.key, got, want.dataType, want.isNullable, want.isIdentity, want.isGenerated)
+		}
+		if want.defaultContains != "" {
+			if got.ColumnDefault == nil || !strings.Contains(*got.ColumnDefault, want.defaultContains) {
+				t.Fatalf("column %s default = %v, want substring %q", want.key, got.ColumnDefault, want.defaultContains)
+			}
+		}
+	}
+
+	embType, err := db.SelectOne[string](ctx, `
+		SELECT format_type(a.atttypid, a.atttypmod)
+		FROM pg_attribute a
+		WHERE a.attrelid = 'public.knowledge_chunks'::regclass AND a.attname = 'embedding'
+	`)
+	if err != nil || embType != "vector(1536)" {
+		t.Fatalf("knowledge_chunks.embedding type = %q (err=%v), want vector(1536)", embType, err)
+	}
+
+	genExpr, err := db.SelectOne[string](ctx, `
+		SELECT pg_get_expr(d.adbin, d.adrelid)
+		FROM pg_attrdef d
+		JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+		WHERE d.adrelid = 'public.knowledge_chunks'::regclass AND a.attname = 'tsv'
+	`)
+	if err != nil || !strings.Contains(genExpr, "to_tsvector('spanish'::regconfig, content)") {
+		t.Fatalf("knowledge_chunks.tsv generation expr = %q (err=%v)", genExpr, err)
+	}
+
+	checkRows, err := db.Select[struct {
+		TableName string `db:"table_name"`
+		ConName   string `db:"conname"`
+		ConDef    string `db:"condef"`
+	}](ctx, `
+		SELECT c.relname AS table_name, con.conname, pg_get_constraintdef(con.oid) AS condef
+		FROM pg_constraint con
+		JOIN pg_class c ON c.oid = con.conrelid
+		WHERE con.contype = 'c'
+		  AND c.relname IN (
+			'knowledge_collections',
+			'knowledge_items',
+			'knowledge_chunks',
+			'ai_profile_knowledge_collections',
+			'ai_models',
+			'ai_turn_logs'
+		  )
+	`)
+	if err != nil {
+		t.Fatalf("query knowledge check constraints: %v", err)
+	}
+	checks := make(map[string]string, len(checkRows))
+	for _, r := range checkRows {
+		checks[r.TableName+"."+r.ConName] = r.ConDef
+	}
+	expectedChecks := map[string][]string{
+		"knowledge_collections.knowledge_collections_kind_check":                             {"business_snippets"},
+		"knowledge_collections.knowledge_collections_visibility_check":                       {"ai_only"},
+		"knowledge_items.knowledge_items_injection_mode_check":                               {"always_include", "on_demand"},
+		"knowledge_items.knowledge_items_index_status_check":                                 {"pending", "ready", "failed"},
+		"knowledge_chunks.knowledge_chunks_chunk_index_check":                                {"chunk_index >= 0"},
+		"ai_profile_knowledge_collections.ai_profile_knowledge_collections_max_chunks_check": {"max_chunks >= 1", "max_chunks <= 20"},
+		"ai_models.ai_models_model_kind_check":                                               {"chat", "embedding"},
+		"ai_models.ai_models_embedding_dimensions_check":                                     {"4096"},
+		"ai_models.ai_models_kind_dimensions_check":                                          {"model_kind", "embedding_dimensions"},
+		"ai_turn_logs.ai_turn_logs_embedding_prompt_tokens_check":                            {"embedding_prompt_tokens >= 0"},
+		"ai_turn_logs.ai_turn_logs_embedding_latency_ms_check":                               {"embedding_latency_ms >= 0"},
+		"ai_turn_logs.ai_turn_logs_retrieval_latency_ms_check":                               {"retrieval_latency_ms >= 0"},
+		"ai_turn_logs.ai_turn_logs_retrieval_mode_check":                                     {"none", "always_only", "hybrid", "lexical_fallback"},
+	}
+	for key, tokens := range expectedChecks {
+		def, ok := checks[key]
+		if !ok {
+			t.Fatalf("missing check constraint %s (have: %v)", key, checks)
+		}
+		for _, tok := range tokens {
+			if !strings.Contains(def, tok) {
+				t.Fatalf("check constraint %s missing %q: %s", key, tok, def)
+			}
+		}
+	}
+
+	idxRows, err := db.Select[struct {
+		TableName string `db:"tablename"`
+		IndexName string `db:"indexname"`
+		IndexDef  string `db:"indexdef"`
+	}](ctx, `
+		SELECT tablename, indexname, indexdef
+		FROM pg_indexes
+		WHERE schemaname = 'public'
+		  AND tablename IN (
+			'knowledge_collections',
+			'knowledge_items',
+			'knowledge_chunks',
+			'ai_profile_knowledge_collections',
+			'ai_models'
+		  )
+	`)
+	if err != nil {
+		t.Fatalf("query knowledge indexes: %v", err)
+	}
+	idxByName := make(map[string]string, len(idxRows))
+	for _, r := range idxRows {
+		idxByName[r.IndexName] = r.IndexDef
+		if r.TableName == "knowledge_chunks" && strings.Contains(strings.ToLower(r.IndexDef), "hnsw") {
+			t.Fatalf("unexpected HNSW index on knowledge_chunks: %s (%s)", r.IndexName, r.IndexDef)
+		}
+	}
+	expectedIndexes := map[string]string{
+		"knowledge_collections_tenant_id_is_active_kind_index":           "(tenant_id, is_active, kind)",
+		"knowledge_items_tenant_collection_retrieval_index":              "(tenant_id, collection_id, is_active, injection_mode, index_status, priority)",
+		"knowledge_chunks_tenant_id_item_id_index":                       "(tenant_id, item_id)",
+		"knowledge_chunks_tsv_gin_index":                                 "USING gin (tsv)",
+		"ai_profile_knowledge_collections_tenant_profile_priority_index": "(tenant_id, ai_profile_id, priority)",
+		"ai_models_tenant_id_model_kind_is_active_index":                 "(tenant_id, model_kind, is_active)",
+	}
+	for name, substr := range expectedIndexes {
+		def, ok := idxByName[name]
+		if !ok {
+			t.Fatalf("missing index %s", name)
+		}
+		if !strings.Contains(def, substr) {
+			t.Fatalf("index %s definition %q missing %q", name, def, substr)
+		}
+	}
+
+	if err := assertAIRLSForced(ctx,
+		"knowledge_collections",
+		"knowledge_items",
+		"knowledge_chunks",
+		"ai_profile_knowledge_collections",
+	); err != nil {
+		t.Fatalf("knowledge FORCE RLS check failed: %v", err)
+	}
+
+	// Verify krm_app inherits pgvector types/operators and generated Spanish tsvector functions.
+	vecLit := makeKnowledgeZeroVectorLiteral()
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+			return fmt.Errorf("set local role krm_app: %w", err)
+		}
+		dist, err := db.SelectOne[float64](txCtx, "SELECT (?::vector(1536) <=> ?::vector(1536))::double precision", vecLit, vecLit)
+		if err != nil {
+			return fmt.Errorf("krm_app pgvector operator failed: %w", err)
+		}
+		if dist != 0 {
+			return fmt.Errorf("expected zero cosine distance, got %v", dist)
+		}
+		tsvMatch, err := db.SelectOne[bool](txCtx, "SELECT to_tsvector('spanish', 'Atendiendo envíos internacionales') @@ plainto_tsquery('spanish', 'atender envío')")
+		if err != nil || !tsvMatch {
+			return fmt.Errorf("krm_app spanish tsvector check failed (match=%t, err=%v)", tsvMatch, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("extension inheritance check under krm_app failed: %v", err)
+	}
+}
+
+func makeKnowledgeZeroVectorLiteral() string {
+	parts := make([]string, models.KnowledgeChunkEmbeddingDimensions)
+	for i := range parts {
+		parts[i] = "0"
+	}
+	parts[0] = "1"
+	return "[" + strings.Join(parts, ",") + "]"
+}
+
+func TestKnowledgeBaseMigrationFreshHeadAndExtensionGuards(t *testing.T) {
+	adminURL := resolveAIMigrationsTestAdminURL(t)
+
+	allMigrations, err := laravel.Migrations(bootstrap.Options())
+	if err != nil {
+		t.Fatalf("collect registered migrations: %v", err)
+	}
+
+	var knowledgeMigrationRun func(context.Context) error
+	for _, m := range migrations.All {
+		if m.Name == knowledgeBaseMigrationName {
+			knowledgeMigrationRun = m.Run
+			break
+		}
+	}
+	if knowledgeMigrationRun == nil {
+		t.Fatalf("migration %q not registered in migrations.All", knowledgeBaseMigrationName)
+	}
+
+	t.Run("fresh PostgreSQL database applies full migration head cleanly", func(t *testing.T) {
+		freshURL := createDisposableAIMigrationsDB(t, adminURL)
+		client := bootKnowledgeMigrationEphemeralApp(t, freshURL)
+		ctx := client.Context()
+
+		ran, err := (db.Migrator{DB: db.From(ctx), Migrations: allMigrations}).Migrate(ctx)
+		if err != nil {
+			t.Fatalf("migrate fresh DB: %v", err)
+		}
+		if ran == 0 {
+			t.Fatal("expected migrations to apply on fresh DB")
+		}
+
+		ranAgain, err := (db.Migrator{DB: db.From(ctx), Migrations: allMigrations}).Migrate(ctx)
+		if err != nil || ranAgain != 0 {
+			t.Fatalf("expected 0 pending migrations on re-run, got ran=%d err=%v", ranAgain, err)
+		}
+
+		assertKnowledgeBaseSchemaAndExtensionInheritance(t, ctx)
+	})
+
+	t.Run("existing 000160 head upgrades to 000170 and backfills existing AI rows", func(t *testing.T) {
+		headURL := createDisposableAIMigrationsDB(t, adminURL)
+		client := bootKnowledgeMigrationEphemeralApp(t, headURL)
+		ctx := client.Context()
+
+		var upToHead []db.Migration
+		var upToKnowledge []db.Migration
+		for _, m := range allMigrations {
+			if m.Name <= compositeFKHeadMigrationName {
+				upToHead = append(upToHead, m)
+			}
+			if m.Name <= knowledgeBaseMigrationName {
+				upToKnowledge = append(upToKnowledge, m)
+			}
+		}
+
+		if _, err := (db.Migrator{DB: db.From(ctx), Migrations: upToHead}).Migrate(ctx); err != nil {
+			t.Fatalf("migrate up to 000160 head: %v", err)
+		}
+
+		// Seed existing AI rows at 000160 before applying 000170.
+		if _, err := db.Exec(ctx, "ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY"); err != nil {
+			t.Fatalf("relax tenants force rls: %v", err)
+		}
+		tenantID, err := db.SelectOne[int64](ctx, `
+			INSERT INTO tenants (uuid, name, slug, brand_primary, brand_accent, is_active, created_at, updated_at)
+			VALUES (gen_random_uuid(), 'Head Upgrade Tenant', 'head-upgrade-tenant', '#111111', '#222222', TRUE, NOW(), NOW())
+			RETURNING id
+		`)
+		if err != nil {
+			t.Fatalf("insert head tenant: %v", err)
+		}
+		if _, err := db.Exec(ctx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); err != nil {
+			t.Fatalf("restore tenants force rls: %v", err)
+		}
+
+		var existingModelID, existingTurnLogID int64
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantID)); err != nil {
+				return err
+			}
+			provID, err := db.SelectOne[int64](txCtx, `
+				INSERT INTO ai_providers (tenant_id, uuid, name, base_url)
+				VALUES (?, gen_random_uuid(), 'Head Provider', 'https://openrouter.ai/api/v1')
+				RETURNING id
+			`, tenantID)
+			if err != nil {
+				return err
+			}
+			existingModelID, err = db.SelectOne[int64](txCtx, `
+				INSERT INTO ai_models (tenant_id, uuid, ai_provider_id, name, model_slug)
+				VALUES (?, gen_random_uuid(), ?, 'Head Chat Model', 'openai/gpt-4o-mini')
+				RETURNING id
+			`, tenantID, provID)
+			if err != nil {
+				return err
+			}
+			inboxID, err := db.SelectOne[int64](txCtx, `
+				INSERT INTO inboxes (tenant_id, uuid, name, channel, encrypted_config, webhook_secret, created_at, updated_at)
+				VALUES (?, gen_random_uuid(), 'Head Inbox', 'whatsapp', 'enc', 'sec', NOW(), NOW())
+				RETURNING id
+			`, tenantID)
+			if err != nil {
+				return err
+			}
+			contactID, err := db.SelectOne[int64](txCtx, `
+				INSERT INTO contacts (tenant_id, uuid, name, created_at, updated_at)
+				VALUES (?, gen_random_uuid(), 'Head Contact', NOW(), NOW())
+				RETURNING id
+			`, tenantID)
+			if err != nil {
+				return err
+			}
+			convID, err := db.SelectOne[int64](txCtx, `
+				INSERT INTO conversations (tenant_id, uuid, inbox_id, contact_id, created_at, updated_at)
+				VALUES (?, gen_random_uuid(), ?, ?, NOW(), NOW())
+				RETURNING id
+			`, tenantID, inboxID, contactID)
+			if err != nil {
+				return err
+			}
+			existingTurnLogID, err = db.SelectOne[int64](txCtx, `
+				INSERT INTO ai_turn_logs (tenant_id, uuid, conversation_id, outcome)
+				VALUES (?, gen_random_uuid(), ?, 'sent')
+				RETURNING id
+			`, tenantID, convID)
+			return err
+		}); err != nil {
+			t.Fatalf("seed pre-000170 AI rows: %v", err)
+		}
+
+		var applied []string
+		ran, err := (db.Migrator{
+			DB:         db.From(ctx),
+			Migrations: upToKnowledge,
+			Starting:   func(name string) { applied = append(applied, name) },
+		}).Migrate(ctx)
+		if err != nil {
+			t.Fatalf("apply 000170 on top of 000160: %v", err)
+		}
+		if ran != 1 || !slices.Equal(applied, []string{knowledgeBaseMigrationName}) {
+			t.Fatalf("applied = (ran=%d, names=%v), want (1, [%s])", ran, applied, knowledgeBaseMigrationName)
+		}
+
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantID)); err != nil {
+				return err
+			}
+			modelRow, err := db.SelectOne[struct {
+				ModelKind           string `db:"model_kind"`
+				EmbeddingDimensions *int   `db:"embedding_dimensions"`
+			}](txCtx, "SELECT model_kind, embedding_dimensions FROM ai_models WHERE id = ?", existingModelID)
+			if err != nil {
+				return err
+			}
+			if modelRow.ModelKind != "chat" || modelRow.EmbeddingDimensions != nil {
+				return fmt.Errorf("unexpected backfilled ai_model row: %+v", modelRow)
+			}
+
+			logRow, err := db.SelectOne[struct {
+				EmbeddingPromptTokens int     `db:"embedding_prompt_tokens"`
+				EmbeddingLatencyMS    int     `db:"embedding_latency_ms"`
+				RetrievalLatencyMS    int     `db:"retrieval_latency_ms"`
+				RetrievalMode         *string `db:"retrieval_mode"`
+				RetrievedChunks       string  `db:"retrieved_chunks"`
+			}](txCtx, `
+				SELECT embedding_prompt_tokens, embedding_latency_ms, retrieval_latency_ms, retrieval_mode, retrieved_chunks::text AS retrieved_chunks
+				FROM ai_turn_logs
+				WHERE id = ?
+			`, existingTurnLogID)
+			if err != nil {
+				return err
+			}
+			if logRow.EmbeddingPromptTokens != 0 || logRow.EmbeddingLatencyMS != 0 ||
+				logRow.RetrievalLatencyMS != 0 || logRow.RetrievalMode != nil ||
+				logRow.RetrievedChunks != "[]" {
+				return fmt.Errorf("unexpected backfilled ai_turn_logs row: %+v", logRow)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("verify backfilled 000160 rows: %v", err)
+		}
+
+		assertKnowledgeBaseSchemaAndExtensionInheritance(t, ctx)
+	})
+
+	t.Run("extension-guard paths: privileged, preinstalled, and unprivileged missing", func(t *testing.T) {
+		guardURL := createDisposableAIMigrationsDB(t, adminURL)
+		client := bootKnowledgeMigrationEphemeralApp(t, guardURL)
+		ctx := client.Context()
+
+		var upToHead []db.Migration
+		var upToKnowledge []db.Migration
+		for _, m := range allMigrations {
+			if m.Name <= compositeFKHeadMigrationName {
+				upToHead = append(upToHead, m)
+			}
+			if m.Name <= knowledgeBaseMigrationName {
+				upToKnowledge = append(upToKnowledge, m)
+			}
+		}
+		if _, err := (db.Migrator{DB: db.From(ctx), Migrations: upToHead}).Migrate(ctx); err != nil {
+			t.Fatalf("migrate up to 000160: %v", err)
+		}
+
+		// Drop vector extension so the unprivileged and privileged guard branches execute from a clean state.
+		if _, err := db.Exec(ctx, "DROP EXTENSION IF EXISTS vector CASCADE"); err != nil {
+			t.Fatalf("drop vector extension: %v", err)
+		}
+
+		// 1. Unprivileged path without preinstalled vector extension must fail clearly at statement 0.
+		unprivErr := db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+				return err
+			}
+			return knowledgeMigrationRun(txCtx)
+		})
+		if unprivErr == nil {
+			t.Fatal("expected unprivileged migration run without pgvector extension to fail")
+		}
+		if !strings.Contains(unprivErr.Error(), `pgvector extension "vector" is not installed`) {
+			t.Fatalf("expected explicit pgvector guard error for unprivileged role, got: %v", unprivErr)
+		}
+
+		// 2. Privileged path installs vector extension and completes 000170 cleanly.
+		ran, err := (db.Migrator{DB: db.From(ctx), Migrations: upToKnowledge}).Migrate(ctx)
+		if err != nil {
+			t.Fatalf("privileged migration run failed: %v", err)
+		}
+		if ran != 1 {
+			t.Fatalf("expected 1 migration applied on privileged path, got %d", ran)
+		}
+		assertKnowledgeBaseSchemaAndExtensionInheritance(t, ctx)
+
+		// 3. Preinstalled path: under unprivileged role krm_app, the extension guard DO block passes without error.
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SET LOCAL ROLE krm_app"); err != nil {
+				return err
+			}
+			_, err := db.Exec(txCtx, `DO $$
+			BEGIN
+				IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+					IF current_setting('is_superuser') = 'on' THEN
+						CREATE EXTENSION IF NOT EXISTS vector;
+					ELSE
+						RAISE EXCEPTION 'pgvector extension "vector" is not installed';
+					END IF;
+				END IF;
+			END
+			$$;`)
+			return err
+		}); err != nil {
+			t.Fatalf("preinstalled extension guard under unprivileged krm_app failed: %v", err)
+		}
+	})
 }

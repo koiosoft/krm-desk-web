@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"go.laravel.com/db"
 
 	"app/models"
 )
@@ -44,6 +47,22 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 	for _, invalid := range []int{-1, 2, 3, 10} {
 		if models.IsValidAITurnLogRetryCount(invalid) {
 			t.Fatalf("expected IsValidAITurnLogRetryCount(%d)=false", invalid)
+		}
+	}
+
+	for _, mode := range []string{
+		models.AITurnLogRetrievalModeNone,
+		models.AITurnLogRetrievalModeAlwaysOnly,
+		models.AITurnLogRetrievalModeHybrid,
+		models.AITurnLogRetrievalModeLexicalFallback,
+	} {
+		if !models.IsValidAITurnLogRetrievalMode(mode) {
+			t.Fatalf("expected IsValidAITurnLogRetrievalMode(%q)=true", mode)
+		}
+	}
+	for _, invalid := range []string{"", "vector_only", "HYBRID"} {
+		if models.IsValidAITurnLogRetrievalMode(invalid) {
+			t.Fatalf("expected IsValidAITurnLogRetrievalMode(%q)=false", invalid)
 		}
 	}
 
@@ -498,22 +517,35 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 		DecisionPromptTokens:     &dPrompt,
 		DecisionCompletionTokens: &dComp,
 		TotalTokens:              &totalTok,
+		EmbeddingPromptTokens:    19,
 		PrimaryLatencyMS:         &pLat,
 		DecisionLatencyMS:        &dLat,
 		TotalLatencyMS:           &totalLat,
+		EmbeddingLatencyMS:       45,
+		RetrievalLatencyMS:       62,
 		PrimaryCreditTier:        &primaryTier,
 		DecisionCreditTier:       &decisionTier,
-		Reason:                   &reason,
-		LastError:                &rawTurnErr,
-		CreatedAt:                now,
-		Tenant:                   &tenant,
-		Conversation:             &conv,
-		TriggerMessage:           &triggerMsg,
-		ResponseMessage:          &responseMsg,
-		Agent:                    &agent,
-		AIProfile:                &profile,
-		PrimaryModel:             &primaryModel,
-		DecisionModel:            &decisionModel,
+		RetrievalMode:            ptrString(models.AITurnLogRetrievalModeHybrid),
+		RetrievedChunks: db.NewJSON([]models.AITurnLogRetrievedChunk{
+			{
+				ItemUUID:       "019442a0-7f5b-7c10-9a2e-000000000701",
+				CollectionUUID: "019442a0-7f5b-7c10-9a2e-000000000601",
+				ChunkIndex:     2,
+				Source:         "hybrid",
+				Score:          0.934,
+			},
+		}),
+		Reason:          &reason,
+		LastError:       &rawTurnErr,
+		CreatedAt:       now,
+		Tenant:          &tenant,
+		Conversation:    &conv,
+		TriggerMessage:  &triggerMsg,
+		ResponseMessage: &responseMsg,
+		Agent:           &agent,
+		AIProfile:       &profile,
+		PrimaryModel:    &primaryModel,
+		DecisionModel:   &decisionModel,
 	}
 
 	rawV1, err := json.Marshal(turnLog)
@@ -574,11 +606,16 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 			"decision_prompt_tokens",
 			"decision_completion_tokens",
 			"total_tokens",
+			"embedding_prompt_tokens",
 			"primary_latency_ms",
 			"decision_latency_ms",
 			"total_latency_ms",
+			"embedding_latency_ms",
+			"retrieval_latency_ms",
 			"primary_credit_tier",
 			"decision_credit_tier",
+			"retrieval_mode",
+			"retrieved_chunks",
 			"reason",
 			"created_at",
 		} {
@@ -586,6 +623,38 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 				t.Fatalf("%s serialization missing key %q: %s", name, expectedKey, s)
 			}
 		}
+
+		chunks, ok := decoded["retrieved_chunks"].([]any)
+		if !ok || len(chunks) != 1 {
+			t.Fatalf("%s expected 1 retrieved_chunks entry, got %#v", name, decoded["retrieved_chunks"])
+		}
+		chunkMap, ok := chunks[0].(map[string]any)
+		if !ok || len(chunkMap) != 5 {
+			t.Fatalf("%s retrieved_chunks entry must contain exactly 5 keys, got %#v", name, chunks[0])
+		}
+		for _, expectedChunkKey := range []string{"item_uuid", "collection_uuid", "chunk_index", "source", "score"} {
+			if _, exists := chunkMap[expectedChunkKey]; !exists {
+				t.Fatalf("%s retrieved_chunks entry missing %q: %#v", name, expectedChunkKey, chunkMap)
+			}
+		}
+	}
+
+	emptyTurnLog := models.AITurnLog{
+		UUID:      "019442a0-7f5b-7c10-9a2e-000000000901",
+		Outcome:   models.AITurnLogOutcomeSkippedPreturn,
+		CreatedAt: now,
+	}
+	emptyRaw, err := jsonv2.Marshal(emptyTurnLog)
+	if err != nil {
+		t.Fatalf("jsonv2.Marshal(emptyTurnLog) error = %v", err)
+	}
+	var decodedEmpty map[string]any
+	if err := json.Unmarshal(emptyRaw, &decodedEmpty); err != nil {
+		t.Fatalf("json.Unmarshal(emptyTurnLog) error = %v", err)
+	}
+	emptyChunks, ok := decodedEmpty["retrieved_chunks"].([]any)
+	if !ok || len(emptyChunks) != 0 {
+		t.Fatalf("expected empty retrieved_chunks array [], got %#v", decodedEmpty["retrieved_chunks"])
 	}
 
 	var textBuf, jsonBuf bytes.Buffer
@@ -620,4 +689,58 @@ func TestAITurnLogHelpersSanitizationAndSerialization(t *testing.T) {
 			}
 		}
 	}
+	if !strings.Contains(jsonBuf.String(), `"retrieval_mode":"hybrid"`) ||
+		!strings.Contains(jsonBuf.String(), `"embedding_prompt_tokens":19`) ||
+		!strings.Contains(jsonBuf.String(), `"retrieved_chunk_count":1`) {
+		t.Fatalf("slog json missing RAG telemetry attributes: %s", jsonBuf.String())
+	}
+}
+
+func TestAITurnLogImmutableHooksAndCreatingValidation(t *testing.T) {
+	ctx := newAIModelsTestClient(t).Context()
+
+	entry := models.AITurnLog{
+		Outcome:               models.AITurnLogOutcomeSent,
+		RetryCount:            models.AITurnLogRetryNone,
+		EmbeddingPromptTokens: 10,
+		EmbeddingLatencyMS:    20,
+		RetrievalLatencyMS:    30,
+		RetrievalMode:         ptrString(models.AITurnLogRetrievalModeHybrid),
+	}
+	if err := entry.Creating(ctx); err != nil {
+		t.Fatalf("AITurnLog.Creating() error = %v", err)
+	}
+	if strings.TrimSpace(entry.UUID) == "" {
+		t.Fatal("expected AITurnLog.Creating() to populate UUID")
+	}
+	if entry.CreatedAt.IsZero() {
+		t.Fatal("expected AITurnLog.Creating() to populate CreatedAt")
+	}
+
+	if err := entry.Updating(ctx, db.Values{"outcome": models.AITurnLogOutcomeError}); !errors.Is(err, models.ErrAITurnLogImmutable) {
+		t.Fatalf("AITurnLog.Updating() error = %v, want ErrAITurnLogImmutable", err)
+	}
+	if err := entry.Deleting(ctx); !errors.Is(err, models.ErrAITurnLogImmutable) {
+		t.Fatalf("AITurnLog.Deleting() error = %v, want ErrAITurnLogImmutable", err)
+	}
+
+	badTelemetry := models.AITurnLog{
+		Outcome:               models.AITurnLogOutcomeSent,
+		EmbeddingPromptTokens: -1,
+	}
+	if err := badTelemetry.Creating(ctx); !errors.Is(err, models.ErrInvalidAITurnLogTelemetry) {
+		t.Fatalf("negative embedding_prompt_tokens err = %v, want ErrInvalidAITurnLogTelemetry", err)
+	}
+
+	badMode := models.AITurnLog{
+		Outcome:       models.AITurnLogOutcomeSent,
+		RetrievalMode: ptrString("vector_only"),
+	}
+	if err := badMode.Creating(ctx); !errors.Is(err, models.ErrInvalidAITurnLogRetrievalMode) {
+		t.Fatalf("invalid retrieval_mode err = %v, want ErrInvalidAITurnLogRetrievalMode", err)
+	}
+}
+
+func ptrString(v string) *string {
+	return &v
 }

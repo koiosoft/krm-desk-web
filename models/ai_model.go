@@ -14,25 +14,33 @@ import (
 const (
 	AIModelCreditTier1x = "1x"
 	AIModelCreditTier5x = "5x"
+
+	AIModelKindChat      = "chat"
+	AIModelKindEmbedding = "embedding"
+
+	AIModelMinEmbeddingDimensions = 1
+	AIModelMaxEmbeddingDimensions = 4096
 )
 
 type AIModel struct {
 	model.Model
 
-	ID                 int64     `json:"-" db:"id"`
-	TenantID           int64     `json:"-" db:"tenant_id"`
-	UUID               string    `json:"uuid" db:"uuid"`
-	AIProviderID       int64     `json:"-" db:"ai_provider_id"`
-	Name               string    `json:"name" db:"name"`
-	ModelSlug          string    `json:"model_slug" db:"model_slug"`
-	SupportsVision     bool      `json:"supports_vision" db:"supports_vision,default"`
-	CreditTier         string    `json:"credit_tier" db:"credit_tier,default"`
-	DefaultTemperature *float64  `json:"default_temperature" db:"default_temperature"`
-	DefaultMaxTokens   *int      `json:"default_max_tokens" db:"default_max_tokens"`
-	TimeoutMS          *int      `json:"timeout_ms" db:"timeout_ms"`
-	IsActive           bool      `json:"is_active" db:"is_active,default"`
-	CreatedAt          time.Time `json:"created_at" db:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at" db:"updated_at"`
+	ID                  int64     `json:"-" db:"id"`
+	TenantID            int64     `json:"-" db:"tenant_id"`
+	UUID                string    `json:"uuid" db:"uuid"`
+	AIProviderID        int64     `json:"-" db:"ai_provider_id"`
+	Name                string    `json:"name" db:"name"`
+	ModelSlug           string    `json:"model_slug" db:"model_slug"`
+	ModelKind           string    `json:"model_kind" db:"model_kind,default"`
+	EmbeddingDimensions *int      `json:"embedding_dimensions" db:"embedding_dimensions"`
+	SupportsVision      bool      `json:"supports_vision" db:"supports_vision,default"`
+	CreditTier          string    `json:"credit_tier" db:"credit_tier,default"`
+	DefaultTemperature  *float64  `json:"default_temperature" db:"default_temperature"`
+	DefaultMaxTokens    *int      `json:"default_max_tokens" db:"default_max_tokens"`
+	TimeoutMS           *int      `json:"timeout_ms" db:"timeout_ms"`
+	IsActive            bool      `json:"is_active" db:"is_active,default"`
+	CreatedAt           time.Time `json:"created_at" db:"created_at"`
+	UpdatedAt           time.Time `json:"updated_at" db:"updated_at"`
 
 	Tenant   *Tenant     `json:"tenant,omitzero" model:"belongs_to"`
 	Provider *AIProvider `json:"provider,omitzero" model:"belongs_to,foreign_key=ai_provider_id"`
@@ -59,6 +67,16 @@ func IsValidAIModelCreditTier(tier string) bool {
 	return tier == AIModelCreditTier1x || tier == AIModelCreditTier5x
 }
 
+// IsValidAIModelKind reports whether kind is a supported AI model kind.
+func IsValidAIModelKind(kind string) bool {
+	return kind == AIModelKindChat || kind == AIModelKindEmbedding
+}
+
+// IsValidAIModelEmbeddingDimensions reports whether dimensions is within the allowed embedding range (1..4096).
+func IsValidAIModelEmbeddingDimensions(dimensions int) bool {
+	return dimensions >= AIModelMinEmbeddingDimensions && dimensions <= AIModelMaxEmbeddingDimensions
+}
+
 // ProviderQuery returns a tenant-scoped model query for this model's provider.
 func (m AIModel) ProviderQuery() *model.Builder[AIProvider] {
 	return model.Query[AIProvider]().
@@ -83,6 +101,13 @@ func AIModelsForProvider(tenantID, providerID int64) func(*model.Builder[AIModel
 // ActiveAIModels scopes a model query to active AI models.
 func ActiveAIModels(q *model.Builder[AIModel]) *model.Builder[AIModel] {
 	return q.WhereEq("is_active", true)
+}
+
+// AIModelsWithKind scopes a model query to AI models matching kind.
+func AIModelsWithKind(kind string) func(*model.Builder[AIModel]) *model.Builder[AIModel] {
+	return func(q *model.Builder[AIModel]) *model.Builder[AIModel] {
+		return q.WhereEq("model_kind", kind)
+	}
 }
 
 // AIModelsWithTenantProvider scopes an AIModel query to tenantID and eager-loads
@@ -118,9 +143,13 @@ func (m AIModel) LogValue() slog.Value {
 		slog.String("uuid", m.UUID),
 		slog.String("name", m.Name),
 		slog.String("model_slug", m.ModelSlug),
+		slog.String("model_kind", m.ModelKind),
 		slog.Bool("supports_vision", m.SupportsVision),
 		slog.String("credit_tier", m.CreditTier),
 		slog.Bool("is_active", m.IsActive),
+	}
+	if m.EmbeddingDimensions != nil {
+		attrs = append(attrs, slog.Int("embedding_dimensions", *m.EmbeddingDimensions))
 	}
 	if m.Provider != nil {
 		attrs = append(attrs, slog.Any("provider", *m.Provider))

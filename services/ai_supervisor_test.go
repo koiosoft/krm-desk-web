@@ -1080,3 +1080,192 @@ func TestParseJEVVerdictStrictKeyMatching(t *testing.T) {
 		})
 	}
 }
+
+func TestSuperviseTurnForwardsKnowledgeToRetryWithoutCallingEmbeddings(t *testing.T) {
+	appKey := crypt.GenerateKey(crypt.AES256CBC)
+	client := newAIGenerationKeyTestClient(t, appKey)
+	ctx := client.Context()
+
+	var (
+		embeddingsCalls  atomic.Int32
+		decisionCalls    atomic.Int32
+		primaryRetryReq  string
+		decisionPrompts  []string
+		decisionContents = []string{
+			`{"verdict":"RETRY","reason":"Include the shipping cutoff from business facts.","fused_message":null,"retry_feedback":"Mention the 3pm cutoff."}`,
+			`{"verdict":"APPROVE","reason":"Accurately cites shipping cutoff.","fused_message":null,"retry_feedback":null}`,
+		}
+	)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/embeddings") {
+			embeddingsCalls.Add(1)
+			http.Error(w, "embeddings must not be called during supervision", http.StatusInternalServerError)
+			return
+		}
+
+		body, _ := io.ReadAll(r.Body)
+		var payload struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+			ResponseFormat any `json:"response_format"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			t.Fatalf("unmarshal request: %v", err)
+		}
+
+		systemContent := ""
+		if len(payload.Messages) > 0 && payload.Messages[0].Role == "system" {
+			systemContent = payload.Messages[0].Content
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		if payload.ResponseFormat != nil {
+			idx := int(decisionCalls.Add(1)) - 1
+			decisionPrompts = append(decisionPrompts, systemContent)
+			respJSON, _ := json.Marshal(map[string]any{
+				"model": "openai/gpt-4o-mini",
+				"choices": []map[string]any{
+					{
+						"finish_reason": "stop",
+						"message": map[string]any{
+							"role":    "assistant",
+							"content": decisionContents[idx],
+						},
+					},
+				},
+				"usage": map[string]any{"prompt_tokens": 30, "completion_tokens": 12, "total_tokens": 42},
+			})
+			_, _ = w.Write(respJSON)
+			return
+		}
+
+		primaryRetryReq = systemContent
+		respJSON, _ := json.Marshal(map[string]any{
+			"model": "anthropic/claude-3.5-sonnet",
+			"choices": []map[string]any{
+				{
+					"finish_reason": "stop",
+					"message": map[string]any{
+						"role":    "assistant",
+						"content": "Orders placed before 3pm CST ship same day.",
+					},
+				},
+			},
+			"usage": map[string]any{"prompt_tokens": 70, "completion_tokens": 18, "total_tokens": 88},
+		})
+		_, _ = w.Write(respJSON)
+	}))
+	defer srv.Close()
+
+	reg := llm.NewRegistry()
+	if err := reg.Register(llm.NewOpenAICompatibleDriver(
+		srv.Client(),
+		llm.WithDestinationOptions(llm.WithTestServerURL(srv.URL)),
+	)); err != nil {
+		t.Fatalf("reg.Register: %v", err)
+	}
+
+	snap := buildSupervisorTestSnapshot(true, models.AIProfileJEVFallbackActionHandoffHuman)
+	snap.PrimaryModel.Provider.BaseURL = srv.URL + "/v1"
+	snap.DecisionModel.Provider.BaseURL = srv.URL + "/v1"
+
+	knowledge := &services.KnowledgeRetrievalResult{
+		RetrievalMode: services.RetrievalModeHybrid,
+		AlwaysInclude: []services.RetrievedSnippet{
+			{
+				ItemUUID:       str.UUID7(),
+				CollectionUUID: str.UUID7(),
+				Title:          "Shipping Cutoff",
+				Content:        "Orders placed before 3pm CST ship same day.",
+				Priority:       1,
+				Source:         services.RetrievalSourceAlwaysInclude,
+			},
+		},
+		OnDemand: []services.RetrievedChunk{
+			{
+				ChunkUUID:      str.UUID7(),
+				ItemUUID:       str.UUID7(),
+				CollectionUUID: str.UUID7(),
+				ChunkIndex:     0,
+				Title:          "Express Carriers",
+				Content:        "DHL and FedEx express options are available.",
+				Priority:       2,
+				Score:          0.88,
+				Source:         services.RetrievalSourceHybrid,
+			},
+		},
+	}
+
+	turnIn := services.JEVTurnInput{
+		Snapshot: snap,
+		InitialGeneration: services.PrimaryGenerationResult{
+			PrimaryModelID:    snap.PrimaryModel.ID,
+			PrimaryCreditTier: snap.PrimaryModel.CreditTier,
+			Content:           "Your order will ship soon.",
+			Usage:             llm.TokenUsage{PromptTokens: 60, CompletionTokens: 15, TotalTokens: 75},
+			LatencyMS:         80,
+			RetryCount:        0,
+		},
+		Knowledge: knowledge,
+		Registry:  reg,
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	logger.Info("jev_turn_input", "input", turnIn)
+	formatted := fmt.Sprintf("%v", turnIn)
+	for _, sensitive := range []string{"Orders placed before 3pm CST", "DHL and FedEx express", "Shipping Cutoff"} {
+		if strings.Contains(logBuf.String(), sensitive) || strings.Contains(formatted, sensitive) {
+			t.Fatalf("JEVTurnInput logging/formatting leaked knowledge content %q", sensitive)
+		}
+	}
+
+	res, err := services.SuperviseTurn(ctx, turnIn)
+	if err != nil {
+		t.Fatalf("SuperviseTurn: %v", err)
+	}
+
+	if embeddingsCalls.Load() != 0 {
+		t.Fatalf("embeddingsCalls = %d, want 0 during supervision", embeddingsCalls.Load())
+	}
+	if decisionCalls.Load() != 2 {
+		t.Fatalf("decisionCalls = %d, want 2", decisionCalls.Load())
+	}
+	if res.Action != services.SupervisorActionSendGenerated ||
+		res.ResponseText != "Orders placed before 3pm CST ship same day." ||
+		res.RegenerationCount != 1 ||
+		res.RetryCount != 1 {
+		t.Fatalf("unexpected SuperviseTurn result: %+v", res)
+	}
+
+	// Retry primary generation must receive the forwarded knowledge reference_data block + retry feedback.
+	for _, want := range []string{
+		"Be polite and concise.",
+		"Guardrails:\n{\"allow_refunds\":false}",
+		"<reference_data>",
+		"<core_business_facts>",
+		"[Shipping Cutoff]\nOrders placed before 3pm CST ship same day.",
+		"<relevant_snippets>",
+		"[Express Carriers]\nDHL and FedEx express options are available.",
+		"Supervisor Retry Feedback:\nMention the 3pm cutoff.",
+	} {
+		if !strings.Contains(primaryRetryReq, want) {
+			t.Fatalf("retry primary system prompt missing %q:\n%s", want, primaryRetryReq)
+		}
+	}
+
+	// JEV supervisor must preserve system_prompt, guardrails, and jev_rules as sole behavior/scoring sources.
+	for i, dp := range decisionPrompts {
+		if !strings.Contains(dp, "Primary System Prompt:\nBe polite and concise.") ||
+			!strings.Contains(dp, "Primary Guardrails:\n{\"allow_refunds\":false}") ||
+			!strings.Contains(dp, "JEV Rules:\nNever promise unapproved refunds. Escalate billing disputes.") {
+			t.Fatalf("decision prompt %d missing core scoring sources:\n%s", i, dp)
+		}
+		if strings.Contains(dp, "<reference_data>") {
+			t.Fatalf("decision prompt %d should not inject reference_data:\n%s", i, dp)
+		}
+	}
+}

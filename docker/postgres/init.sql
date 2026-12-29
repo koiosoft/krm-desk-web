@@ -1,12 +1,17 @@
 -- PostgreSQL initialization script for KRM-Desk.
--- Idempotent and cloud-portable (compatible with local Docker Postgres 16+,
+-- Idempotent and cloud-portable (compatible with local Docker PostgreSQL 18+,
 -- AWS RDS, DigitalOcean Managed PostgreSQL, and Neon).
 
 -- 1. Extensions
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS vector;
 
--- 2. Roles (DO blocks checking pg_roles; CREATE ROLE IF NOT EXISTS is unsupported in PG 16)
+\connect template1
+CREATE EXTENSION IF NOT EXISTS vector;
+\connect krm_desk
+
+-- 2. Roles (DO blocks checking pg_roles; CREATE ROLE IF NOT EXISTS is unsupported in PG 18)
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'krm_migrator') THEN

@@ -773,3 +773,165 @@ func TestAIRLSCrossTenantCompositeForeignKeys(t *testing.T) {
 		return nil
 	})
 }
+
+func TestKnowledgeAndTenantCatalogRLSInvariants(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	all19TenantTables := []string{
+		"tenants",
+		"tenant_users",
+		"contacts",
+		"visitors",
+		"contact_notes",
+		"agents",
+		"inboxes",
+		"conversations",
+		"messages",
+		"attachments",
+		"ai_providers",
+		"ai_models",
+		"ai_profiles",
+		"agent_ai_configs",
+		"ai_turn_logs",
+		"knowledge_collections",
+		"knowledge_items",
+		"knowledge_chunks",
+		"ai_profile_knowledge_collections",
+	}
+	if len(all19TenantTables) != 19 {
+		t.Fatalf("expected 19 tenant tables, got %d", len(all19TenantTables))
+	}
+
+	// 1. Assert 19/19 tenant tables have ENABLE and FORCE RLS.
+	forcedCount := 0
+	for _, table := range all19TenantTables {
+		rls, err := db.SelectOne[struct {
+			RelRowSecurity      bool `db:"relrowsecurity"`
+			RelForceRowSecurity bool `db:"relforcerowsecurity"`
+		}](ctx, `
+			SELECT relrowsecurity, relforcerowsecurity
+			FROM pg_class
+			WHERE oid = ('public.' || ?)::regclass
+		`, table)
+		if err != nil {
+			t.Fatalf("query pg_class RLS flags for %s: %v", table, err)
+		}
+		if !rls.RelRowSecurity || !rls.RelForceRowSecurity {
+			t.Fatalf("table %s missing ENABLE/FORCE RLS: %+v", table, rls)
+		}
+		forcedCount++
+	}
+	if forcedCount != 19 {
+		t.Fatalf("verified ENABLE/FORCE RLS on %d tables, want 19", forcedCount)
+	}
+
+	// 2. Assert four explicit RLS policies exist on every new knowledge table.
+	newKnowledgeTables := []string{
+		"knowledge_collections",
+		"knowledge_items",
+		"knowledge_chunks",
+		"ai_profile_knowledge_collections",
+	}
+	for _, table := range newKnowledgeTables {
+		policies, err := db.Select[struct {
+			PolicyName string  `db:"policyname"`
+			Cmd        string  `db:"cmd"`
+			Qual       *string `db:"qual"`
+			WithCheck  *string `db:"with_check"`
+		}](ctx, `
+			SELECT policyname, cmd, qual, with_check
+			FROM pg_policies
+			WHERE schemaname = 'public' AND tablename = ?
+		`, table)
+		if err != nil {
+			t.Fatalf("query pg_policies for %s: %v", table, err)
+		}
+		if len(policies) != 4 {
+			t.Fatalf("expected 4 explicit policies on %s, got %d (%+v)", table, len(policies), policies)
+		}
+
+		byCmd := make(map[string]struct {
+			name      string
+			qual      *string
+			withCheck *string
+		}, 4)
+		for _, p := range policies {
+			byCmd[p.Cmd] = struct {
+				name      string
+				qual      *string
+				withCheck *string
+			}{p.PolicyName, p.Qual, p.WithCheck}
+		}
+
+		expectedNames := map[string]string{
+			"SELECT": table + "_select_tenant",
+			"INSERT": table + "_insert_tenant",
+			"UPDATE": table + "_update_tenant",
+			"DELETE": table + "_delete_tenant",
+		}
+		for cmd, wantName := range expectedNames {
+			got, ok := byCmd[cmd]
+			if !ok {
+				t.Fatalf("%s missing %s policy", table, cmd)
+			}
+			if got.name != wantName {
+				t.Fatalf("%s %s policy name = %q, want %q", table, cmd, got.name, wantName)
+			}
+			switch cmd {
+			case "SELECT", "DELETE":
+				if got.qual == nil || !strings.Contains(*got.qual, "app.current_tenant_id") {
+					t.Fatalf("%s.%s missing app.current_tenant_id USING expr: %+v", table, cmd, got.qual)
+				}
+			case "INSERT":
+				if got.withCheck == nil || !strings.Contains(*got.withCheck, "app.current_tenant_id") {
+					t.Fatalf("%s.%s missing app.current_tenant_id WITH CHECK expr: %+v", table, cmd, got.withCheck)
+				}
+			case "UPDATE":
+				if got.qual == nil || !strings.Contains(*got.qual, "app.current_tenant_id") ||
+					got.withCheck == nil || !strings.Contains(*got.withCheck, "app.current_tenant_id") {
+					t.Fatalf("%s.UPDATE missing app.current_tenant_id USING/WITH CHECK: %+v", table, got)
+				}
+			}
+		}
+	}
+
+	// 3. Assert krm_app retains all four false privilege flags and has no CREATE in public.
+	roleFlags, err := db.SelectOne[struct {
+		RolSuper      bool `db:"rolsuper"`
+		RolCreateDB   bool `db:"rolcreatedb"`
+		RolCreateRole bool `db:"rolcreaterole"`
+		RolBypassRLS  bool `db:"rolbypassrls"`
+		CanCreatePub  bool `db:"can_create_public"`
+	}](ctx, `
+		SELECT
+			rolsuper,
+			rolcreatedb,
+			rolcreaterole,
+			rolbypassrls,
+			has_schema_privilege('krm_app', 'public', 'CREATE') AS can_create_public
+		FROM pg_roles
+		WHERE rolname = 'krm_app'
+	`)
+	if err != nil {
+		t.Fatalf("query krm_app role privileges: %v", err)
+	}
+	if roleFlags.RolSuper || roleFlags.RolCreateDB || roleFlags.RolCreateRole || roleFlags.RolBypassRLS || roleFlags.CanCreatePub {
+		t.Fatalf("krm_app violates least-privilege invariants: %+v", roleFlags)
+	}
+
+	// 4. Assert public contains no SECURITY DEFINER functions.
+	secDefFuncs, err := db.Select[string](ctx, `
+		SELECT p.proname
+		FROM pg_proc p
+		JOIN pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = 'public'
+		  AND p.prosecdef = TRUE
+	`)
+	if err != nil {
+		t.Fatalf("query public SECURITY DEFINER functions: %v", err)
+	}
+	if len(secDefFuncs) != 0 {
+		t.Fatalf("expected 0 SECURITY DEFINER functions in public, got %v", secDefFuncs)
+	}
+}

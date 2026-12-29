@@ -175,16 +175,19 @@ func TestAIProviderSerializationRedactsEncryptedAPIKeyAcrossAllChannels(t *testi
 	}
 
 	// 3. Logging serialization (slog text, slog json, fmt verbs) and AIModel with loaded Provider.
+	dims := 1536
 	aiModel := models.AIModel{
-		ID:           50,
-		TenantID:     202,
-		UUID:         "019442a0-7f5b-7c10-9a2e-001122339999",
-		AIProviderID: 101,
-		Name:         "Claude Sonnet",
-		ModelSlug:    "anthropic/claude-sonnet-4",
-		CreditTier:   models.AIModelCreditTier5x,
-		IsActive:     true,
-		Provider:     &provider,
+		ID:                  50,
+		TenantID:            202,
+		UUID:                "019442a0-7f5b-7c10-9a2e-001122339999",
+		AIProviderID:        101,
+		Name:                "Text Embedding 3 Small",
+		ModelSlug:           "openai/text-embedding-3-small",
+		ModelKind:           models.AIModelKindEmbedding,
+		EmbeddingDimensions: &dims,
+		CreditTier:          models.AIModelCreditTier1x,
+		IsActive:            true,
+		Provider:            &provider,
 	}
 
 	var textBuf, jsonBuf bytes.Buffer
@@ -205,6 +208,9 @@ func TestAIProviderSerializationRedactsEncryptedAPIKeyAcrossAllChannels(t *testi
 			t.Fatalf("%s leaked encrypted_api_key: %s", name, out)
 		}
 	}
+	if !strings.Contains(jsonBuf.String(), `"model_kind":"embedding"`) || !strings.Contains(jsonBuf.String(), `"embedding_dimensions":1536`) {
+		t.Fatalf("slog json missing embedding AIModel attributes: %s", jsonBuf.String())
+	}
 
 	modelRaw, err := jsonv2.Marshal(aiModel)
 	if err != nil {
@@ -212,6 +218,18 @@ func TestAIProviderSerializationRedactsEncryptedAPIKeyAcrossAllChannels(t *testi
 	}
 	if strings.Contains(string(modelRaw), secret) || strings.Contains(string(modelRaw), "encrypted_api_key") {
 		t.Fatalf("AIModel JSON leaked nested provider secret: %s", modelRaw)
+	}
+	var decodedModel map[string]any
+	if err := json.Unmarshal(modelRaw, &decodedModel); err != nil {
+		t.Fatalf("json.Unmarshal(AIModel) error = %v", err)
+	}
+	for _, forbidden := range []string{"id", "tenant_id", "ai_provider_id"} {
+		if _, exists := decodedModel[forbidden]; exists {
+			t.Fatalf("AIModel JSON exposed forbidden field %q: %s", forbidden, modelRaw)
+		}
+	}
+	if decodedModel["model_kind"] != models.AIModelKindEmbedding || decodedModel["embedding_dimensions"] != float64(1536) {
+		t.Fatalf("unexpected AIModel model_kind/embedding_dimensions JSON: %s", modelRaw)
 	}
 }
 
@@ -227,5 +245,12 @@ func TestAIProviderAndAIModelHelpers(t *testing.T) {
 	}
 	if !models.IsValidAIModelCreditTier(models.AIModelCreditTier1x) || !models.IsValidAIModelCreditTier(models.AIModelCreditTier5x) || models.IsValidAIModelCreditTier("10x") {
 		t.Fatal("unexpected IsValidAIModelCreditTier result")
+	}
+	if !models.IsValidAIModelKind(models.AIModelKindChat) || !models.IsValidAIModelKind(models.AIModelKindEmbedding) || models.IsValidAIModelKind("rerank") {
+		t.Fatal("unexpected IsValidAIModelKind result")
+	}
+	if !models.IsValidAIModelEmbeddingDimensions(1) || !models.IsValidAIModelEmbeddingDimensions(1536) || !models.IsValidAIModelEmbeddingDimensions(4096) ||
+		models.IsValidAIModelEmbeddingDimensions(0) || models.IsValidAIModelEmbeddingDimensions(-1) || models.IsValidAIModelEmbeddingDimensions(4097) {
+		t.Fatal("unexpected IsValidAIModelEmbeddingDimensions result")
 	}
 }

@@ -42,11 +42,12 @@ func (driverIdentityMismatchError) Error() string   { return "llm driver identit
 func (driverIdentityMismatchError) StatusCode() int { return http.StatusInternalServerError }
 func (driverIdentityMismatchError) Permanent() bool { return true }
 
-// LLMDriver defines the chat completion contract implemented by each AI
-// provider driver.
+// LLMDriver defines the chat completion and embedding contracts implemented by
+// each AI provider driver.
 type LLMDriver interface {
 	Driver() string
 	ChatCompletion(ctx context.Context, req ChatRequest) (ChatResponse, error)
+	Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error)
 }
 
 // DriverFactory constructs an LLMDriver using an optional injectable *http.Client.

@@ -540,37 +540,49 @@ func BuildSupervisorChatRequest(ctx context.Context, input JEVSupervisionInput) 
 	return buildSupervisorChatRequestFromSnapshot(ctx, snapshot, input.GeneratedResponse, input.RetryCount)
 }
 
-// JEVTurnInput carries the Tx1 snapshot, initial primary generation result, and
-// runtime dependencies to execute bounded JEV supervision (at most 1 primary
-// regeneration and retry_count <= 1).
+// JEVTurnInput carries the Tx1 snapshot, initial primary generation result,
+// optional retrieved knowledge context, and runtime dependencies to execute
+// bounded JEV supervision (at most 1 primary regeneration and retry_count <= 1).
 type JEVTurnInput struct {
 	Snapshot          AIPreTurnSnapshot
 	InitialGeneration PrimaryGenerationResult
+	Knowledge         *KnowledgeRetrievalResult
 	Registry          *llm.Registry
 	HTTPClient        *http.Client
 	MediaStorage      MediaStorage
 	MaxMediaBytes     int64
 }
 
-// LogValue redacts credentials and draft content from slog output.
+// LogValue redacts credentials, knowledge payloads, and draft content from slog output.
 func (in JEVTurnInput) LogValue() slog.Value {
+	snippetCount := 0
+	chunkCount := 0
+	if in.Knowledge != nil {
+		snippetCount = len(in.Knowledge.AlwaysInclude)
+		chunkCount = len(in.Knowledge.OnDemand)
+	}
+
 	return slog.GroupValue(
 		slog.String("tenant_uuid", in.Snapshot.TenantUUID),
 		slog.String("conversation_uuid", in.Snapshot.ConversationUUID),
 		slog.Bool("jev_enabled", in.Snapshot.JEVEnabled),
 		slog.Int("initial_retry_count", in.InitialGeneration.RetryCount),
 		slog.Int("regeneration_count", in.InitialGeneration.RetryCount),
+		slog.Bool("has_knowledge", in.Knowledge != nil),
+		slog.Int("knowledge_snippet_count", snippetCount),
+		slog.Int("knowledge_chunk_count", chunkCount),
 	)
 }
 
-// Format prevents fmt verbs from leaking sensitive snapshot or generation data.
+// Format prevents fmt verbs from leaking sensitive snapshot, knowledge, or generation data.
 func (in JEVTurnInput) Format(f fmt.State, _ rune) {
 	_, _ = fmt.Fprintf(
 		f,
-		"JEVTurnInput{conversation_uuid:%q, jev_enabled:%t, initial_retry_count:%d}",
+		"JEVTurnInput{conversation_uuid:%q, jev_enabled:%t, initial_retry_count:%d, has_knowledge:%t}",
 		in.Snapshot.ConversationUUID,
 		in.Snapshot.JEVEnabled,
 		in.InitialGeneration.RetryCount,
+		in.Knowledge != nil,
 	)
 }
 
@@ -707,6 +719,7 @@ func SuperviseTurn(ctx context.Context, input JEVTurnInput) (JEVTurnResult, erro
 
 	regenResult, regenErr := GeneratePrimaryResponse(ctx, PrimaryGenerationInput{
 		Snapshot:        input.Snapshot,
+		Knowledge:       input.Knowledge,
 		RetryFeedback:   pass1.RetryFeedback,
 		PriorRetryCount: input.InitialGeneration.RetryCount,
 		Registry:        input.Registry,

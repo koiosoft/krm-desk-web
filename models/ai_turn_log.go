@@ -30,57 +30,80 @@ const (
 	AITurnLogRetryNone = 0
 	AITurnLogRetryOnce = 1
 
+	AITurnLogRetrievalModeNone            = "none"
+	AITurnLogRetrievalModeAlwaysOnly      = "always_only"
+	AITurnLogRetrievalModeHybrid          = "hybrid"
+	AITurnLogRetrievalModeLexicalFallback = "lexical_fallback"
+
 	maxAITurnLogLastErrorRunes = 500
 )
 
 var (
-	ErrAITurnLogImmutable         = errors.New("ai_turn_logs is append-only and cannot be modified or deleted")
-	ErrInvalidAITurnLogOutcome    = errors.New("invalid ai turn log outcome")
-	ErrInvalidAITurnLogRetryCount = errors.New("invalid ai turn log retry_count: must be 0 or 1")
+	ErrAITurnLogImmutable            = errors.New("ai_turn_logs is append-only and cannot be modified or deleted")
+	ErrInvalidAITurnLogOutcome       = errors.New("invalid ai turn log outcome")
+	ErrInvalidAITurnLogRetryCount    = errors.New("invalid ai turn log retry_count: must be 0 or 1")
+	ErrInvalidAITurnLogRetrievalMode = errors.New("invalid ai turn log retrieval_mode")
+	ErrInvalidAITurnLogTelemetry     = errors.New("invalid ai turn log telemetry: token and latency values must be >= 0")
 )
 
 var (
 	turnLogURLUserInfoPattern    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/@\s]+@)`)
 	turnLogJSONSecretPattern     = regexp.MustCompile(`(?i)("(?:api[_-]?key|x[-_]api[-_]key|encrypted[_-]api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key|(?:set[-_]?)?cookie)"\s*:\s*)"(?:\\.|[^"\\])*"`)
-	turnLogJSONInternalIDPattern = regexp.MustCompile(`(?i)("(?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|-?\d+)`)
+	turnLogJSONInternalIDPattern = regexp.MustCompile(`(?i)("(?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|embedding_model_id|collection_id|item_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)"\s*:\s*)(?:"(?:\\.|[^"\\])*"|-?\d+)`)
 	turnLogAuthHeaderPattern     = regexp.MustCompile(`(?i)\b((?:authorization|x[-_]api[-_]key|api[-_]key)\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,;)}\]])+)`)
 	turnLogCookieHeaderPattern   = regexp.MustCompile(`(?i)\b((?:set[-_]?)?cookie\s*:\s*)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,;)}\]])+(?:\s*;\s*(?:expires=(?:[A-Za-z]+,\s+\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s+(?:GMT|UTC|[+-]\d{4})|(?:\[REDACTED\]|[^\s;)}\]])+)|(?:\[REDACTED\]|[^\s;)}\]])+))*(?:\s*,\s*(?:\[REDACTED\]|[A-Za-z0-9_.!#$%&'*+^` + "`" + `|~-]+=(?:\[REDACTED\]|[^\s,;)}\]])*)(?:\s*;\s*(?:expires=(?:[A-Za-z]+,\s+\d{1,2}[\s-][A-Za-z]{3}[\s-]\d{2,4}\s+\d{2}:\d{2}:\d{2}\s+(?:GMT|UTC|[+-]\d{4})|(?:\[REDACTED\]|[^\s;)}\]])+)|(?:\[REDACTED\]|[^\s;)}\]])+))*)*)`)
 	turnLogBearerBasicPattern    = regexp.MustCompile(`(?i)\b(bearer|basic)\s+([A-Za-z0-9._~+/=-]+)`)
 	turnLogAPIKeyTokenPattern    = regexp.MustCompile(`\b(?:sk-(?:or-|ant-|proj-|live-|test-)?[A-Za-z0-9._-]{8,}|gsk_[A-Za-z0-9._-]{8,}|AIza[A-Za-z0-9._-]{12,}|whsec_[A-Za-z0-9._-]{8,})\b`)
 	turnLogKVSecretPattern       = regexp.MustCompile(`(?i)\b((?:api[_-]?key|x[-_]api[-_]key|encrypted[_-]api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|verify[_-]?token|bot[_-]?token|client[_-]?secret|webhook[_-]?secret|encrypted[_-]?config|app[_-]?secret|signing[_-]?secret|smtp[_-]?pass(?:word)?|password|passwd|secret|token|credential|credentials|authorization|private[_-]?key|(?:set[-_]?)?cookie)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,&;)}\]])+)`)
-	turnLogKVInternalIDPattern   = regexp.MustCompile(`(?i)\b((?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,&;)}\]])+)`)
+	turnLogKVInternalIDPattern   = regexp.MustCompile(`(?i)\b((?:id|tenant_id|conversation_id|trigger_message_id|response_message_id|message_id|agent_id|assigned_agent_id|ai_profile_id|primary_model_id|decision_model_id|ai_provider_id|ai_model_id|embedding_model_id|collection_id|item_id|inbox_id|contact_id|sender_agent_id|user_id|attachment_id|storage_path)\s*[:=]\s*)("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:\[REDACTED\]|[^\s,&;)}\]])+)`)
 	turnLogStoragePathPattern    = regexp.MustCompile(`(?i)\btenants/\d+/conversations/\d+/[^\s"']+`)
 )
+
+// AITurnLogRetrievedChunk summarizes a retrieved knowledge chunk stored in
+// ai_turn_logs.retrieved_chunks without internal BIGINT IDs, PII, raw vectors,
+// or unbounded chunk text.
+type AITurnLogRetrievedChunk struct {
+	ItemUUID       string  `json:"item_uuid"`
+	CollectionUUID string  `json:"collection_uuid"`
+	ChunkIndex     int     `json:"chunk_index"`
+	Source         string  `json:"source"`
+	Score          float64 `json:"score"`
+}
 
 type AITurnLog struct {
 	model.Model
 
-	ID                       int64     `json:"-" db:"id"`
-	TenantID                 int64     `json:"-" db:"tenant_id"`
-	UUID                     string    `json:"uuid" db:"uuid"`
-	ConversationID           int64     `json:"-" db:"conversation_id"`
-	TriggerMessageID         *int64    `json:"-" db:"trigger_message_id"`
-	ResponseMessageID        *int64    `json:"-" db:"response_message_id"`
-	AgentID                  *int64    `json:"-" db:"agent_id"`
-	AIProfileID              *int64    `json:"-" db:"ai_profile_id"`
-	PrimaryModelID           *int64    `json:"-" db:"primary_model_id"`
-	DecisionModelID          *int64    `json:"-" db:"decision_model_id"`
-	Outcome                  string    `json:"outcome" db:"outcome"`
-	JEVVerdict               *string   `json:"jev_verdict" db:"jev_verdict"`
-	RetryCount               int       `json:"retry_count" db:"retry_count,default"`
-	PrimaryPromptTokens      *int      `json:"primary_prompt_tokens" db:"primary_prompt_tokens"`
-	PrimaryCompletionTokens  *int      `json:"primary_completion_tokens" db:"primary_completion_tokens"`
-	DecisionPromptTokens     *int      `json:"decision_prompt_tokens" db:"decision_prompt_tokens"`
-	DecisionCompletionTokens *int      `json:"decision_completion_tokens" db:"decision_completion_tokens"`
-	TotalTokens              *int      `json:"total_tokens" db:"total_tokens"`
-	PrimaryLatencyMS         *int      `json:"primary_latency_ms" db:"primary_latency_ms"`
-	DecisionLatencyMS        *int      `json:"decision_latency_ms" db:"decision_latency_ms"`
-	TotalLatencyMS           *int      `json:"total_latency_ms" db:"total_latency_ms"`
-	PrimaryCreditTier        *string   `json:"primary_credit_tier" db:"primary_credit_tier"`
-	DecisionCreditTier       *string   `json:"decision_credit_tier" db:"decision_credit_tier"`
-	Reason                   *string   `json:"reason" db:"reason"`
-	LastError                *string   `json:"-" db:"last_error"`
-	CreatedAt                time.Time `json:"created_at" db:"created_at"`
+	ID                       int64                              `json:"-" db:"id"`
+	TenantID                 int64                              `json:"-" db:"tenant_id"`
+	UUID                     string                             `json:"uuid" db:"uuid"`
+	ConversationID           int64                              `json:"-" db:"conversation_id"`
+	TriggerMessageID         *int64                             `json:"-" db:"trigger_message_id"`
+	ResponseMessageID        *int64                             `json:"-" db:"response_message_id"`
+	AgentID                  *int64                             `json:"-" db:"agent_id"`
+	AIProfileID              *int64                             `json:"-" db:"ai_profile_id"`
+	PrimaryModelID           *int64                             `json:"-" db:"primary_model_id"`
+	DecisionModelID          *int64                             `json:"-" db:"decision_model_id"`
+	Outcome                  string                             `json:"outcome" db:"outcome"`
+	JEVVerdict               *string                            `json:"jev_verdict" db:"jev_verdict"`
+	RetryCount               int                                `json:"retry_count" db:"retry_count,default"`
+	PrimaryPromptTokens      *int                               `json:"primary_prompt_tokens" db:"primary_prompt_tokens"`
+	PrimaryCompletionTokens  *int                               `json:"primary_completion_tokens" db:"primary_completion_tokens"`
+	DecisionPromptTokens     *int                               `json:"decision_prompt_tokens" db:"decision_prompt_tokens"`
+	DecisionCompletionTokens *int                               `json:"decision_completion_tokens" db:"decision_completion_tokens"`
+	TotalTokens              *int                               `json:"total_tokens" db:"total_tokens"`
+	EmbeddingPromptTokens    int                                `json:"embedding_prompt_tokens" db:"embedding_prompt_tokens,default"`
+	PrimaryLatencyMS         *int                               `json:"primary_latency_ms" db:"primary_latency_ms"`
+	DecisionLatencyMS        *int                               `json:"decision_latency_ms" db:"decision_latency_ms"`
+	TotalLatencyMS           *int                               `json:"total_latency_ms" db:"total_latency_ms"`
+	EmbeddingLatencyMS       int                                `json:"embedding_latency_ms" db:"embedding_latency_ms,default"`
+	RetrievalLatencyMS       int                                `json:"retrieval_latency_ms" db:"retrieval_latency_ms,default"`
+	PrimaryCreditTier        *string                            `json:"primary_credit_tier" db:"primary_credit_tier"`
+	DecisionCreditTier       *string                            `json:"decision_credit_tier" db:"decision_credit_tier"`
+	RetrievalMode            *string                            `json:"retrieval_mode" db:"retrieval_mode"`
+	RetrievedChunks          db.JSON[[]AITurnLogRetrievedChunk] `json:"retrieved_chunks" db:"retrieved_chunks,default"`
+	Reason                   *string                            `json:"reason" db:"reason"`
+	LastError                *string                            `json:"-" db:"last_error"`
+	CreatedAt                time.Time                          `json:"created_at" db:"created_at"`
 
 	Tenant          *Tenant       `json:"tenant,omitzero" model:"belongs_to"`
 	Conversation    *Conversation `json:"conversation,omitzero" model:"belongs_to"`
@@ -108,6 +131,12 @@ func (l *AITurnLog) Creating(ctx context.Context) error {
 	}
 	if !IsValidAITurnLogRetryCount(l.RetryCount) {
 		return fmt.Errorf("%w: %d", ErrInvalidAITurnLogRetryCount, l.RetryCount)
+	}
+	if l.EmbeddingPromptTokens < 0 || l.EmbeddingLatencyMS < 0 || l.RetrievalLatencyMS < 0 {
+		return ErrInvalidAITurnLogTelemetry
+	}
+	if l.RetrievalMode != nil && !IsValidAITurnLogRetrievalMode(*l.RetrievalMode) {
+		return fmt.Errorf("%w: %q", ErrInvalidAITurnLogRetrievalMode, *l.RetrievalMode)
 	}
 
 	if l.LastError != nil {
@@ -154,6 +183,19 @@ func IsValidAITurnLogOutcome(outcome string) bool {
 // IsValidAITurnLogRetryCount reports whether retryCount is 0 or 1.
 func IsValidAITurnLogRetryCount(retryCount int) bool {
 	return retryCount == AITurnLogRetryNone || retryCount == AITurnLogRetryOnce
+}
+
+// IsValidAITurnLogRetrievalMode reports whether mode is one of the allowed persisted retrieval_mode values.
+func IsValidAITurnLogRetrievalMode(mode string) bool {
+	switch mode {
+	case AITurnLogRetrievalModeNone,
+		AITurnLogRetrievalModeAlwaysOnly,
+		AITurnLogRetrievalModeHybrid,
+		AITurnLogRetrievalModeLexicalFallback:
+		return true
+	default:
+		return false
+	}
 }
 
 // SanitizeAITurnLogError redacts credentials, auth headers, API key tokens,
@@ -719,6 +761,11 @@ func AITurnLogsForConversationTable(tenantID, conversationID int64) *db.Query {
 // MarshalJSON serializes only public snake_case AITurnLog fields and sanitized
 // relationships without internal IDs, credentials, or raw/internal last_error values.
 func (l AITurnLog) MarshalJSON() ([]byte, error) {
+	retrievedChunks := l.RetrievedChunks.V
+	if retrievedChunks == nil {
+		retrievedChunks = []AITurnLogRetrievedChunk{}
+	}
+
 	payload := safeAITurnLogResponse{
 		UUID:                     l.UUID,
 		Outcome:                  l.Outcome,
@@ -729,11 +776,16 @@ func (l AITurnLog) MarshalJSON() ([]byte, error) {
 		DecisionPromptTokens:     l.DecisionPromptTokens,
 		DecisionCompletionTokens: l.DecisionCompletionTokens,
 		TotalTokens:              l.TotalTokens,
+		EmbeddingPromptTokens:    l.EmbeddingPromptTokens,
 		PrimaryLatencyMS:         l.PrimaryLatencyMS,
 		DecisionLatencyMS:        l.DecisionLatencyMS,
 		TotalLatencyMS:           l.TotalLatencyMS,
+		EmbeddingLatencyMS:       l.EmbeddingLatencyMS,
+		RetrievalLatencyMS:       l.RetrievalLatencyMS,
 		PrimaryCreditTier:        l.PrimaryCreditTier,
 		DecisionCreditTier:       l.DecisionCreditTier,
+		RetrievalMode:            l.RetrievalMode,
+		RetrievedChunks:          retrievedChunks,
 		Reason:                   l.Reason,
 		CreatedAt:                l.CreatedAt,
 		Tenant:                   safeRelation(l.Tenant, l.RelationLoaded("tenant"), mapSafeTenant),
@@ -763,14 +815,29 @@ func (l AITurnLog) LogValue() slog.Value {
 	if l.TotalTokens != nil {
 		attrs = append(attrs, slog.Int("total_tokens", *l.TotalTokens))
 	}
+	if l.EmbeddingPromptTokens > 0 {
+		attrs = append(attrs, slog.Int("embedding_prompt_tokens", l.EmbeddingPromptTokens))
+	}
 	if l.TotalLatencyMS != nil {
 		attrs = append(attrs, slog.Int("total_latency_ms", *l.TotalLatencyMS))
+	}
+	if l.EmbeddingLatencyMS > 0 {
+		attrs = append(attrs, slog.Int("embedding_latency_ms", l.EmbeddingLatencyMS))
+	}
+	if l.RetrievalLatencyMS > 0 {
+		attrs = append(attrs, slog.Int("retrieval_latency_ms", l.RetrievalLatencyMS))
 	}
 	if l.PrimaryCreditTier != nil {
 		attrs = append(attrs, slog.String("primary_credit_tier", *l.PrimaryCreditTier))
 	}
 	if l.DecisionCreditTier != nil {
 		attrs = append(attrs, slog.String("decision_credit_tier", *l.DecisionCreditTier))
+	}
+	if l.RetrievalMode != nil {
+		attrs = append(attrs, slog.String("retrieval_mode", *l.RetrievalMode))
+	}
+	if len(l.RetrievedChunks.V) > 0 {
+		attrs = append(attrs, slog.Int("retrieved_chunk_count", len(l.RetrievedChunks.V)))
 	}
 	if !l.CreatedAt.IsZero() {
 		attrs = append(attrs, slog.Time("created_at", l.CreatedAt))
@@ -816,28 +883,33 @@ func (l AITurnLog) Format(f fmt.State, _ rune) {
 }
 
 type safeAITurnLogResponse struct {
-	UUID                     string              `json:"uuid"`
-	Outcome                  string              `json:"outcome"`
-	JEVVerdict               *string             `json:"jev_verdict"`
-	RetryCount               int                 `json:"retry_count"`
-	PrimaryPromptTokens      *int                `json:"primary_prompt_tokens"`
-	PrimaryCompletionTokens  *int                `json:"primary_completion_tokens"`
-	DecisionPromptTokens     *int                `json:"decision_prompt_tokens"`
-	DecisionCompletionTokens *int                `json:"decision_completion_tokens"`
-	TotalTokens              *int                `json:"total_tokens"`
-	PrimaryLatencyMS         *int                `json:"primary_latency_ms"`
-	DecisionLatencyMS        *int                `json:"decision_latency_ms"`
-	TotalLatencyMS           *int                `json:"total_latency_ms"`
-	PrimaryCreditTier        *string             `json:"primary_credit_tier"`
-	DecisionCreditTier       *string             `json:"decision_credit_tier"`
-	Reason                   *string             `json:"reason"`
-	CreatedAt                time.Time           `json:"created_at"`
-	Tenant                   **safeTenant        `json:"tenant,omitzero"`
-	Conversation             **Conversation      `json:"conversation,omitzero"`
-	TriggerMessage           **safeAttachmentMsg `json:"trigger_message,omitzero"`
-	ResponseMessage          **safeAttachmentMsg `json:"response_message,omitzero"`
-	Agent                    **safeAgent         `json:"agent,omitzero"`
-	AIProfile                **AIProfile         `json:"ai_profile,omitzero"`
-	PrimaryModel             **AIModel           `json:"primary_model,omitzero"`
-	DecisionModel            **AIModel           `json:"decision_model,omitzero"`
+	UUID                     string                    `json:"uuid"`
+	Outcome                  string                    `json:"outcome"`
+	JEVVerdict               *string                   `json:"jev_verdict"`
+	RetryCount               int                       `json:"retry_count"`
+	PrimaryPromptTokens      *int                      `json:"primary_prompt_tokens"`
+	PrimaryCompletionTokens  *int                      `json:"primary_completion_tokens"`
+	DecisionPromptTokens     *int                      `json:"decision_prompt_tokens"`
+	DecisionCompletionTokens *int                      `json:"decision_completion_tokens"`
+	TotalTokens              *int                      `json:"total_tokens"`
+	EmbeddingPromptTokens    int                       `json:"embedding_prompt_tokens"`
+	PrimaryLatencyMS         *int                      `json:"primary_latency_ms"`
+	DecisionLatencyMS        *int                      `json:"decision_latency_ms"`
+	TotalLatencyMS           *int                      `json:"total_latency_ms"`
+	EmbeddingLatencyMS       int                       `json:"embedding_latency_ms"`
+	RetrievalLatencyMS       int                       `json:"retrieval_latency_ms"`
+	PrimaryCreditTier        *string                   `json:"primary_credit_tier"`
+	DecisionCreditTier       *string                   `json:"decision_credit_tier"`
+	RetrievalMode            *string                   `json:"retrieval_mode"`
+	RetrievedChunks          []AITurnLogRetrievedChunk `json:"retrieved_chunks"`
+	Reason                   *string                   `json:"reason"`
+	CreatedAt                time.Time                 `json:"created_at"`
+	Tenant                   **safeTenant              `json:"tenant,omitzero"`
+	Conversation             **Conversation            `json:"conversation,omitzero"`
+	TriggerMessage           **safeAttachmentMsg       `json:"trigger_message,omitzero"`
+	ResponseMessage          **safeAttachmentMsg       `json:"response_message,omitzero"`
+	Agent                    **safeAgent               `json:"agent,omitzero"`
+	AIProfile                **AIProfile               `json:"ai_profile,omitzero"`
+	PrimaryModel             **AIModel                 `json:"primary_model,omitzero"`
+	DecisionModel            **AIModel                 `json:"decision_model,omitzero"`
 }

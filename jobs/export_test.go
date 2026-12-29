@@ -49,6 +49,15 @@ func WithLLMHTTPClient(client *http.Client) func() {
 	}
 }
 
+func WithKnowledgeRetriever(retriever services.KnowledgeRetriever) func() {
+	prev := overrideKnowledgeRetr
+	overrideKnowledgeRetr = retriever
+
+	return func() {
+		overrideKnowledgeRetr = prev
+	}
+}
+
 // ResolveInboundEventTimeForTest exposes resolveInboundEventTime to the
 // external jobs_test package so the inclusive [now-24h, now] clamp can be
 // unit-tested directly with a frozen reference time.

@@ -42,6 +42,11 @@ func (d *countingLLMDriver) ChatCompletion(context.Context, llm.ChatRequest) (ll
 	return llm.ChatResponse{}, fmt.Errorf("unexpected LLM driver call during media-policy short circuit")
 }
 
+func (d *countingLLMDriver) Embed(context.Context, llm.EmbedRequest) (llm.EmbedResponse, error) {
+	d.calls.Add(1)
+	return llm.EmbedResponse{}, fmt.Errorf("unexpected LLM driver embed call during media-policy short circuit")
+}
+
 func resolvePreTurnRegressionAdminURL(t *testing.T) string {
 	t.Helper()
 
