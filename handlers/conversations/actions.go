@@ -159,7 +159,7 @@ func UpdateStatus(r *web.Request) *web.Response {
 			if dispatchErr := event.Dispatch(afterCtx, updatedEvent); dispatchErr != nil {
 				return dispatchErr
 			}
-			return ws.PublishConversationUpdated(afterCtx, updatedEvent)
+			return resolveBroadcaster().PublishConversationUpdated(afterCtx, updatedEvent)
 		})
 	}); resp != nil {
 		return resp
@@ -328,7 +328,7 @@ func SimulateInbound(r *web.Request) *web.Response {
 		if dispatchErr := event.Dispatch(r, received); dispatchErr != nil {
 			return web.Fail(dispatchErr)
 		}
-		if pubErr := ws.PublishMessageReceived(r, received); pubErr != nil {
+		if pubErr := resolveBroadcaster().PublishMessageReceived(r, received); pubErr != nil {
 			return web.Fail(pubErr)
 		}
 		if aiTurnPlan != nil {
@@ -569,7 +569,7 @@ func Typing(r *web.Request) *web.Response {
 		}).WithStatus(http.StatusForbidden)
 	}
 
-	if err := ws.PublishTyping(broadcast.ToOthers(r), typingEvent); err != nil {
+	if err := resolveBroadcaster().PublishTyping(broadcast.ToOthers(r), typingEvent); err != nil {
 		return web.Fail(err)
 	}
 

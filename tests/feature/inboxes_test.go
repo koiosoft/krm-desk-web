@@ -1387,3 +1387,530 @@ func TestInboxesUpdateWhatsAppPreservesSecretsAndValidatesEffectiveConfig(t *tes
 		}).
 		AssertStatus(http.StatusNotFound)
 }
+
+// inboxChannelDefinitionCase describes one supported channel from the canonical
+// definition list together with the creation payload and the capabilities the
+// definition declares for it.
+type inboxChannelDefinitionCase struct {
+	channel          string
+	supportsWebhook  bool
+	hasExternalCfg   bool
+	createPayload    map[string]any
+	wantWhatsAppCfg  bool
+	privilegedConfig bool
+}
+
+// inboxChannelDefinitionCases enumerates the five canonical inbox channel
+// definitions. It is the database-backed regression matrix for channel
+// capability exposure across listing, creation, and update.
+func inboxChannelDefinitionCases() []inboxChannelDefinitionCase {
+	return []inboxChannelDefinitionCase{
+		{
+			channel:         inbox.ChannelEmail,
+			supportsWebhook: false,
+			hasExternalCfg:  false,
+			createPayload: map[string]any{
+				"name":         "Matrix Email",
+				"channel":      "email",
+				"category":     "support",
+				"from_address": "matrix-email@example.test",
+				"config": map[string]any{
+					"smtp_host": "smtp.matrix.test",
+					"smtp_pass": "matrix-smtp-secret",
+				},
+			},
+		},
+		{
+			channel:         inbox.ChannelLivechat,
+			supportsWebhook: false,
+			hasExternalCfg:  false,
+			createPayload: map[string]any{
+				"name":     "Matrix Livechat",
+				"channel":  "livechat",
+				"category": "support",
+				"config": map[string]any{
+					"widget_key": "matrix-livechat-secret",
+				},
+			},
+		},
+		{
+			channel:          inbox.ChannelWhatsApp,
+			supportsWebhook:  true,
+			hasExternalCfg:   true,
+			wantWhatsAppCfg:  true,
+			privilegedConfig: true,
+			createPayload: map[string]any{
+				"name":     "Matrix WhatsApp",
+				"channel":  "whatsapp",
+				"category": "support",
+				"config": map[string]any{
+					"phone_number_id": "700800900",
+					"access_token":    "matrix-wa-access-secret",
+					"verify_token":    "matrix-wa-verify-secret",
+					"waba_id":         "matrix-wa-waba",
+					"api_version":     "v22.0",
+					"app_secret":      "matrix-wa-app-secret",
+				},
+			},
+		},
+		{
+			channel:         inbox.ChannelMeta,
+			supportsWebhook: false,
+			hasExternalCfg:  false,
+			createPayload: map[string]any{
+				"name":     "Matrix Meta",
+				"channel":  "meta",
+				"category": "sales",
+				"config": map[string]any{
+					"app_secret": "matrix-meta-secret",
+				},
+			},
+		},
+		{
+			channel:         inbox.ChannelMercadoLibre,
+			supportsWebhook: false,
+			hasExternalCfg:  false,
+			createPayload: map[string]any{
+				"name":     "Matrix MercadoLibre",
+				"channel":  "mercadolibre",
+				"category": "sales",
+				"config": map[string]any{
+					"client_secret": "matrix-meli-secret",
+				},
+			},
+		},
+	}
+}
+
+// secretsInPayload collects every plaintext secret string that a definition
+// case supplies, so tests can assert none of them are ever echoed back.
+func secretsInPayload(payload map[string]any) []string {
+	var secrets []string
+	if cfg, ok := payload["config"].(map[string]any); ok {
+		for _, v := range cfg {
+			if s, ok := v.(string); ok && strings.Contains(s, "secret") {
+				secrets = append(secrets, s)
+			}
+		}
+	}
+
+	return secrets
+}
+
+// listInboxesProp fetches GET /inboxes through the given authenticated client
+// and returns the decoded inboxes prop array.
+func listInboxesProp(t *testing.T, authed *laraveltest.Client, client *laraveltest.Client) ([]any, string) {
+	t.Helper()
+
+	res := authed.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		Get("/inboxes").
+		AssertOK().
+		AssertJSONPath("component", "Inboxes/Index")
+
+	var payload inboxesInertiaPayload
+	if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+		t.Fatalf("unmarshal Inertia payload: %v", err)
+	}
+
+	items, ok := payload.Props["inboxes"].([]any)
+	if !ok {
+		t.Fatalf("expected inboxes array prop, got %T", payload.Props["inboxes"])
+	}
+
+	return items, res.Body
+}
+
+// inboxItemByUUID indexes the inboxes prop by uuid so assertions do not depend
+// on listing order.
+func inboxItemByUUID(items []any) map[string]map[string]any {
+	byUUID := make(map[string]map[string]any, len(items))
+	for _, raw := range items {
+		item, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		uuid, _ := item["uuid"].(string)
+		if uuid != "" {
+			byUUID[uuid] = item
+		}
+	}
+
+	return byUUID
+}
+
+// TestInboxesChannelDefinitionsRegressionMatrix is the database-backed
+// regression safety net for listing, creation, and update across the five
+// canonical channel definitions. It asserts that backend webhook_url is exposed
+// only for WhatsApp, has_secret stays boolean, deleted_at behavior is preserved,
+// unsupported channels keep HTTP 422 semantics, and secrets never leak.
+func TestInboxesChannelDefinitionsRegressionMatrix(t *testing.T) {
+	client := newInboxesTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Matrix Admin", "inboxes-matrix@example.test")
+	tenant := seedDashboardTenant(t, ctx, "Matrix Tenant", "matrix-tenant", "#0f172a", "#38bdf8", nil, true)
+	seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+
+	grantInboxRuntimePrivileges(t, ctx)
+
+	authed := client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	definitions := inboxChannelDefinitionCases()
+
+	// Guard: the matrix must stay in lockstep with the canonical definition list.
+	canonical := models.SupportedInboxChannels()
+	if len(canonical) != len(definitions) {
+		t.Fatalf("canonical channel definitions = %v (%d), matrix covers %d", canonical, len(canonical), len(definitions))
+	}
+	for i, def := range definitions {
+		if canonical[i] != def.channel {
+			t.Fatalf("canonical channel definitions = %v, matrix ordering diverges at %d (%q)", canonical, i, def.channel)
+		}
+		if models.InboxChannelSupportsWebhookURL(def.channel) != def.supportsWebhook {
+			t.Fatalf("InboxChannelSupportsWebhookURL(%q) = %v, want %v", def.channel, models.InboxChannelSupportsWebhookURL(def.channel), def.supportsWebhook)
+		}
+		if models.InboxChannelHasExternalConfig(def.channel) != def.hasExternalCfg {
+			t.Fatalf("InboxChannelHasExternalConfig(%q) = %v, want %v", def.channel, models.InboxChannelHasExternalConfig(def.channel), def.hasExternalCfg)
+		}
+	}
+
+	// 1. Creation succeeds with 303 for every supported channel definition and
+	// persists one non-deleted, active, secret-bearing row each.
+	var allSecrets []string
+	for _, def := range definitions {
+		allSecrets = append(allSecrets, secretsInPayload(def.createPayload)...)
+
+		t.Run("create/"+def.channel, func(t *testing.T) {
+			res := authed.PostJSON("/inboxes", def.createPayload)
+			res.AssertStatus(http.StatusSeeOther)
+			if loc := res.Header.Get("Location"); !strings.HasSuffix(loc, "/inboxes") {
+				t.Fatalf("expected 303 Location ending in /inboxes, got %q", loc)
+			}
+		})
+	}
+
+	var tc services.TenantContext
+	var seeded []models.Inbox
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		rows, err := model.Query[models.Inbox]().OrderBy("id").Get(txCtx)
+		if err != nil {
+			return err
+		}
+		seeded = rows
+
+		return nil
+	}); err != nil {
+		t.Fatalf("load seeded inboxes: %v", err)
+	}
+	if len(seeded) != len(definitions) {
+		t.Fatalf("expected %d inboxes (one per channel definition), got %d", len(definitions), len(seeded))
+	}
+
+	byChannel := make(map[string]models.Inbox, len(seeded))
+	for _, row := range seeded {
+		byChannel[row.Channel] = row
+	}
+	for _, def := range definitions {
+		row, ok := byChannel[def.channel]
+		if !ok {
+			t.Fatalf("no inbox row persisted for channel %q", def.channel)
+		}
+		if row.UUID == "" {
+			t.Fatalf("inbox for channel %q has empty uuid", def.channel)
+		}
+		if row.DeletedAt != nil {
+			t.Fatalf("newly created %q inbox unexpectedly has deleted_at set", def.channel)
+		}
+		if !row.IsActive {
+			t.Fatalf("newly created %q inbox expected is_active=true", def.channel)
+		}
+		if strings.TrimSpace(row.WebhookSecret) == "" {
+			t.Fatalf("newly created %q inbox expected a generated webhook_secret", def.channel)
+		}
+		for _, secret := range secretsInPayload(def.createPayload) {
+			if strings.Contains(row.EncryptedConfig, secret) || strings.Contains(row.WebhookSecret, secret) {
+				t.Fatalf("channel %q persisted plaintext secret %q", def.channel, secret)
+			}
+		}
+	}
+
+	// 2. Listing exposes backend webhook_url only for WhatsApp, keeps has_secret
+	// boolean, omits whatsapp_config for non-external-config channels, and never
+	// echoes secrets or internal columns.
+	items, body := listInboxesProp(t, authed, client)
+	if len(items) != len(definitions) {
+		t.Fatalf("expected %d listed inboxes, got %d (%#v)", len(definitions), len(items), items)
+	}
+
+	// The one-time revealed_webhook_secret flash legitimately carries the first
+	// inbox's plaintext secret; every other secret must be absent from the body.
+	for i, secret := range allSecrets {
+		if i == 0 {
+			continue
+		}
+		if strings.Contains(body, secret) {
+			t.Fatalf("GET /inboxes leaked plaintext secret %q: %s", secret, body)
+		}
+	}
+	for _, leaked := range []string{"encrypted_config", `"webhook_secret"`} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("GET /inboxes leaked internal field %q: %s", leaked, body)
+		}
+	}
+
+	listed := inboxItemByUUID(items)
+	for _, def := range definitions {
+		row, ok := byChannel[def.channel]
+		if !ok {
+			t.Fatalf("missing seeded row for channel %q", def.channel)
+		}
+
+		item, ok := listed[row.UUID]
+		if !ok {
+			t.Fatalf("channel %q inbox %s missing from GET /inboxes", def.channel, row.UUID)
+		}
+
+		// has_secret must remain a JSON boolean, never a string or a secret value.
+		hasSecret, isBool := item["has_secret"].(bool)
+		if !isBool {
+			t.Fatalf("channel %q has_secret is %T (%#v), want bool", def.channel, item["has_secret"], item["has_secret"])
+		}
+		if !hasSecret {
+			t.Fatalf("channel %q expected has_secret=true for a secret-bearing inbox", def.channel)
+		}
+
+		// Backend webhook_url is exposed only for WhatsApp.
+		webhookURL, isString := item["webhook_url"].(string)
+		if !isString {
+			t.Fatalf("channel %q webhook_url is %T (%#v), want string", def.channel, item["webhook_url"], item["webhook_url"])
+		}
+		if def.supportsWebhook {
+			wantURL := fmt.Sprintf("/webhooks/%s/%s/%s", def.channel, tenant.UUID, row.UUID)
+			if webhookURL != wantURL {
+				t.Fatalf("channel %q webhook_url = %q, want %q", def.channel, webhookURL, wantURL)
+			}
+		} else if webhookURL != "" {
+			t.Fatalf("channel %q must not expose backend webhook_url, got %q", def.channel, webhookURL)
+		}
+
+		// whatsapp_config is present only for channels carrying external config.
+		_, hasWaCfg := item["whatsapp_config"]
+		if hasWaCfg != def.wantWhatsAppCfg {
+			t.Fatalf("channel %q whatsapp_config presence = %v, want %v (%#v)", def.channel, hasWaCfg, def.wantWhatsAppCfg, item)
+		}
+		if def.wantWhatsAppCfg {
+			assertSafeWhatsAppConfigMap(t, item, "700800900", "matrix-wa-waba", "v22.0", true, true, true)
+		}
+
+		// deleted_at is not exposed on listed inboxes and must be null in the DB row.
+		if _, exists := item["deleted_at"]; exists {
+			t.Fatalf("channel %q leaked deleted_at field into the inbox prop: %#v", def.channel, item)
+		}
+
+		for _, forbidden := range []string{"id", "tenant_id"} {
+			if _, exists := item[forbidden]; exists {
+				t.Fatalf("channel %q exposed forbidden field %q: %#v", def.channel, forbidden, item)
+			}
+		}
+		if item["channel"] != def.channel {
+			t.Fatalf("channel prop = %#v, want %q", item["channel"], def.channel)
+		}
+	}
+
+	// 3. Update metadata across all five channel definitions without breaking
+	// channel capabilities: webhook_url stays WhatsApp-only and has_secret stays boolean.
+	for _, def := range definitions {
+		row := byChannel[def.channel]
+
+		t.Run("update/"+def.channel, func(t *testing.T) {
+			authed.PutJSON("/inboxes/"+row.UUID, map[string]any{
+				"name":     "Renamed " + def.channel,
+				"category": "renamed-" + def.channel,
+			}).AssertStatus(http.StatusSeeOther)
+		})
+	}
+
+	updatedItems, updatedBody := listInboxesProp(t, authed, client)
+	for _, secret := range allSecrets {
+		if strings.Contains(updatedBody, secret) {
+			t.Fatalf("GET /inboxes after updates leaked plaintext secret %q: %s", secret, updatedBody)
+		}
+	}
+	for _, leaked := range []string{"encrypted_config", `"webhook_secret"`} {
+		if strings.Contains(updatedBody, leaked) {
+			t.Fatalf("GET /inboxes after updates leaked internal field %q: %s", leaked, updatedBody)
+		}
+	}
+	if len(updatedItems) != len(definitions) {
+		t.Fatalf("expected %d inboxes after updates, got %d", len(definitions), len(updatedItems))
+	}
+
+	updatedListed := inboxItemByUUID(updatedItems)
+	for _, def := range definitions {
+		row := byChannel[def.channel]
+
+		item, ok := updatedListed[row.UUID]
+		if !ok {
+			t.Fatalf("channel %q inbox %s missing after update", def.channel, row.UUID)
+		}
+		if item["name"] != "Renamed "+def.channel || item["category"] != "renamed-"+def.channel {
+			t.Fatalf("channel %q update not reflected in listing: %#v", def.channel, item)
+		}
+		if item["channel"] != def.channel {
+			t.Fatalf("channel %q update unexpectedly changed channel to %#v", def.channel, item["channel"])
+		}
+		if _, isBool := item["has_secret"].(bool); !isBool {
+			t.Fatalf("channel %q has_secret is %T after update, want bool", def.channel, item["has_secret"])
+		}
+
+		webhookURL, _ := item["webhook_url"].(string)
+		if def.supportsWebhook {
+			wantURL := fmt.Sprintf("/webhooks/%s/%s/%s", def.channel, tenant.UUID, row.UUID)
+			if webhookURL != wantURL {
+				t.Fatalf("channel %q webhook_url after update = %q, want %q", def.channel, webhookURL, wantURL)
+			}
+		} else if webhookURL != "" {
+			t.Fatalf("channel %q exposed backend webhook_url after update: %q", def.channel, webhookURL)
+		}
+	}
+
+	// Metadata-only updates must not mutate encrypted_config or webhook_secret.
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		for _, def := range definitions {
+			before := byChannel[def.channel]
+			after, err := model.Query[models.Inbox]().WhereEq("uuid", before.UUID).First(txCtx)
+			if err != nil {
+				return err
+			}
+			if after.EncryptedConfig != before.EncryptedConfig {
+				return fmt.Errorf("channel %q encrypted_config mutated by metadata-only update", def.channel)
+			}
+			if after.WebhookSecret != before.WebhookSecret {
+				return fmt.Errorf("channel %q webhook_secret mutated by metadata-only update", def.channel)
+			}
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("verify metadata-only updates preserved secrets: %v", err)
+	}
+
+	// 4. Switching a non-WhatsApp channel to WhatsApp with valid config succeeds
+	// and only then starts exposing webhook_url; switching back hides it again.
+	emailRow := byChannel[inbox.ChannelEmail]
+	authed.PutJSON("/inboxes/"+emailRow.UUID, map[string]any{
+		"channel": "whatsapp",
+		"config": map[string]any{
+			"phone_number_id": "111000222",
+			"access_token":    "switch-wa-access-secret",
+			"verify_token":    "switch-wa-verify-secret",
+		},
+	}).AssertStatus(http.StatusSeeOther)
+
+	switchedItems, switchedBody := listInboxesProp(t, authed, client)
+	for _, secret := range []string{"switch-wa-access-secret", "switch-wa-verify-secret"} {
+		if strings.Contains(switchedBody, secret) {
+			t.Fatalf("GET /inboxes leaked switch secret %q: %s", secret, switchedBody)
+		}
+	}
+	switched := inboxItemByUUID(switchedItems)[emailRow.UUID]
+	if switched == nil {
+		t.Fatalf("switched inbox %s missing from listing", emailRow.UUID)
+	}
+	if wantURL := fmt.Sprintf("/webhooks/whatsapp/%s/%s", tenant.UUID, emailRow.UUID); switched["webhook_url"] != wantURL {
+		t.Fatalf("switched inbox webhook_url = %#v, want %q", switched["webhook_url"], wantURL)
+	}
+	assertSafeWhatsAppConfigMap(t, switched, "111000222", "", "v21.0", true, true, false)
+
+	authed.PutJSON("/inboxes/"+emailRow.UUID, map[string]any{
+		"channel": "livechat",
+	}).AssertStatus(http.StatusSeeOther)
+
+	backItems, _ := listInboxesProp(t, authed, client)
+	back := inboxItemByUUID(backItems)[emailRow.UUID]
+	if back == nil {
+		t.Fatalf("inbox %s missing after switching back to livechat", emailRow.UUID)
+	}
+	if back["webhook_url"] != "" {
+		t.Fatalf("livechat inbox must not expose backend webhook_url after switching back, got %#v", back["webhook_url"])
+	}
+	if _, exists := back["whatsapp_config"]; exists {
+		t.Fatalf("livechat inbox must not expose whatsapp_config after switching back: %#v", back)
+	}
+
+	// 5. Unsupported channels retain HTTP 422 semantics on create and update.
+	for _, unsupported := range []string{"sms", "instagram", "telegram", "whatsapp_cloud", ""} {
+		name := unsupported
+		if name == "" {
+			name = "empty"
+		}
+		t.Run("unsupported/"+name, func(t *testing.T) {
+			authed.PostJSON("/inboxes", map[string]any{
+				"name":    "Unsupported Channel",
+				"channel": unsupported,
+			}).AssertStatus(http.StatusUnprocessableEntity).
+				AssertInvalid("channel")
+
+			authed.PutJSON("/inboxes/"+emailRow.UUID, map[string]any{
+				"channel": unsupported,
+			}).AssertStatus(http.StatusUnprocessableEntity).
+				AssertInvalid("channel")
+		})
+	}
+
+	// 6. deleted_at behavior is preserved: soft delete hides the inbox from the
+	// listing and blocks mutations, without removing the row.
+	metaRow := byChannel[inbox.ChannelMeta]
+	authed.Delete("/inboxes/" + metaRow.UUID).AssertStatus(http.StatusSeeOther)
+
+	afterDeleteItems, afterDeleteBody := listInboxesProp(t, authed, client)
+	if strings.Contains(afterDeleteBody, metaRow.UUID) {
+		t.Fatalf("soft-deleted inbox %s still listed: %s", metaRow.UUID, afterDeleteBody)
+	}
+	if len(afterDeleteItems) != len(definitions)-1 {
+		t.Fatalf("expected %d inboxes after soft delete, got %d", len(definitions)-1, len(afterDeleteItems))
+	}
+	if _, exists := inboxItemByUUID(afterDeleteItems)[metaRow.UUID]; exists {
+		t.Fatalf("soft-deleted inbox %s present in decoded inboxes prop", metaRow.UUID)
+	}
+
+	authed.PutJSON("/inboxes/"+metaRow.UUID, map[string]any{"name": "Ghost"}).AssertStatus(http.StatusNotFound)
+	authed.Post("/inboxes/"+metaRow.UUID+"/toggle", nil).AssertStatus(http.StatusNotFound)
+	authed.Post("/inboxes/"+metaRow.UUID+"/rotate-secret", nil).AssertStatus(http.StatusNotFound)
+	authed.Delete("/inboxes/" + metaRow.UUID).AssertStatus(http.StatusNotFound)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		got, err := model.Query[models.Inbox]().WhereEq("uuid", metaRow.UUID).First(txCtx)
+		if err != nil {
+			return fmt.Errorf("soft-deleted inbox row was physically removed: %w", err)
+		}
+		if got.DeletedAt == nil {
+			return fmt.Errorf("expected deleted_at to be set for soft-deleted inbox")
+		}
+		if got.EncryptedConfig != metaRow.EncryptedConfig {
+			return fmt.Errorf("soft delete mutated encrypted_config")
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("verify soft delete preserved row: %v", err)
+	}
+
+	// 7. Recreating an inbox for the soft-deleted channel still works, and the
+	// new row is listed while the deleted one remains hidden.
+	authed.PostJSON("/inboxes", map[string]any{
+		"name":    "Matrix Meta Replacement",
+		"channel": "meta",
+	}).AssertStatus(http.StatusSeeOther)
+
+	replacedItems, _ := listInboxesProp(t, authed, client)
+	if len(replacedItems) != len(definitions) {
+		t.Fatalf("expected %d inboxes after recreating the soft-deleted channel, got %d", len(definitions), len(replacedItems))
+	}
+	if _, exists := inboxItemByUUID(replacedItems)[metaRow.UUID]; exists {
+		t.Fatalf("soft-deleted inbox %s reappeared after recreating its channel", metaRow.UUID)
+	}
+}

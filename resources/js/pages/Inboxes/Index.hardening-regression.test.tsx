@@ -170,6 +170,116 @@ const LIVECHAT_INBOX: BackendCompatibleInbox = {
     updated_at: '2026-12-27T14:00:00Z',
 };
 
+// Backend truth (models/inbox.go inboxChannelDefinitions + handlers/inboxes/index.go
+// loadInboxes): webhook_url is exposed ONLY for the WhatsApp channel; the other four
+// channels serialize webhook_url as an empty string. has_secret is always a JSON
+// boolean and whatsapp_config is present only for channels carrying external config
+// (WhatsApp). These fixtures mirror the exact JSON shape of GET /inboxes so the test
+// exercises the backend contract instead of only the client-side getInboxWebhookUrl
+// fallback.
+const WHATSAPP_INBOX_ALL_CHANNELS: BackendCompatibleInbox = {
+    uuid: '01950000-0000-7000-8000-000000000201',
+    name: 'WhatsApp Support',
+    channel: 'whatsapp',
+    category: 'general',
+    from_address: null,
+    from_name_template: null,
+    reply_to_address: null,
+    is_active: true,
+    has_secret: true,
+    webhook_url: `/webhooks/whatsapp/${TENANT.uuid}/01950000-0000-7000-8000-000000000201`,
+    whatsapp_config: {
+        phone_number_id: '700800900',
+        waba_id: 'matrix-wa-waba',
+        api_version: 'v22.0',
+        has_access_token: true,
+        has_verify_token: true,
+        has_app_secret: true,
+    },
+    created_at: '2026-12-27T14:00:00Z',
+    updated_at: '2026-12-27T14:00:00Z',
+};
+
+const EMAIL_INBOX_ALL_CHANNELS: BackendCompatibleInbox = {
+    uuid: '01950000-0000-7000-8000-000000000202',
+    name: 'Email Support',
+    channel: 'email',
+    category: 'support',
+    from_address: null,
+    from_name_template: null,
+    reply_to_address: null,
+    is_active: true,
+    has_secret: true,
+    webhook_url: '',
+    created_at: '2026-12-27T14:00:00Z',
+    updated_at: '2026-12-27T14:00:00Z',
+};
+
+const LIVECHAT_INBOX_ALL_CHANNELS: BackendCompatibleInbox = {
+    uuid: '01950000-0000-7000-8000-000000000203',
+    name: 'Live Chat Support',
+    channel: 'livechat',
+    category: 'sales',
+    from_address: null,
+    from_name_template: null,
+    reply_to_address: null,
+    is_active: true,
+    has_secret: true,
+    webhook_url: '',
+    created_at: '2026-12-27T14:00:00Z',
+    updated_at: '2026-12-27T14:00:00Z',
+};
+
+const META_INBOX_ALL_CHANNELS: BackendCompatibleInbox = {
+    uuid: '01950000-0000-7000-8000-000000000204',
+    name: 'Meta Messaging',
+    channel: 'meta',
+    category: 'marketing',
+    from_address: null,
+    from_name_template: null,
+    reply_to_address: null,
+    is_active: true,
+    has_secret: true,
+    webhook_url: '',
+    created_at: '2026-12-27T14:00:00Z',
+    updated_at: '2026-12-27T14:00:00Z',
+};
+
+const MERCADOLIBRE_INBOX_ALL_CHANNELS: BackendCompatibleInbox = {
+    uuid: '01950000-0000-7000-8000-000000000205',
+    name: 'Mercado Libre Questions',
+    channel: 'mercadolibre',
+    category: 'commerce',
+    from_address: null,
+    from_name_template: null,
+    reply_to_address: null,
+    is_active: true,
+    has_secret: true,
+    webhook_url: '',
+    created_at: '2026-12-27T14:00:00Z',
+    updated_at: '2026-12-27T14:00:00Z',
+};
+
+const ALL_CHANNEL_INBOXES: BackendCompatibleInbox[] = [
+    WHATSAPP_INBOX_ALL_CHANNELS,
+    EMAIL_INBOX_ALL_CHANNELS,
+    LIVECHAT_INBOX_ALL_CHANNELS,
+    META_INBOX_ALL_CHANNELS,
+    MERCADOLIBRE_INBOX_ALL_CHANNELS,
+];
+
+/**
+ * Locates the read-only webhook URL input rendered for a given inbox row by its
+ * deterministic id (`webhook-url-${inbox.uuid}`).
+ */
+function webhookInputFor(uuid: string): HTMLInputElement {
+    const element = document.getElementById(`webhook-url-${uuid}`);
+    if (!(element instanceof HTMLInputElement)) {
+        throw new Error(`Missing webhook URL input for inbox ${uuid}`);
+    }
+    return element;
+}
+
 function makeProps(inboxes: BackendCompatibleInbox[]): InboxesTestPageProps {
     return {
         name: 'Inboxes',
@@ -270,6 +380,83 @@ describe('Inboxes/Index hardening regression (UIT001)', () => {
         const deleteButtons = screen.getAllByRole('button', { name: 'Delete' });
         fireEvent.click(deleteButtons[0]);
         expect(screen.getByRole('button', { name: 'Confirm delete' })).toBeTruthy();
+
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('Inboxes/Index backend webhook_url contract (UIT001)', () => {
+    it('supplies a webhook_url only for the WhatsApp channel across all five channels', () => {
+        render(<InboxesIndex {...makeProps(ALL_CHANNEL_INBOXES)} />);
+
+        const whatsappUrl = `/webhooks/whatsapp/${TENANT.uuid}/${WHATSAPP_INBOX_ALL_CHANNELS.uuid}`;
+
+        // The WhatsApp inbox exposes the backend webhook_url value verbatim.
+        expect(webhookInputFor(WHATSAPP_INBOX_ALL_CHANNELS.uuid).value).toBe(whatsappUrl);
+
+        // Every non-WhatsApp channel received an empty backend webhook_url and must
+        // not fabricate a URL on the client.
+        for (const inbox of [
+            EMAIL_INBOX_ALL_CHANNELS,
+            LIVECHAT_INBOX_ALL_CHANNELS,
+            META_INBOX_ALL_CHANNELS,
+            MERCADOLIBRE_INBOX_ALL_CHANNELS,
+        ]) {
+            expect(inbox.webhook_url).toBe('');
+            expect(webhookInputFor(inbox.uuid).value).toBe('');
+        }
+
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it('does not derive a WhatsApp webhook_url for non-WhatsApp channels even when a tenant uuid exists', () => {
+        render(<InboxesIndex {...makeProps(ALL_CHANNEL_INBOXES)} />);
+
+        // The client-side getInboxWebhookUrl fallback must only ever synthesize a
+        // webhook path for WhatsApp; non-WhatsApp rows stay empty despite an active tenant.
+        for (const inbox of [
+            EMAIL_INBOX_ALL_CHANNELS,
+            LIVECHAT_INBOX_ALL_CHANNELS,
+            META_INBOX_ALL_CHANNELS,
+            MERCADOLIBRE_INBOX_ALL_CHANNELS,
+        ]) {
+            const value = webhookInputFor(inbox.uuid).value;
+            expect(value).not.toContain('/webhooks/');
+            expect(value).toBe('');
+        }
+
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it('renders all five channels with backend-shaped props and boolean has_secret', () => {
+        render(<InboxesIndex {...makeProps(ALL_CHANNEL_INBOXES)} />);
+
+        const listSection = screen.getByRole('region', { name: 'Tenant inboxes' });
+
+        for (const inbox of ALL_CHANNEL_INBOXES) {
+            expect(within(listSection).getByText(inbox.name)).toBeTruthy();
+        }
+
+        // has_secret is a boolean on the backend; every fixture inbox has a secret.
+        for (const inbox of ALL_CHANNEL_INBOXES) {
+            expect(typeof inbox.has_secret).toBe('boolean');
+            expect(inbox.has_secret).toBe(true);
+        }
+
+        // whatsapp_config is present only for the WhatsApp (external-config) channel.
+        expect(WHATSAPP_INBOX_ALL_CHANNELS.whatsapp_config).not.toBeNull();
+        for (const inbox of [
+            EMAIL_INBOX_ALL_CHANNELS,
+            LIVECHAT_INBOX_ALL_CHANNELS,
+            META_INBOX_ALL_CHANNELS,
+            MERCADOLIBRE_INBOX_ALL_CHANNELS,
+        ]) {
+            expect(inbox.whatsapp_config ?? null).toBeNull();
+        }
+
+        // WhatsApp public config renders; secrets stay masked as "Configured".
+        expect(within(listSection).getByText('700800900')).toBeTruthy();
+        expect(within(listSection).getByText('v22.0')).toBeTruthy();
 
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });

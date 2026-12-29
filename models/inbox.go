@@ -26,6 +26,63 @@ const (
 	InboxMediaIngestionReject = "reject"
 )
 
+// inboxChannelDefinition declares one supported inbox channel and its capabilities.
+type inboxChannelDefinition struct {
+	channel            string
+	supportsWebhookURL bool
+	hasExternalConfig  bool
+}
+
+// inboxChannelDefinitions is the canonical ordered list of supported inbox channels.
+var inboxChannelDefinitions = []inboxChannelDefinition{
+	{channel: InboxChannelEmail},
+	{channel: InboxChannelLivechat},
+	{channel: InboxChannelWhatsApp, supportsWebhookURL: true, hasExternalConfig: true},
+	{channel: InboxChannelMeta},
+	{channel: InboxChannelMercadoLibre},
+}
+
+// SupportedInboxChannels returns a copy of the supported inbox channels in canonical order.
+func SupportedInboxChannels() []string {
+	channels := make([]string, len(inboxChannelDefinitions))
+	for i, def := range inboxChannelDefinitions {
+		channels[i] = def.channel
+	}
+
+	return channels
+}
+
+// IsSupportedInboxChannel reports whether channel is one of the supported inbox channels.
+func IsSupportedInboxChannel(channel string) bool {
+	_, ok := inboxChannelDefinitionFor(channel)
+
+	return ok
+}
+
+// InboxChannelSupportsWebhookURL reports whether channel exposes a webhook URL.
+func InboxChannelSupportsWebhookURL(channel string) bool {
+	def, ok := inboxChannelDefinitionFor(channel)
+
+	return ok && def.supportsWebhookURL
+}
+
+// InboxChannelHasExternalConfig reports whether channel carries external configuration.
+func InboxChannelHasExternalConfig(channel string) bool {
+	def, ok := inboxChannelDefinitionFor(channel)
+
+	return ok && def.hasExternalConfig
+}
+
+func inboxChannelDefinitionFor(channel string) (inboxChannelDefinition, bool) {
+	for _, def := range inboxChannelDefinitions {
+		if def.channel == channel {
+			return def, true
+		}
+	}
+
+	return inboxChannelDefinition{}, false
+}
+
 // WhatsAppConfigResponse exposes non-secret WhatsApp configuration identifiers
 // and boolean presence flags without ever exposing secrets.
 type WhatsAppConfigResponse struct {
@@ -99,7 +156,7 @@ func (i Inbox) SafeWhatsAppConfig(ctx context.Context) (*WhatsAppConfigResponse,
 	if ctx == nil {
 		return nil, errors.New("models: context is required")
 	}
-	if i.Channel != InboxChannelWhatsApp {
+	if !InboxChannelHasExternalConfig(i.Channel) {
 		return nil, nil
 	}
 	if strings.TrimSpace(i.EncryptedConfig) == "" {
@@ -127,7 +184,7 @@ func (i Inbox) WithSafeWhatsAppConfig(ctx context.Context) (Inbox, error) {
 	if ctx == nil {
 		return Inbox{}, errors.New("models: context is required")
 	}
-	if i.Channel != InboxChannelWhatsApp {
+	if !InboxChannelHasExternalConfig(i.Channel) {
 		i.WhatsAppConfig = nil
 		return i, nil
 	}
@@ -146,7 +203,7 @@ func (i Inbox) WithSafeWhatsAppConfig(ctx context.Context) (Inbox, error) {
 // IDs, encrypted_config, webhook_secret, or plaintext WhatsApp secrets.
 func (i Inbox) MarshalJSON() ([]byte, error) {
 	var waCfg *WhatsAppConfigResponse
-	if i.Channel == InboxChannelWhatsApp && i.WhatsAppConfig != nil {
+	if InboxChannelHasExternalConfig(i.Channel) && i.WhatsAppConfig != nil {
 		copied := WhatsAppConfigResponse{
 			PhoneNumberID:  strings.TrimSpace(i.WhatsAppConfig.PhoneNumberID),
 			WABAID:         strings.TrimSpace(i.WhatsAppConfig.WABAID),

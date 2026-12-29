@@ -2,7 +2,6 @@ package jobs_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"go.laravel.com/broadcast"
-	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
@@ -113,7 +111,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 	}
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	// 1. pending -> sent
 	client.Attempt(jobs.ProcessWhatsAppStatusJob{
@@ -139,7 +137,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 		t.Fatalf("after sent: whatsapp_status = %v, want sent", updated.ChannelMetadata.V["whatsapp_status"])
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 
 	// 2. sent -> delivered (preserves delivery_status = "sent")
 	client.Attempt(jobs.ProcessWhatsAppStatusJob{
@@ -165,7 +163,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 		t.Fatalf("after delivered: timestamp = %v, want 1700000002", updated.ChannelMetadata.V["whatsapp_status_timestamp"])
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](2)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](2)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 2)
 
 	// 3. Delayed sent and duplicate delivered must be ignored without extra broadcasts.
 	for _, delayed := range []struct {
@@ -195,7 +193,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 		t.Fatalf("after delayed events: timestamp regressed to %v", updated.ChannelMetadata.V["whatsapp_status_timestamp"])
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](2)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](2)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 2)
 
 	// 4. delivered -> read (preserves delivery_status = "sent")
 	client.Attempt(jobs.ProcessWhatsAppStatusJob{
@@ -215,7 +213,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 		t.Fatalf("after read: whatsapp_status = %v, want read", updated.ChannelMetadata.V["whatsapp_status"])
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 3)
 
 	// 5. Delayed delivered, sent, read, and failed after read must all be ignored.
 	for _, delayed := range []string{"sent", "delivered", "read", "failed"} {
@@ -242,7 +240,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 		t.Fatalf("after post-read delayed events: timestamp = %v, want 1700000003", updated.ChannelMetadata.V["whatsapp_status_timestamp"])
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 3)
 
 	// 6. Legacy wa_status key in existing metadata is also respected monotonically.
 	legacyMsg := createWhatsAppMessageWithWamid(t, ctx, fix, models.MessageDirectionOutbound, models.MessageDeliveryStatusSent, "wamid.legacy.1", map[string]any{
@@ -259,7 +257,7 @@ func TestProcessWhatsAppStatusJobMonotonicProgressionAndDelayedEventIgnorance(t 
 		t.Fatalf("delayed sent mutated legacy wa_status message: %#v", legacyUpdated.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 3)
 }
 
 func TestProcessWhatsAppStatusJobOutOfOrderCombinations(t *testing.T) {
@@ -359,7 +357,7 @@ func TestProcessWhatsAppStatusJobOutOfOrderCombinations(t *testing.T) {
 			msg := createWhatsAppMessageWithWamid(t, ctx, fix, models.MessageDirectionOutbound, tc.initialDelivery, wamid, tc.initialMeta)
 
 			dispatched := eventtest.New(client)
-			broadcasts := broadcasttest.New(client)
+			recorder := newOfflineJobRecorder(t)
 
 			for stepIdx, st := range tc.sequence {
 				var errMsg *string
@@ -394,7 +392,7 @@ func TestProcessWhatsAppStatusJobOutOfOrderCombinations(t *testing.T) {
 				t.Fatalf("whatsapp_status = %q, want %q", gotWAStatus, tc.wantWAStatus)
 			}
 			dispatched.AssertDispatchedTimes[conversation.MessageSent](tc.wantBroadcasts)
-			broadcasts.AssertBroadcastedTimes[ws.MessageSent](tc.wantBroadcasts)
+			assertRecordedCount(t, recorder, ws.EventMessageSent, tc.wantBroadcasts)
 		})
 	}
 }
@@ -413,7 +411,7 @@ func TestProcessWhatsAppStatusJobUnknownWamidAndCrossTenantIsolation(t *testing.
 	})
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	// Unknown wamid acknowledges cleanly without fatal failure or broadcasts.
 	client.Attempt(jobs.ProcessWhatsAppStatusJob{
@@ -453,7 +451,9 @@ func TestProcessWhatsAppStatusJobUnknownWamidAndCrossTenantIsolation(t *testing.
 	}
 
 	dispatched.AssertNothingDispatched()
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 
 	// When both tenants have the same wamid, updating tenant 2 only mutates tenant 2's message.
 	shared1 := createWhatsAppMessageWithWamid(t, ctx, fix1, models.MessageDirectionOutbound, models.MessageDeliveryStatusPending, "wamid.both-tenants.1", nil)
@@ -477,7 +477,7 @@ func TestProcessWhatsAppStatusJobUnknownWamidAndCrossTenantIsolation(t *testing.
 		t.Fatalf("tenant 2 message not updated: delivery=%q meta=%#v", reloadedShared2.DeliveryStatus, reloadedShared2.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 
 	// Inbox mismatch within the same tenant is also a no-op.
 	client.Attempt(jobs.ProcessWhatsAppStatusJob{
@@ -498,7 +498,7 @@ func TestProcessWhatsAppStatusJobUnknownWamidAndCrossTenantIsolation(t *testing.
 		t.Fatalf("inbox mismatch mutated message: %#v", afterMismatch.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 }
 
 func TestProcessWhatsAppStatusJobFailedEventSanitizesLastErrorAndBroadcastsSafely(t *testing.T) {
@@ -525,7 +525,7 @@ func TestProcessWhatsAppStatusJobFailedEventSanitizesLastErrorAndBroadcastsSafel
 	})
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	rawErrMsg := fmt.Sprintf(
 		"POST https://user:topsecret@graph.facebook.com/v21.0/messages failed with Authorization: Bearer %s token=%s webhook=%s {\"api_key\":\"json-secret-value\"}",
@@ -581,35 +581,34 @@ func TestProcessWhatsAppStatusJobFailedEventSanitizesLastErrorAndBroadcastsSafel
 			ev.AgentKind == fix.agent.Kind
 	})
 
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageSent, b broadcasttest.Broadcast) bool {
-		raw, err := json.Marshal(ev)
-		if err != nil {
-			t.Fatalf("marshal ws.MessageSent: %v", err)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
+	sentEvents := recordedEventsNamed(recorder, ws.EventMessageSent)
+	if len(sentEvents) != 1 {
+		t.Fatalf("message.sent broadcasts = %d, want 1: %+v", len(sentEvents), recorder.Events())
+	}
+	recorded := sentEvents[0]
+	decoded := recorded.Payload
+	for _, forbiddenKey := range []string{"last_error", "tenant_id", "message_id", "inbox_id", "agent_id", "id"} {
+		if _, exists := decoded[forbiddenKey]; exists {
+			t.Fatalf("broadcast payload exposed forbidden key %q: %+v", forbiddenKey, decoded)
 		}
-		var decoded map[string]any
-		if err := json.Unmarshal(raw, &decoded); err != nil {
-			t.Fatalf("unmarshal ws.MessageSent: %v", err)
+	}
+	payload := fmt.Sprintf("%v", decoded)
+	for _, forbidden := range []string{accessToken, appSecret, webhookSecret, "[REDACTED]"} {
+		if strings.Contains(payload, forbidden) {
+			t.Fatalf("broadcast payload leaked %q: %s", forbidden, payload)
 		}
-		for _, forbiddenKey := range []string{"last_error", "tenant_id", "message_id", "inbox_id", "agent_id", "id"} {
-			if _, exists := decoded[forbiddenKey]; exists {
-				t.Fatalf("broadcast payload exposed forbidden key %q: %s", forbiddenKey, string(raw))
-			}
-		}
-		payload := string(raw)
-		for _, forbidden := range []string{accessToken, appSecret, webhookSecret, "[REDACTED]"} {
-			if strings.Contains(payload, forbidden) {
-				t.Fatalf("broadcast payload leaked %q: %s", forbidden, payload)
-			}
-		}
+	}
 
-		return b.Queued &&
-			len(b.Channels) == 2 &&
-			b.Channels[0] == broadcast.Private("tenant."+fix.tenantUUID+".inboxes") &&
-			b.Channels[1] == broadcast.Private("tenant."+fix.tenantUUID+".conversation."+fix.conv.UUID) &&
-			ev.DeliveryStatus == models.MessageDeliveryStatusFailed &&
-			ev.MessageUUID == msg.UUID
-	})
+	if len(recorded.Channels) != 2 ||
+		recorded.Channels[0] != broadcast.Private("tenant."+fix.tenantUUID+".inboxes").String() ||
+		recorded.Channels[1] != broadcast.Private("tenant."+fix.tenantUUID+".conversation."+fix.conv.UUID).String() {
+		t.Fatalf("message.sent channels = %v", recorded.Channels)
+	}
+	ev := decodeRecordedEvent[ws.MessageSent](t, recorded)
+	if ev.DeliveryStatus != models.MessageDeliveryStatusFailed || ev.MessageUUID != msg.UUID {
+		t.Fatalf("message.sent payload = %+v", ev)
+	}
 
 	// Delayed sent/delivered/read or duplicate failed must not overwrite failed state.
 	for _, delayed := range []string{"sent", "delivered", "read", "failed"} {
@@ -626,7 +625,7 @@ func TestProcessWhatsAppStatusJobFailedEventSanitizesLastErrorAndBroadcastsSafel
 		t.Fatalf("failed message regressed after delayed events: delivery=%q meta=%#v", afterDelayed.DeliveryStatus, afterDelayed.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 
 	// Failed event with nil ErrorMessage and zero ErrorCode uses safe fallback.
 	fallbackMsg := createWhatsAppMessageWithWamid(t, ctx, fix, models.MessageDirectionOutbound, models.MessageDeliveryStatusSent, "wamid.fail.fallback", nil)
@@ -664,7 +663,7 @@ func TestProcessWhatsAppStatusJobRollbackValidationAndQueueRoundTrip(t *testing.
 		msg := createWhatsAppMessageWithWamid(t, ctx, fix, models.MessageDirectionOutbound, models.MessageDeliveryStatusSent, "wamid.rb.1", nil)
 
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
 			if err := (jobs.ProcessWhatsAppStatusJob{
@@ -687,7 +686,9 @@ func TestProcessWhatsAppStatusJobRollbackValidationAndQueueRoundTrip(t *testing.
 			t.Fatalf("expected rolled-back status, got %#v", reloaded.ChannelMetadata.V)
 		}
 		dispatched.AssertNothingDispatched()
-		broadcasts.AssertNothingBroadcasted()
+		if got := len(recorder.Events()); got != 0 {
+			t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+		}
 	})
 
 	t.Run("validates required fields and unsupported statuses", func(t *testing.T) {
@@ -723,7 +724,7 @@ func TestProcessWhatsAppStatusJobRollbackValidationAndQueueRoundTrip(t *testing.
 		msg := createWhatsAppMessageWithWamid(t, ctx, fix, models.MessageDirectionOutbound, models.MessageDeliveryStatusSent, "wamid.queue.1", nil)
 
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		if _, err := queue.Dispatch(ctx, jobs.ProcessWhatsAppStatusJob{
 			TenantID:          fix.tenantID,
@@ -749,7 +750,7 @@ func TestProcessWhatsAppStatusJobRollbackValidationAndQueueRoundTrip(t *testing.
 			t.Fatalf("whatsapp_status = %v, want read", updated.ChannelMetadata.V["whatsapp_status"])
 		}
 		dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+		assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 	})
 }
 
@@ -819,7 +820,7 @@ func TestProcessWhatsAppStatusJobInboxScopedLookupAndDirectionFilter(t *testing.
 	}
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	client.Attempt(jobs.ProcessWhatsAppStatusJob{
 		TenantID:          fix.tenantID,
@@ -843,7 +844,7 @@ func TestProcessWhatsAppStatusJobInboxScopedLookupAndDirectionFilter(t *testing.
 		t.Fatalf("inbound message mutated: delivery=%q meta=%#v", reloadedInbound.DeliveryStatus, reloadedInbound.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 	dispatched.AssertDispatched(func(ev conversation.MessageSent) bool {
 		return ev.ConversationUUID == convB.UUID && ev.InboxUUID == inboxB.UUID && ev.MessageUUID == msgB.UUID
 	})
@@ -866,7 +867,7 @@ func TestProcessWhatsAppStatusJobInboxScopedLookupAndDirectionFilter(t *testing.
 		t.Fatalf("inbox A job leaked into inbox B message: meta=%#v", updatedB.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](2)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](2)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 2)
 
 	// InboxUUID-only job (InboxID == 0) still resolves and applies when the
 	// UUID matches, and is a no-op when it does not.
@@ -894,5 +895,5 @@ func TestProcessWhatsAppStatusJobInboxScopedLookupAndDirectionFilter(t *testing.
 		t.Fatalf("mismatched inbox uuid mutated message: meta=%#v", uuidOnlyAfterMismatch.ChannelMetadata.V)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 3)
 }

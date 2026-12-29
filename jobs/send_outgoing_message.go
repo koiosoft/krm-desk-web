@@ -13,7 +13,6 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/event"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 
@@ -21,7 +20,6 @@ import (
 	"app/inbox"
 	"app/models"
 	"app/services"
-	"app/ws"
 )
 
 const (
@@ -383,14 +381,6 @@ func buildMessageSentEvent(
 	}
 
 	return ev
-}
-
-func publishMessageSent(ctx context.Context, sent conversation.MessageSent) error {
-	if err := event.Dispatch(ctx, sent); err != nil {
-		return err
-	}
-
-	return ws.PublishMessageSent(ctx, sent)
 }
 
 func buildOutboundAttachments(attachments []models.Attachment) []inbox.OutboundAttachment {

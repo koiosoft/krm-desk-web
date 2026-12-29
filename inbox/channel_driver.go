@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 
 	"go.laravel.com/validation"
@@ -20,14 +21,6 @@ const (
 	ChannelMeta         = models.InboxChannelMeta
 	ChannelMercadoLibre = models.InboxChannelMercadoLibre
 )
-
-var requiredChannels = []string{
-	ChannelEmail,
-	ChannelLivechat,
-	ChannelWhatsApp,
-	ChannelMeta,
-	ChannelMercadoLibre,
-}
 
 // ErrUnknownChannel reports that a requested or configured inbox channel is
 // not among the supported channels. It carries HTTP 422 so handlers can pass
@@ -87,10 +80,11 @@ type Registry struct {
 var defaultRegistry = NewRegistry()
 
 // NewRegistry constructs a Registry pre-populated with the real WhatsApp
-// Cloud API driver and safe stub drivers for the remaining required channels.
+// Cloud API driver and safe stub drivers for the remaining supported channels.
 func NewRegistry() *Registry {
-	drivers := make(map[string]ChannelDriver, len(requiredChannels))
-	for _, channel := range requiredChannels {
+	channels := models.SupportedInboxChannels()
+	drivers := make(map[string]ChannelDriver, len(channels))
+	for _, channel := range channels {
 		if channel == ChannelWhatsApp {
 			drivers[channel] = NewWhatsAppDriver()
 			continue
@@ -119,7 +113,7 @@ func (r *Registry) Register(driver ChannelDriver) error {
 	defer r.mu.Unlock()
 
 	if r.drivers == nil {
-		r.drivers = make(map[string]ChannelDriver, len(requiredChannels))
+		r.drivers = make(map[string]ChannelDriver, len(models.SupportedInboxChannels()))
 	}
 	r.drivers[channel] = driver
 
@@ -180,22 +174,14 @@ func Driver(channel string) (ChannelDriver, error) {
 	return defaultRegistry.Driver(channel)
 }
 
-// IsSupportedChannel reports whether channel is one of the required inbox channels.
+// IsSupportedChannel reports whether channel is one of the supported inbox channels.
 func IsSupportedChannel(channel string) bool {
-	switch channel {
-	case ChannelEmail, ChannelLivechat, ChannelWhatsApp, ChannelMeta, ChannelMercadoLibre:
-		return true
-	default:
-		return false
-	}
+	return models.IsSupportedInboxChannel(channel)
 }
 
-// SupportedChannels returns a copy of the required channel constants.
+// SupportedChannels returns the supported inbox channels in canonical order.
 func SupportedChannels() []string {
-	channels := make([]string, len(requiredChannels))
-	copy(channels, requiredChannels)
-
-	return channels
+	return models.SupportedInboxChannels()
 }
 
 // ValidateChannel rejects unknown channel names with an HTTP 422 error.
@@ -212,7 +198,7 @@ type ChannelRule struct{}
 
 func (ChannelRule) Validate(_ context.Context, field validation.Field) error {
 	if err := ValidateChannel(field.String()); err != nil {
-		return field.Fail("The :attribute must be one of: email, livechat, whatsapp, meta, mercadolibre.")
+		return field.Fail("The :attribute must be one of: " + strings.Join(models.SupportedInboxChannels(), ", ") + ".")
 	}
 
 	return nil

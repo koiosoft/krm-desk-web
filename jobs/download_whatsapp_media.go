@@ -9,7 +9,6 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/event"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 
@@ -18,7 +17,6 @@ import (
 	"app/inbox"
 	"app/models"
 	"app/services"
-	"app/ws"
 )
 
 const defaultMediaDownloadErrorMsg = "whatsapp media download failed"
@@ -552,12 +550,4 @@ func lookupMediaConfig(ctx context.Context) (cfg *appconfig.Media) {
 	}()
 
 	return appconfig.MediaFrom(ctx)
-}
-
-func publishAttachmentUpdated(ctx context.Context, updated conversation.AttachmentUpdated) error {
-	if err := event.Dispatch(ctx, updated); err != nil {
-		return err
-	}
-
-	return ws.PublishAttachmentUpdated(ctx, updated)
 }

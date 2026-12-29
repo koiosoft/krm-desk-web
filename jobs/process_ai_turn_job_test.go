@@ -17,8 +17,6 @@ import (
 	"unicode/utf8"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/broadcast"
-	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
@@ -360,6 +358,39 @@ func seedAIJobFixture(t *testing.T, ctx context.Context, slug string) aiTurnJobF
 	return fix
 }
 
+// recordedAIJobBroadcasts returns recorded events matching eventName.
+// Job post-COMMIT publishes go through resolveBroadcaster(), which bypasses
+// the Laravel broadcast driver that broadcasttest intercepts, so the
+// RecordingBroadcaster (injected via newOfflineJobRecorder) is the observer.
+func recordedAIJobBroadcasts(recorder *ws.RecordingBroadcaster, eventName string) []ws.RecordedEvent {
+	var out []ws.RecordedEvent
+	for _, ev := range recorder.Events() {
+		if ev.EventName == eventName {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// assertAIJobBroadcastCount asserts that exactly want events named eventName
+// were recorded.
+func assertAIJobBroadcastCount(t *testing.T, recorder *ws.RecordingBroadcaster, eventName string, want int) {
+	t.Helper()
+
+	if got := len(recordedAIJobBroadcasts(recorder, eventName)); got != want {
+		t.Fatalf("%s broadcasts = %d, want %d (all recorded: %+v)", eventName, got, want, recorder.Events())
+	}
+}
+
+// assertNoAIJobBroadcasts asserts nothing was broadcast at all.
+func assertNoAIJobBroadcasts(t *testing.T, recorder *ws.RecordingBroadcaster) {
+	t.Helper()
+
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
+}
+
 func setAIJobWindow(t *testing.T, ctx context.Context, tenantID, conversationID int64, expiresAt time.Time) {
 	t.Helper()
 
@@ -545,7 +576,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 		setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
 			msg2 := models.Message{
@@ -581,7 +612,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 			t.Fatalf("expected 0 turn logs for absorbed job, got %d", len(logs))
 		}
 		queued.AssertNothingPushed()
-		broadcasts.AssertNothingBroadcasted()
+		assertNoAIJobBroadcasts(t, recorder)
 	})
 
 	t.Run("skipped preturn short-circuits without model calls", func(t *testing.T) {
@@ -601,7 +632,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 		}
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		err := (jobs.ProcessAITurnJob{
 			TenantID:         fix.tenantID,
@@ -623,7 +654,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 			t.Fatalf("expected 1 skipped_preturn log, got %+v", logs)
 		}
 		queued.AssertNothingPushed()
-		broadcasts.AssertNothingBroadcasted()
+		assertNoAIJobBroadcasts(t, recorder)
 	})
 
 	t.Run("media handoff_human short-circuits at zero tokens and broadcasts note + conversation update", func(t *testing.T) {
@@ -653,7 +684,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 		}
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 		events := eventtest.New(client)
 
 		err := (jobs.ProcessAITurnJob{
@@ -703,16 +734,20 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 		events.AssertDispatchedTimes[conversation.MessageSent](1)
 		events.AssertDispatchedTimes[conversation.ConversationUpdated](1)
 
-		broadcasts.AssertBroadcastedTimes[ws.InternalNote](1)
-		broadcasts.AssertBroadcasted(func(ev ws.InternalNote, b broadcasttest.Broadcast) bool {
-			return b.Queued &&
-				len(b.Channels) == 1 &&
-				b.Channels[0] == broadcast.Private("tenant."+fix.tenantUUID+".conversation."+fix.conversation.UUID) &&
-				ev.MessageUUID == msgs[1].UUID &&
-				ev.Direction == models.MessageDirectionInternalNote &&
-				ev.SenderType == models.MessageSenderTypeSystem
-		})
-		broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](1)
+		notes := recordedAIJobBroadcasts(recorder, ws.EventInternalNoteCreated)
+		if len(notes) != 1 {
+			t.Fatalf("internal_note.created broadcasts = %d, want 1", len(notes))
+		}
+		note := notes[0]
+		if len(note.Channels) != 1 || note.Channels[0] != "private-tenant."+fix.tenantUUID+".conversation."+fix.conversation.UUID {
+			t.Fatalf("internal note channels = %v, want private-tenant.%s.conversation.%s", note.Channels, fix.tenantUUID, fix.conversation.UUID)
+		}
+		if note.Payload["message_uuid"] != msgs[1].UUID ||
+			note.Payload["direction"] != models.MessageDirectionInternalNote ||
+			note.Payload["sender_type"] != models.MessageSenderTypeSystem {
+			t.Fatalf("unexpected internal note payload: %+v", note.Payload)
+		}
+		assertAIJobBroadcastCount(t, recorder, ws.EventConversationUpdated, 1)
 	})
 
 	t.Run("media ask_text short-circuits at zero tokens without pausing AI", func(t *testing.T) {
@@ -749,7 +784,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 		}
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		err := (jobs.ProcessAITurnJob{
 			TenantID:         fix.tenantID,
@@ -775,7 +810,7 @@ func TestProcessAITurnJobCoalescingAndPreTurnShortCircuits(t *testing.T) {
 			t.Fatalf("unexpected ask_text logs: %+v", logs)
 		}
 		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
-		broadcasts.AssertNothingBroadcasted()
+		assertNoAIJobBroadcasts(t, recorder)
 	})
 }
 
@@ -927,7 +962,7 @@ func TestProcessAITurnJobDirectGenerationLatencyAndNoOpenTx(t *testing.T) {
 	defer jobs.WithLLMRegistry(reg)()
 
 	queued := queuetest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	err := (jobs.ProcessAITurnJob{
 		TenantID:         fix.tenantID,
@@ -978,7 +1013,7 @@ func TestProcessAITurnJobDirectGenerationLatencyAndNoOpenTx(t *testing.T) {
 			pushed.Job.TenantUUID == fix.tenantUUID &&
 			pushed.Job.MessageID == outMsg.ID
 	})
-	broadcasts.AssertNothingBroadcasted()
+	assertNoAIJobBroadcasts(t, recorder)
 }
 
 func TestProcessAITurnJobJEVSupervisionRetryClarifyHandoffAndFallback(t *testing.T) {
@@ -1186,7 +1221,7 @@ func TestProcessAITurnJobJEVSupervisionRetryClarifyHandoffAndFallback(t *testing
 		defer jobs.WithLLMRegistry(reg)()
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		err := (jobs.ProcessAITurnJob{
 			TenantID:         fix.tenantID,
@@ -1209,8 +1244,8 @@ func TestProcessAITurnJobJEVSupervisionRetryClarifyHandoffAndFallback(t *testing
 			t.Fatalf("unexpected handoff turn log: %+v", logs)
 		}
 		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
-		broadcasts.AssertBroadcastedTimes[ws.InternalNote](1)
-		broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](1)
+		assertAIJobBroadcastCount(t, recorder, ws.EventInternalNoteCreated, 1)
+		assertAIJobBroadcastCount(t, recorder, ws.EventConversationUpdated, 1)
 	})
 
 	t.Run("JEV repeated RETRY stops at max 1 retry and falls back to handoff_human with Reverb broadcasts", func(t *testing.T) {
@@ -1253,7 +1288,7 @@ func TestProcessAITurnJobJEVSupervisionRetryClarifyHandoffAndFallback(t *testing
 		defer jobs.WithLLMRegistry(reg)()
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 		events := eventtest.New(client)
 
 		err := (jobs.ProcessAITurnJob{
@@ -1285,8 +1320,8 @@ func TestProcessAITurnJobJEVSupervisionRetryClarifyHandoffAndFallback(t *testing
 		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
 		events.AssertDispatchedTimes[conversation.MessageSent](1)
 		events.AssertDispatchedTimes[conversation.ConversationUpdated](1)
-		broadcasts.AssertBroadcastedTimes[ws.InternalNote](1)
-		broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](1)
+		assertAIJobBroadcastCount(t, recorder, ws.EventInternalNoteCreated, 1)
+		assertAIJobBroadcastCount(t, recorder, ws.EventConversationUpdated, 1)
 	})
 
 	t.Run("JEV decision provider error respects jev_fallback_action=approve", func(t *testing.T) {
@@ -1390,7 +1425,7 @@ func TestProcessAITurnJobTx2RaceGuardAndErrorLogging(t *testing.T) {
 		defer jobs.WithLLMRegistry(reg)()
 
 		queued := queuetest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		err := (jobs.ProcessAITurnJob{
 			TenantID:         fix.tenantID,
@@ -1416,7 +1451,7 @@ func TestProcessAITurnJobTx2RaceGuardAndErrorLogging(t *testing.T) {
 			t.Fatalf("expected only 2 inbound messages (no outbound AI reply), got %d", len(msgs))
 		}
 		queued.AssertNothingPushed()
-		broadcasts.AssertNothingBroadcasted()
+		assertNoAIJobBroadcasts(t, recorder)
 	})
 
 	t.Run("persists error turn log with sanitized error and fails job on primary provider failure", func(t *testing.T) {
@@ -1594,6 +1629,17 @@ func TestProcessAITurnJobPropagatesPostCommitDispatchAndBroadcastErrors(t *testi
 		}
 		_ = ln.Close()
 
+		// The reverb broadcaster and its env are bound per test so that neither
+		// the sibling subtest above nor any other test in this package can
+		// change whether the post-commit broadcast below fails.
+		t.Setenv("BROADCAST_CONNECTION", "reverb")
+		t.Setenv("REVERB_APP_ID", "1001")
+		t.Setenv("REVERB_APP_KEY", "test-reverb-key")
+		t.Setenv("REVERB_APP_SECRET", "test-reverb-secret")
+		t.Setenv("REVERB_HOST", "127.0.0.1")
+		t.Setenv("REVERB_PORT", port)
+		t.Setenv("REVERB_SCHEME", "http")
+
 		client := newAIJobTestClient(t, laraveltest.Env(map[string]string{
 			"BROADCAST_CONNECTION": "reverb",
 			"REVERB_APP_ID":        "1001",
@@ -1603,6 +1649,9 @@ func TestProcessAITurnJobPropagatesPostCommitDispatchAndBroadcastErrors(t *testi
 			"REVERB_PORT":          port,
 			"REVERB_SCHEME":        "http",
 		}))
+		// Clear any broadcaster another test installed before this one and
+		// restore the previous broadcaster when this subtest finishes.
+		t.Cleanup(jobs.WithBroadcaster(ws.DefaultBroadcaster()))
 		client.TravelTo(t0)
 		ctx := client.Context()
 
@@ -1610,9 +1659,27 @@ func TestProcessAITurnJobPropagatesPostCommitDispatchAndBroadcastErrors(t *testi
 		setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
 
 		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
-			// Clear handoff_message so SendOutgoingMessageJob is not queued and InternalNote broadcast triggers directly.
+			// Clear handoff_message so SendOutgoingMessageJob is not queued and
+			// the InternalNote broadcast triggers directly; the fake Reverb port
+			// below is closed, so that broadcast cannot reach a live server and
+			// the resulting transport error must propagate out of Handle.
+			//
+			// AIProfile has no ai_enabled/ai_paused columns: the only profile
+			// flag that can make the turn skip is is_active, so that is
+			// re-asserted here. Pause state lives on the conversation, so it is
+			// cleared explicitly because the sibling subtest above can leave the
+			// conversation paused, which would make the turn skip without any
+			// post-commit broadcast to fail.
 			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
 				"handoff_message": nil,
+				"is_active":       true,
+			}); err != nil {
+				return err
+			}
+			if err := model.Update(txCtx, &fix.conversation, db.Values{
+				"ai_paused":       false,
+				"ai_paused_at":    nil,
+				"ai_pause_reason": nil,
 			}); err != nil {
 				return err
 			}
@@ -2204,7 +2271,7 @@ func TestProcessAITurnJobZeroRetrievalOnAllNonProceedExits(t *testing.T) {
 			fix := seedAIJobFixture(t, ctx, "zero-ret-"+name)
 			setAIJobWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
 			_ = queuetest.New(client)
-			_ = broadcasttest.New(client)
+			_ = newOfflineJobRecorder(t)
 
 			var retrieveCalls, embedCalls, llmCalls atomic.Int32
 			reg := llm.NewRegistry()

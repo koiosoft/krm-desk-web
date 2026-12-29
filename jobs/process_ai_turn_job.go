@@ -351,10 +351,10 @@ func executeAITurnPostCommitWork(ctx context.Context, work services.AITurnPostCo
 				note.Message,
 				nil,
 			)
-			return ws.PublishInternalNote(execCtx, wsNote)
+			return resolveBroadcaster().PublishInternalNote(execCtx, wsNote)
 		},
 		PublishConversationUpdated: func(execCtx context.Context, ev conversation.ConversationUpdated) error {
-			return ws.PublishConversationUpdated(execCtx, ev)
+			return resolveBroadcaster().PublishConversationUpdated(execCtx, ev)
 		},
 	})
 }

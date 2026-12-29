@@ -108,7 +108,7 @@ func (j CheckAgentOfflineJob) Handle(ctx context.Context) error {
 
 		if callerInTx {
 			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-				return ws.PublishAvailabilityUpdated(afterCtx, availabilityEv)
+				return publishAvailabilityUpdated(afterCtx, availabilityEv)
 			})
 		}
 
@@ -121,5 +121,5 @@ func (j CheckAgentOfflineJob) Handle(ctx context.Context) error {
 		return nil
 	}
 
-	return ws.PublishAvailabilityUpdated(ctx, availabilityEv)
+	return publishAvailabilityUpdated(ctx, availabilityEv)
 }

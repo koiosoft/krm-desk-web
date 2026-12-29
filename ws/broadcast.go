@@ -377,341 +377,57 @@ func NewAvailabilityUpdated(tenantUUID string, member models.TenantUser, agent *
 
 // PublishInboxUpdated queues a tenant inbox update for Reverb delivery after COMMIT.
 func PublishInboxUpdated(ctx context.Context, ev InboxUpdated) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := TenantInboxesChannel(ev.TenantUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-		return err
-	}
-
-	return broadcast.From(ctx).Event(ctx, ev)
+	return NewReverbBroadcaster().PublishInboxUpdated(ctx, ev)
 }
 
 // PublishConversationCreated queues a conversation creation broadcast after COMMIT.
 func PublishConversationCreated(ctx context.Context, ev conversation.ConversationCreated) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-		return err
-	}
-	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
-		return err
-	}
-	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
-		return err
-	}
-
-	return broadcast.From(ctx).Event(ctx, ConversationCreated{
-		TenantUUID:               ev.TenantUUID,
-		InboxUUID:                ev.InboxUUID,
-		ConversationUUID:         ev.ConversationUUID,
-		ContactUUID:              ev.ContactUUID,
-		Channel:                  ev.Channel,
-		Status:                   ev.Status,
-		InteractionType:          ev.InteractionType,
-		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
-		Subject:                  ev.Subject,
-		AgentUUID:                ev.AgentUUID,
-		AgentKind:                ev.AgentKind,
-		CreatedAt:                ev.CreatedAt,
-	})
+	return NewReverbBroadcaster().PublishConversationCreated(ctx, ev)
 }
 
 // PublishConversationUpdated queues a conversation update broadcast after COMMIT.
 func PublishConversationUpdated(ctx context.Context, ev conversation.ConversationUpdated) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-		return err
-	}
-	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
-		return err
-	}
-	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
-		return err
-	}
-
-	return broadcast.From(ctx).Event(ctx, ConversationUpdated{
-		TenantUUID:               ev.TenantUUID,
-		InboxUUID:                ev.InboxUUID,
-		ConversationUUID:         ev.ConversationUUID,
-		ContactUUID:              ev.ContactUUID,
-		Status:                   ev.Status,
-		PreviousStatus:           ev.PreviousStatus,
-		InteractionType:          ev.InteractionType,
-		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
-		Subject:                  ev.Subject,
-		AgentUUID:                ev.AgentUUID,
-		AgentKind:                ev.AgentKind,
-		UpdatedFields:            ev.UpdatedFields,
-		UpdatedAt:                ev.UpdatedAt,
-	})
+	return NewReverbBroadcaster().PublishConversationUpdated(ctx, ev)
 }
 
 // PublishConversationAssigned queues a conversation assignment broadcast after COMMIT.
 func PublishConversationAssigned(ctx context.Context, ev conversation.ConversationAssigned) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if ev.InboxUUID != "" {
-		if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-			return err
-		}
-	}
-	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
-		return err
-	}
-	if err := validateOptionalAgent(ev.PreviousAgentUUID, ev.PreviousAgentKind); err != nil {
-		return err
-	}
-
-	return broadcast.From(ctx).Event(ctx, ConversationAssigned{
-		TenantUUID:        ev.TenantUUID,
-		InboxUUID:         ev.InboxUUID,
-		ConversationUUID:  ev.ConversationUUID,
-		AgentUUID:         ev.AgentUUID,
-		AgentKind:         ev.AgentKind,
-		PreviousAgentUUID: ev.PreviousAgentUUID,
-		PreviousAgentKind: ev.PreviousAgentKind,
-		AssignedAt:        ev.AssignedAt,
-	})
+	return NewReverbBroadcaster().PublishConversationAssigned(ctx, ev)
 }
 
 // PublishMessageReceived queues an inbound message broadcast after COMMIT.
 func PublishMessageReceived(ctx context.Context, ev conversation.MessageReceived) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("message_uuid", ev.MessageUUID); err != nil {
-		return err
-	}
-	if ev.Direction == models.MessageDirectionInternalNote {
-		return errors.New("ws: internal notes cannot be published as message.received")
-	}
-	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
-		return err
-	}
-	attachments, err := sanitizeAndValidateAttachments(ev.Attachments)
-	if err != nil {
-		return err
-	}
-
-	return broadcast.From(ctx).Event(ctx, MessageReceived{
-		TenantUUID:               ev.TenantUUID,
-		InboxUUID:                ev.InboxUUID,
-		ConversationUUID:         ev.ConversationUUID,
-		ContactUUID:              ev.ContactUUID,
-		MessageUUID:              ev.MessageUUID,
-		Channel:                  ev.Channel,
-		Direction:                ev.Direction,
-		SenderType:               ev.SenderType,
-		Body:                     ev.Body,
-		ExternalMessageID:        ev.ExternalMessageID,
-		InteractionType:          ev.InteractionType,
-		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
-		Attachments:              attachments,
-		CreatedAt:                ev.CreatedAt,
-	})
+	return NewReverbBroadcaster().PublishMessageReceived(ctx, ev)
 }
 
 // PublishMessageSent queues an outbound message or internal note broadcast
 // after COMMIT. Internal notes are published strictly to the internal
 // agent-facing conversation channel.
 func PublishMessageSent(ctx context.Context, ev conversation.MessageSent) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("message_uuid", ev.MessageUUID); err != nil {
-		return err
-	}
-	if ev.Direction != models.MessageDirectionOutbound && ev.Direction != models.MessageDirectionInternalNote {
-		return fmt.Errorf("ws: invalid message.sent direction %q", ev.Direction)
-	}
-	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
-		return err
-	}
-	if err := validateOptionalInteractionType(ev.InteractionType); err != nil {
-		return err
-	}
-	attachments, err := sanitizeAndValidateAttachments(ev.Attachments)
-	if err != nil {
-		return err
-	}
-
-	return broadcast.From(ctx).Event(ctx, MessageSent{
-		TenantUUID:               ev.TenantUUID,
-		InboxUUID:                ev.InboxUUID,
-		ConversationUUID:         ev.ConversationUUID,
-		ContactUUID:              ev.ContactUUID,
-		MessageUUID:              ev.MessageUUID,
-		Channel:                  ev.Channel,
-		Direction:                ev.Direction,
-		SenderType:               ev.SenderType,
-		AgentUUID:                ev.AgentUUID,
-		AgentKind:                ev.AgentKind,
-		DeliveryStatus:           ev.DeliveryStatus,
-		Body:                     ev.Body,
-		ExternalMessageID:        ev.ExternalMessageID,
-		InteractionType:          ev.InteractionType,
-		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
-		Attachments:              attachments,
-		CreatedAt:                ev.CreatedAt,
-	})
+	return NewReverbBroadcaster().PublishMessageSent(ctx, ev)
 }
 
 // PublishInternalNote queues an agent-only internal-note update on the
 // internal agent-facing conversation channel after COMMIT.
 func PublishInternalNote(ctx context.Context, ev InternalNote) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if ev.InboxUUID != "" {
-		if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-			return err
-		}
-	}
-	if err := validateChannelSegment("message_uuid", ev.MessageUUID); err != nil {
-		return err
-	}
-	if ev.Direction == "" {
-		ev.Direction = models.MessageDirectionInternalNote
-	} else if ev.Direction != models.MessageDirectionInternalNote {
-		return fmt.Errorf("ws: internal note direction must be %q, got %q", models.MessageDirectionInternalNote, ev.Direction)
-	}
-	if ev.SenderType == "" {
-		ev.SenderType = models.MessageSenderTypeAgent
-	}
-	if err := validateOptionalAgent(ev.AgentUUID, ev.AgentKind); err != nil {
-		return err
-	}
-	attachments, err := sanitizeAndValidateAttachments(ev.Attachments)
-	if err != nil {
-		return err
-	}
-	ev.Attachments = attachments
-
-	return broadcast.From(ctx).Event(ctx, ev)
+	return NewReverbBroadcaster().PublishInternalNote(ctx, ev)
 }
 
 // PublishTyping immediately publishes an ephemeral typing indicator carrying
 // agent_uuid and agent_kind to the conversation's private Reverb channel.
 func PublishTyping(ctx context.Context, ev Typing) error {
-	if ctx == nil {
-		return errors.New("ws: context is required")
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if ev.InboxUUID != "" {
-		if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-			return err
-		}
-	}
-	if err := validateChannelSegment("agent_uuid", ev.AgentUUID); err != nil {
-		return err
-	}
-	if !conversation.IsValidAgentKind(ev.AgentKind) {
-		return fmt.Errorf("ws: invalid agent_kind %q", ev.AgentKind)
-	}
-
-	return broadcast.From(ctx).Event(ctx, ev)
+	return NewReverbBroadcaster().PublishTyping(ctx, ev)
 }
 
 // PublishAvailabilityUpdated queues a tenant member availability update on the
 // tenant inbox feed after COMMIT.
 func PublishAvailabilityUpdated(ctx context.Context, ev AvailabilityUpdated) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := TenantInboxesChannel(ev.TenantUUID); err != nil {
-		return err
-	}
-	if strings.TrimSpace(ev.Availability) == "" {
-		return errors.New("ws: availability is required")
-	}
-	if ev.AgentUUID != nil && *ev.AgentUUID == "" {
-		ev.AgentUUID = nil
-	}
-	if ev.AgentUUID != nil {
-		if err := validateChannelSegment("agent_uuid", *ev.AgentUUID); err != nil {
-			return err
-		}
-		if !conversation.IsValidAgentKind(ev.AgentKind) {
-			return fmt.Errorf("ws: invalid agent_kind %q", ev.AgentKind)
-		}
-	} else if ev.AgentKind != "" && !conversation.IsValidAgentKind(ev.AgentKind) {
-		return fmt.Errorf("ws: invalid agent_kind %q", ev.AgentKind)
-	}
-
-	return broadcast.From(ctx).Event(ctx, ev)
+	return NewReverbBroadcaster().PublishAvailabilityUpdated(ctx, ev)
 }
 
 // PublishAttachmentUpdated queues an attachment status update broadcast after COMMIT.
 func PublishAttachmentUpdated(ctx context.Context, ev conversation.AttachmentUpdated) error {
-	if err := requireCommitted(ctx); err != nil {
-		return err
-	}
-	if _, err := ConversationChannel(ev.TenantUUID, ev.ConversationUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("inbox_uuid", ev.InboxUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("message_uuid", ev.MessageUUID); err != nil {
-		return err
-	}
-	if err := validateChannelSegment("attachment_uuid", ev.AttachmentUUID); err != nil {
-		return err
-	}
-	if !conversation.IsValidAttachmentStatus(ev.Status) {
-		return fmt.Errorf("ws: invalid attachment.updated status %q", ev.Status)
-	}
-
-	return broadcast.From(ctx).Event(ctx, AttachmentUpdated{
-		TenantUUID:       ev.TenantUUID,
-		InboxUUID:        ev.InboxUUID,
-		ConversationUUID: ev.ConversationUUID,
-		MessageUUID:      ev.MessageUUID,
-		AttachmentUUID:   ev.AttachmentUUID,
-		OriginalFilename: ev.OriginalFilename,
-		MimeType:         ev.MimeType,
-		SizeBytes:        ev.SizeBytes,
-		ExternalMediaID:  ev.ExternalMediaID,
-		Status:           ev.Status,
-		UpdatedAt:        ev.UpdatedAt,
-	})
+	return NewReverbBroadcaster().PublishAttachmentUpdated(ctx, ev)
 }
 
 func validateOptionalInteractionType(interactionType string) error {

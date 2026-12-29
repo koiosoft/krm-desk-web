@@ -58,13 +58,20 @@ import type {
     TenantSummary,
 } from '@/types';
 
+const { mockRouterGet, mockRouterPost, mockRouterReload, mockRouterVisit } = vi.hoisted(() => ({
+    mockRouterGet: vi.fn(),
+    mockRouterPost: vi.fn(),
+    mockRouterReload: vi.fn(),
+    mockRouterVisit: vi.fn(),
+}));
+
 vi.mock('@inertiajs/react', async () => {
     const React = await import('react');
     const router = {
-        get: vi.fn(),
-        post: vi.fn(),
-        reload: vi.fn(),
-        visit: vi.fn(),
+        get: mockRouterGet,
+        post: mockRouterPost,
+        reload: mockRouterReload,
+        visit: mockRouterVisit,
     };
     return {
         // Mimic Inertia's Link: an anchor whose click is intercepted and
@@ -132,7 +139,6 @@ vi.mock('@/lib/presence', () => ({
     startPresenceHeartbeat: () => () => {},
 }));
 
-import { router } from '@inertiajs/react';
 import ConversationsIndex from '@/pages/Conversations/Index';
 
 // ---------------------------------------------------------------------------
@@ -359,16 +365,22 @@ function expectValidPageParam(href: string, lastPage: number): void {
 
 /** Every URL the mocked router was asked to visit must carry a valid page. */
 function expectAllVisitsTargetValidPages(lastPage: number): void {
-    const visit = vi.mocked(router.visit);
-    for (const call of visit.mock.calls) {
-        const url = String(call[0]);
+    for (const call of mockRouterVisit.mock.calls) {
+        const url = call[0];
+        // Explicit string narrowing: visits only ever carry a URL string, so
+        // reject anything that would stringify to '[object Object]'.
+        expect(typeof url).toBe('string');
+        if (typeof url !== 'string') continue;
         if (url.includes('page=')) {
             expectValidPageParam(url, lastPage);
         }
     }
     // No other navigation API may have been used to select a page either.
-    for (const call of vi.mocked(router.get).mock.calls) {
-        expect(String(call[0])).not.toMatch(/page=(null|undefined|NaN|0|-)/);
+    for (const call of mockRouterGet.mock.calls) {
+        const url = call[0];
+        expect(typeof url).toBe('string');
+        if (typeof url !== 'string') continue;
+        expect(url).not.toMatch(/page=(null|undefined|NaN|0|-)/);
     }
 }
 
@@ -431,7 +443,7 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         fireEvent.click(within(nav).getByRole('link', { name: 'Previous' }));
         fireEvent.click(within(nav).getByRole('link', { name: 'Next' }));
 
-        const visit = vi.mocked(router.visit);
+        const visit = mockRouterVisit;
         expect(visit).toHaveBeenCalledTimes(2);
         expect(visit.mock.calls[0][0]).toBe('/conversations?page=4');
         expect(visit.mock.calls[1][0]).toBe('/conversations?page=6');
@@ -449,7 +461,7 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         expect(disabledPrevious.getAttribute('href')).toBeNull();
         expectValidPageParam(within(nav).getByRole('link', { name: 'Next' }).getAttribute('href') ?? '', 12);
         fireEvent.click(disabledPrevious);
-        expect(vi.mocked(router.visit)).not.toHaveBeenCalled();
+        expect(mockRouterVisit).not.toHaveBeenCalled();
         unmount();
 
         // Last page: Next disabled, Previous valid.
@@ -462,7 +474,7 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         expect(disabledNext.getAttribute('href')).toBeNull();
         expectValidPageParam(within(nav).getByRole('link', { name: 'Previous' }).getAttribute('href') ?? '', 12);
         fireEvent.click(disabledNext);
-        expect(vi.mocked(router.visit)).not.toHaveBeenCalled();
+        expect(mockRouterVisit).not.toHaveBeenCalled();
     });
 
     it('single-page results render no pagination controls at all, even with null-page link entries', () => {
@@ -473,7 +485,7 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         render(<ConversationsIndex {...makeProps({ paginator, selected: null })} />);
         expect(screen.queryByRole('navigation', { name: 'Conversation pagination' })).toBeNull();
         expect(screen.queryByText('...')).toBeNull();
-        expect(vi.mocked(router.visit)).not.toHaveBeenCalled();
+        expect(mockRouterVisit).not.toHaveBeenCalled();
     });
 });
 

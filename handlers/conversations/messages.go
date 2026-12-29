@@ -328,7 +328,7 @@ func StoreMessage(r *web.Request) *web.Response {
 			if dispatchErr := event.Dispatch(afterCtx, sentEvent); dispatchErr != nil {
 				return dispatchErr
 			}
-			return ws.PublishInternalNote(afterCtx, note)
+			return resolveBroadcaster().PublishInternalNote(afterCtx, note)
 		})
 	})
 	if err != nil {

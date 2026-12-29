@@ -12,7 +12,6 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
-	"go.laravel.com/event"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/str"
@@ -20,7 +19,6 @@ import (
 	"app/conversation"
 	"app/models"
 	"app/services"
-	"app/ws"
 )
 
 const whatsAppMessagingWindowDuration = 24 * time.Hour
@@ -821,14 +819,6 @@ func parseMetadataTimestamp(raw any) (time.Time, bool) {
 	}
 
 	return time.Time{}, false
-}
-
-func publishMessageReceived(ctx context.Context, received conversation.MessageReceived) error {
-	if err := event.Dispatch(ctx, received); err != nil {
-		return err
-	}
-
-	return ws.PublishMessageReceived(ctx, received)
 }
 
 func hasContactInput(input services.ContactInput) bool {

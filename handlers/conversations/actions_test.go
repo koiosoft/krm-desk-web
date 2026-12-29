@@ -5,14 +5,14 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/broadcasttest"
-	"go.laravel.com/config"
+		"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
 	"go.laravel.com/hash"
@@ -159,6 +159,40 @@ func seedActionsFixture(
 	return fix
 }
 
+// recordedEvents returns every recorded event with the given wire name.
+func recordedEvents(recorder *ws.RecordingBroadcaster, eventName string) []ws.RecordedEvent {
+	var matched []ws.RecordedEvent
+	for _, ev := range recorder.Events() {
+		if ev.EventName == eventName {
+			matched = append(matched, ev)
+		}
+	}
+
+	return matched
+}
+
+// assertRecordedTimes asserts the recorder captured exactly want events with
+// the given wire name and returns them.
+func assertRecordedTimes(t *testing.T, recorder *ws.RecordingBroadcaster, eventName string, want int) []ws.RecordedEvent {
+	t.Helper()
+
+	matched := recordedEvents(recorder, eventName)
+	if len(matched) != want {
+		t.Fatalf("%s was recorded %d times, not %d; recorded events were: %+v", eventName, len(matched), want, recorder.Events())
+	}
+
+	return matched
+}
+
+// assertNothingRecorded asserts the broadcaster emitted no events at all.
+func assertNothingRecorded(t *testing.T, recorder *ws.RecordingBroadcaster) {
+	t.Helper()
+
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("broadcaster recorded %d events, want none: %+v", got, recorder.Events())
+	}
+}
+
 func grantActionPrivileges(t *testing.T, ctx context.Context) {
 	t.Helper()
 
@@ -215,7 +249,7 @@ func TestStatusInputRulesAndUpdateStatusHandlerAcceptValidAndRejectInvalid(t *te
 	grantActionPrivileges(t, ctx)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := useRecordingBroadcaster(t)
 
 	authed := client.WithoutRedirects().
 		ActingAs(&fix.user).
@@ -231,7 +265,7 @@ func TestStatusInputRulesAndUpdateStatusHandlerAcceptValidAndRejectInvalid(t *te
 			AssertStatus(http.StatusUnprocessableEntity)
 	}
 	dispatched.AssertNotDispatched[conversation.ConversationUpdated]()
-	broadcasts.AssertNothingBroadcasted()
+	assertNothingRecorded(t, recorder)
 
 	// Transition through all accepted statuses: open -> resolved -> abandoned -> open.
 	for _, targetStatus := range []string{
@@ -254,7 +288,7 @@ func TestStatusInputRulesAndUpdateStatusHandlerAcceptValidAndRejectInvalid(t *te
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](3)
-	broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](3)
+	assertRecordedTimes(t, recorder, ws.EventConversationUpdated, 3)
 }
 
 func TestSimulateInboundEnvironmentGating(t *testing.T) {
@@ -312,7 +346,7 @@ func TestSimulateInboundEnvironmentGating(t *testing.T) {
 			grantActionPrivileges(t, client.Context())
 			queued := queuetest.New(client)
 			dispatched := eventtest.New(client)
-			broadcasts := broadcasttest.New(client)
+			recorder := useRecordingBroadcaster(t)
 
 			res := client.WithoutRedirects().
 				ActingAs(&fix.user).
@@ -324,7 +358,7 @@ func TestSimulateInboundEnvironmentGating(t *testing.T) {
 
 			queued.AssertNothingPushed()
 			dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-			broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+			assertRecordedTimes(t, recorder, ws.EventMessageReceived, 1)
 
 			var msgs []models.Message
 			if err := (services.TenantContext{}).WithTenantTx(client.Context(), fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
@@ -417,7 +451,7 @@ func TestTypingSuppressesEventsWithoutActiveHumanAgent(t *testing.T) {
 
 	grantActionPrivileges(t, ctx)
 
-	broadcasts := broadcasttest.New(client)
+	recorder := useRecordingBroadcaster(t)
 
 	for _, tc := range []struct {
 		name     string
@@ -437,7 +471,7 @@ func TestTypingSuppressesEventsWithoutActiveHumanAgent(t *testing.T) {
 				AssertStatus(http.StatusForbidden)
 		})
 	}
-	broadcasts.AssertNothingBroadcasted()
+	assertNothingRecorded(t, recorder)
 
 	// Active human agent broadcasts ephemeral ws.Typing event.
 	now := time.Date(2026, 12, 24, 2, 0, 0, 0, time.UTC)
@@ -450,18 +484,26 @@ func TestTypingSuppressesEventsWithoutActiveHumanAgent(t *testing.T) {
 		PostJSON("/conversations/"+fixActive.conv.UUID+"/typing", map[string]any{"is_typing": true}).
 		AssertStatus(http.StatusNoContent)
 
-	broadcasts.AssertBroadcastedTimes[ws.Typing](1)
-	broadcasts.AssertBroadcasted(func(ev ws.Typing, b broadcasttest.Broadcast) bool {
-		return !b.Queued &&
-			b.Socket == "123.456" &&
-			b.Name == ws.EventTyping &&
-			ev.TenantUUID == fixActive.tenant.UUID &&
-			ev.ConversationUUID == fixActive.conv.UUID &&
-			ev.AgentUUID == fixActive.humanAgent.UUID &&
-			ev.AgentKind == models.AgentKindHuman &&
-			ev.IsTyping &&
-			ev.SentAt.Equal(now)
-	})
+	typingEvents := assertRecordedTimes(t, recorder, ws.EventTyping, 1)
+	typingPayload := typingEvents[0].Payload
+
+	// The typing indicator is an ephemeral, immediately published event on the
+	// single private conversation channel.
+	wantChannels := []string{"private-tenant." + fixActive.tenant.UUID + ".conversation." + fixActive.conv.UUID}
+	if !reflect.DeepEqual(typingEvents[0].Channels, wantChannels) {
+		t.Fatalf("typing channels = %v, want %v", typingEvents[0].Channels, wantChannels)
+	}
+	if typingPayload["tenant_uuid"] != fixActive.tenant.UUID ||
+		typingPayload["conversation_uuid"] != fixActive.conv.UUID ||
+		typingPayload["agent_uuid"] != fixActive.humanAgent.UUID ||
+		typingPayload["agent_kind"] != models.AgentKindHuman ||
+		typingPayload["is_typing"] != true {
+		t.Fatalf("unexpected typing payload: %v", typingPayload)
+	}
+	sentAt, sentAtErr := time.Parse(time.RFC3339Nano, typingPayload["sent_at"].(string))
+	if sentAtErr != nil || !sentAt.Equal(now) {
+		t.Fatalf("typing sent_at = %v, want %s", typingPayload["sent_at"], now.Format(time.RFC3339Nano))
+	}
 }
 
 type failingAITurnQueueDriver struct {
@@ -594,7 +636,7 @@ func TestSimulateInboundDispatchesAITurnAfterCommitAndPropagatesQueueErrors(t *t
 
 		queued := queuetest.New(client)
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := useRecordingBroadcaster(t)
 
 		frozenNow := time.Date(2026, 12, 26, 22, 0, 0, 0, time.UTC)
 		client.TravelTo(frozenNow)
@@ -631,7 +673,7 @@ func TestSimulateInboundDispatchesAITurnAfterCommitAndPropagatesQueueErrors(t *t
 		}
 
 		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		assertRecordedTimes(t, recorder, ws.EventMessageReceived, 1)
 		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
 		queued.AssertPushed(func(job queuetest.Job[jobs.ProcessAITurnJob]) bool {
 			return job.Delay == 3200*time.Millisecond &&
@@ -745,7 +787,7 @@ func TestSimulateInboundRejectsSoftDeletedInboxAndRollsBackOnDatabaseError(t *te
 
 		queued := queuetest.New(client)
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := useRecordingBroadcaster(t)
 
 		res := client.WithoutRedirects().
 			ActingAs(&fix.user).
@@ -757,7 +799,7 @@ func TestSimulateInboundRejectsSoftDeletedInboxAndRollsBackOnDatabaseError(t *te
 
 		queued.AssertNothingPushed()
 		dispatched.AssertNotDispatched[conversation.MessageReceived]()
-		broadcasts.AssertNothingBroadcasted()
+		assertNothingRecorded(t, recorder)
 
 		var msgCount int
 		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
@@ -798,7 +840,7 @@ func TestSimulateInboundRejectsSoftDeletedInboxAndRollsBackOnDatabaseError(t *te
 
 		queued := queuetest.New(client)
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := useRecordingBroadcaster(t)
 
 		res := client.WithoutRedirects().
 			ActingAs(&fix.user).
@@ -810,7 +852,7 @@ func TestSimulateInboundRejectsSoftDeletedInboxAndRollsBackOnDatabaseError(t *te
 
 		queued.AssertNothingPushed()
 		dispatched.AssertNotDispatched[conversation.MessageReceived]()
-		broadcasts.AssertNothingBroadcasted()
+		assertNothingRecorded(t, recorder)
 
 		var (
 			msgCount    int

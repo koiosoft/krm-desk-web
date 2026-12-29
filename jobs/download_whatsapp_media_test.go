@@ -18,7 +18,6 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
@@ -87,6 +86,37 @@ func createPendingWhatsAppAttachment(
 	}
 
 	return msg, att
+}
+
+// recordedAttachmentUpdatedEvents returns the recorded attachment.updated
+// broadcasts. Job post-COMMIT publishes go through jobs.resolveBroadcaster()
+// (see newOfflineJobRecorder), bypassing the Laravel broadcast driver that
+// broadcasttest intercepts, so the RecordingBroadcaster is the only observer.
+func recordedAttachmentUpdatedEvents(recorder *ws.RecordingBroadcaster) []ws.RecordedEvent {
+	var out []ws.RecordedEvent
+	for _, ev := range recorder.Events() {
+		if ev.EventName == ws.EventAttachmentUpdated {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func assertRecordedAttachmentUpdatedCount(t *testing.T, recorder *ws.RecordingBroadcaster, want int) {
+	t.Helper()
+
+	if got := len(recordedAttachmentUpdatedEvents(recorder)); got != want {
+		t.Fatalf("attachment.updated broadcasts = %d, want %d: %+v", got, want, recorder.Events())
+	}
+}
+
+// formatRecordedPayload renders a recorded broadcast payload for diagnostics.
+func formatRecordedPayload(payload map[string]any) string {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Sprintf("%+v", payload)
+	}
+	return string(data)
 }
 
 func TestDownloadWhatsAppMediaJobTwoStepSuccessOggAndMediaStorage(t *testing.T) {
@@ -173,7 +203,7 @@ func TestDownloadWhatsAppMediaJobTwoStepSuccessOggAndMediaStorage(t *testing.T) 
 	now := time.Date(2026, 12, 24, 18, 30, 0, 0, time.UTC)
 	client.TravelTo(now)
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	client.Attempt(jobs.DownloadWhatsAppMediaJob{
 		TenantID:        fix.tenantID,
@@ -245,22 +275,26 @@ func TestDownloadWhatsAppMediaJobTwoStepSuccessOggAndMediaStorage(t *testing.T) 
 			ev.Status == models.AttachmentStatusReady
 	})
 
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
-	broadcasts.AssertBroadcasted(func(ev ws.AttachmentUpdated, b broadcasttest.Broadcast) bool {
-		payload := b.Payload()
-		for _, forbidden := range []string{"id", "tenant_id", "attachment_id", "message_id", "conversation_id", "inbox_id", "storage_path", "storage_disk", "last_error"} {
-			if _, exists := payload[forbidden]; exists {
-				t.Fatalf("broadcast payload leaked %q: %s", forbidden, string(b.Data))
-			}
+	recorded := recordedAttachmentUpdatedEvents(recorder)
+	if len(recorded) != 1 {
+		t.Fatalf("attachment.updated broadcasts = %d, want 1: %+v", len(recorded), recorded)
+	}
+	broadcast := recorded[0]
+	if len(broadcast.Channels) != 2 {
+		t.Fatalf("broadcast channels = %v, want 2 (tenant inboxes + conversation)", broadcast.Channels)
+	}
+	payload := broadcast.Payload
+	for _, forbidden := range []string{"id", "tenant_id", "attachment_id", "message_id", "conversation_id", "inbox_id", "storage_path", "storage_disk", "last_error"} {
+		if _, exists := payload[forbidden]; exists {
+			t.Fatalf("broadcast payload leaked %q: %s", forbidden, formatRecordedPayload(payload))
 		}
-		return b.Queued &&
-			b.Name == ws.EventAttachmentUpdated &&
-			len(b.Channels) == 2 &&
-			ev.AttachmentUUID == att.UUID &&
-			ev.Status == models.AttachmentStatusReady &&
-			ev.MimeType == "application/ogg" &&
-			ev.SizeBytes == int64(len(oggPayload))
-	})
+	}
+	if payload["attachment_uuid"] != att.UUID ||
+		payload["status"] != models.AttachmentStatusReady ||
+		payload["mime_type"] != "application/ogg" ||
+		payload["size_bytes"] != float64(len(oggPayload)) {
+		t.Fatalf("unexpected attachment.updated payload: %s", formatRecordedPayload(payload))
+	}
 
 	// Spoofed MIME headers cannot override magic-byte detection on valid media (JPEG claiming image/png).
 	jpegPayload := append([]byte("\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"), bytes.Repeat([]byte{0x33}, 64)...)
@@ -414,7 +448,7 @@ func TestDownloadWhatsAppMediaJobEnforcesAllowlistRedirectsTimeoutSizeAndMagicBy
 	t.Cleanup(jobs.WithMediaStorage(storage))
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	cases := []struct {
 		name      string
@@ -473,7 +507,7 @@ func TestDownloadWhatsAppMediaJobEnforcesAllowlistRedirectsTimeoutSizeAndMagicBy
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](len(cases))
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](len(cases))
+	assertRecordedAttachmentUpdatedCount(t, recorder, len(cases))
 
 	// Explicit HTTP client timeout on step-2 media download transitions the attachment to failed.
 	var slowMediaServerURL string
@@ -587,7 +621,7 @@ func TestDownloadWhatsAppMediaJobEnforcesAllowlistRedirectsTimeoutSizeAndMagicBy
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](len(cases) + 2)
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](len(cases) + 2)
+	assertRecordedAttachmentUpdatedCount(t, recorder, len(cases) + 2)
 }
 
 func TestDownloadWhatsAppMediaJobSanitizesCredentialsInLastErrorAndBroadcasts(t *testing.T) {
@@ -642,7 +676,7 @@ func TestDownloadWhatsAppMediaJobSanitizesCredentialsInLastErrorAndBroadcasts(t 
 	t.Cleanup(jobs.WithMediaStorage(storage))
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	msg, att := createPendingWhatsAppAttachment(t, ctx, fix, "wa-401-media", "doc.pdf", "application/pdf")
 
@@ -683,19 +717,22 @@ func TestDownloadWhatsAppMediaJobSanitizesCredentialsInLastErrorAndBroadcasts(t 
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
-	broadcasts.AssertBroadcasted(func(ev ws.AttachmentUpdated, b broadcasttest.Broadcast) bool {
-		raw := string(b.Data)
-		for _, secret := range []string{accessToken, verifyToken, appSecret, webhookSecret} {
-			if strings.Contains(raw, secret) {
-				t.Fatalf("broadcast leaked secret %q: %s", secret, raw)
-			}
+	assertRecordedAttachmentUpdatedCount(t, recorder, 1)
+	if got := len(recordedAttachmentUpdatedEvents(recorder)); got != 1 {
+		t.Fatalf("attachment.updated broadcasts = %d, want 1", got)
+	}
+	raw := formatRecordedPayload(recorder.Events()[0].Payload)
+	for _, secret := range []string{accessToken, verifyToken, appSecret, webhookSecret} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("broadcast leaked secret %q: %s", secret, raw)
 		}
-		if _, hasLastErr := b.Payload()["last_error"]; hasLastErr {
-			t.Fatalf("broadcast must not expose last_error: %s", raw)
-		}
-		return b.Queued && ev.AttachmentUUID == att.UUID && ev.Status == models.AttachmentStatusFailed
-	})
+	}
+	if _, hasLastErr := recorder.Events()[0].Payload["last_error"]; hasLastErr {
+		t.Fatalf("broadcast must not expose last_error: %s", raw)
+	}
+	if payload := recorder.Events()[0].Payload; payload["attachment_uuid"] != att.UUID || payload["status"] != models.AttachmentStatusFailed {
+		t.Fatalf("unexpected attachment.updated payload: %s", raw)
+	}
 }
 
 func TestDownloadWhatsAppMediaJobEnforcesTenantIsolationIdempotencyAndAfterCommitRollback(t *testing.T) {
@@ -773,7 +810,7 @@ func TestDownloadWhatsAppMediaJobEnforcesTenantIsolationIdempotencyAndAfterCommi
 	msgB, attB := createPendingWhatsAppAttachment(t, ctx, fixB, "wa-iso-media", "b.png", "image/png")
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	// Cross-tenant attempt using tenant A credentials against tenant B attachment must fail without touching tenant B or HTTP.
 	client.Attempt(jobs.DownloadWhatsAppMediaJob{
@@ -827,7 +864,9 @@ func TestDownloadWhatsAppMediaJobEnforcesTenantIsolationIdempotencyAndAfterCommi
 		t.Fatal("expected rollback error")
 	}
 	dispatched.AssertNothingDispatched()
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 
 	var afterRollback models.Attachment
 	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fixB.tenantID, func(txCtx context.Context) error {
@@ -855,7 +894,7 @@ func TestDownloadWhatsAppMediaJobEnforcesTenantIsolationIdempotencyAndAfterCommi
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+	assertRecordedAttachmentUpdatedCount(t, recorder, 1)
 }
 
 // raceMediaDriver is an offline ChannelDriver that also satisfies the
@@ -977,7 +1016,7 @@ func TestDownloadWhatsAppMediaJobLostRaceRemovesOnlyNewlyWrittenFile(t *testing.
 	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	// Losing worker: affected == 0 must succeed quietly and delete only the
 	// file this run just wrote, never the winner's committed file.
@@ -1021,7 +1060,9 @@ func TestDownloadWhatsAppMediaJobLostRaceRemovesOnlyNewlyWrittenFile(t *testing.
 
 	// The losing worker must not publish a ready update for the winner's row.
 	dispatched.AssertNothingDispatched()
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 
 	// Successful attachment update retains its newly written file.
 	msgSolo, attSolo := createPendingWhatsAppAttachment(t, ctx, fix, "wa-race-solo", "voice-solo.ogg", "application/octet-stream")
@@ -1063,7 +1104,7 @@ func TestDownloadWhatsAppMediaJobLostRaceRemovesOnlyNewlyWrittenFile(t *testing.
 	dispatched.AssertDispatched(func(ev conversation.AttachmentUpdated) bool {
 		return ev.AttachmentUUID == attSolo.UUID && ev.Status == models.AttachmentStatusReady
 	})
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+	assertRecordedAttachmentUpdatedCount(t, recorder, 1)
 }
 
 func seedDownloadAITurnFixture(
@@ -1164,7 +1205,7 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 
 		queued := queuetest.New(client)
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		client.Attempt(jobs.DownloadWhatsAppMediaJob{
 			TenantID:        fix.tenantID,
@@ -1179,7 +1220,7 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 		}).AssertSucceeded()
 
 		dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
-		broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+		assertRecordedAttachmentUpdatedCount(t, recorder, 1)
 		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
 		queued.AssertPushed(func(pushed queuetest.Job[jobs.ProcessAITurnJob]) bool {
 			return pushed.Delay == 1500*time.Millisecond &&
@@ -1219,7 +1260,7 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 
 		queued := queuetest.New(client)
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		client.Attempt(jobs.DownloadWhatsAppMediaJob{
 			TenantID:        fix.tenantID,
@@ -1234,7 +1275,7 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 		}).AssertFailed()
 
 		dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
-		broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+		assertRecordedAttachmentUpdatedCount(t, recorder, 1)
 		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
 		pushed := queued.Pushed[jobs.ProcessAITurnJob]()
 		if len(pushed) != 1 || pushed[0].Job.TriggerMessageID != fix.triggerMessageID {
@@ -1322,7 +1363,6 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 				t.Cleanup(jobs.WithChannelDriverRegistry(reg))
 
 				queued := queuetest.New(client)
-				_ = broadcasttest.New(client)
 				attempt := client.Attempt(jobs.DownloadWhatsAppMediaJob{
 					TenantID:        fix.tenantID,
 					TenantUUID:      fix.tenantUUID,
@@ -1489,7 +1529,6 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
 
 		queued := queuetest.New(client)
-		_ = broadcasttest.New(client)
 		rbErr := db.Transaction(ctx, func(txCtx context.Context) error {
 			if err := (jobs.DownloadWhatsAppMediaJob{
 				TenantID:        fix.tenantID,
@@ -1529,7 +1568,6 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 					laraveltest.Queue("failing-redis"),
 				)
 				errCtx := errClient.Context()
-				_ = broadcasttest.New(errClient)
 
 				slug := fmt.Sprintf("dl-ai-err-%t", failDownload)
 				errFix, errAtt := seedDownloadAITurnFixture(t, errCtx, slug, models.AIProfileMediaPolicyAnalyzeWithAI, true)
@@ -1636,7 +1674,6 @@ func TestDownloadWhatsAppMediaJobReEnqueuesAITurnPostCommit(t *testing.T) {
 		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
 
 		queued := queuetest.New(client)
-		_ = broadcasttest.New(client)
 		client.Attempt(jobs.DownloadWhatsAppMediaJob{
 			TenantID:        fix.tenantID,
 			TenantUUID:      fix.tenantUUID,

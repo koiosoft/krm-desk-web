@@ -18,7 +18,6 @@ import (
 	"app/middleware"
 	"app/models"
 	"app/services"
-	"app/ws"
 )
 
 // StoreInput carries the validated request payload for POST /conversations.
@@ -238,7 +237,7 @@ func publishConversationCreated(ctx context.Context, ev conversation.Conversatio
 		return err
 	}
 
-	return ws.PublishConversationCreated(ctx, ev)
+	return resolveBroadcaster().PublishConversationCreated(ctx, ev)
 }
 
 func redirectConversationShow(r *web.Request, conv *models.Conversation) *web.Response {

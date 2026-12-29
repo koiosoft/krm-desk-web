@@ -13,8 +13,6 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
-	"go.laravel.com/broadcast"
-	"go.laravel.com/broadcasttest"
 	"go.laravel.com/crypt"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
@@ -38,6 +36,44 @@ type incomingJobFixture struct {
 	tenantID   int64
 	tenantUUID string
 	inbox      models.Inbox
+}
+
+// decodeRecordedEvent re-marshals a recorded broadcast payload (a decoded
+// map[string]any) back into a typed event so tests can assert on struct fields.
+func decodeRecordedEvent[T any](t *testing.T, ev ws.RecordedEvent) T {
+	t.Helper()
+
+	data, err := json.Marshal(ev.Payload)
+	if err != nil {
+		t.Fatalf("marshal recorded %s payload: %v", ev.EventName, err)
+	}
+	var out T
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatalf("unmarshal recorded %s payload: %v", ev.EventName, err)
+	}
+	return out
+}
+
+// recordedEventsNamed returns recorded broadcasts matching eventName. Job
+// post-COMMIT publishes go through jobs.resolveBroadcaster() (see
+// newOfflineJobRecorder), bypassing the Laravel broadcast driver that
+// broadcasttest intercepts, so the RecordingBroadcaster is the only observer.
+func recordedEventsNamed(recorder *ws.RecordingBroadcaster, eventName string) []ws.RecordedEvent {
+	var out []ws.RecordedEvent
+	for _, ev := range recorder.Events() {
+		if ev.EventName == eventName {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func assertRecordedCount(t *testing.T, recorder *ws.RecordingBroadcaster, eventName string, want int) {
+	t.Helper()
+
+	if got := len(recordedEventsNamed(recorder, eventName)); got != want {
+		t.Fatalf("%s broadcasts = %d, want %d: %+v", eventName, got, want, recorder.Events())
+	}
 }
 
 func seedIncomingJobTenant(t *testing.T, ctx context.Context, slug, channel string) incomingJobFixture {
@@ -83,13 +119,26 @@ func seedIncomingJobTenant(t *testing.T, ctx context.Context, slug, channel stri
 	}
 }
 
+// assertRecordedMessageReceived fails unless at least one recorded
+// message.received broadcast satisfies match.
+func assertRecordedMessageReceived(t *testing.T, recorder *ws.RecordingBroadcaster, match func(ws.MessageReceived) bool) {
+	t.Helper()
+
+	for _, ev := range recordedEventsNamed(recorder, ws.EventMessageReceived) {
+		if match(decodeRecordedEvent[ws.MessageReceived](t, ev)) {
+			return
+		}
+	}
+	t.Fatalf("no message.received broadcast matched predicate: %+v", recorder.Events())
+}
+
 func TestProcessIncomingMessageJobResolvesContactCreatesConversationAndBroadcasts(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
 	fix := seedIncomingJobTenant(t, ctx, "incoming-create", models.InboxChannelWhatsApp)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	now := time.Date(2026, 12, 23, 20, 0, 0, 0, time.UTC)
 	client.TravelTo(now)
@@ -177,15 +226,20 @@ func TestProcessIncomingMessageJobResolvesContactCreatesConversationAndBroadcast
 			ev.ExternalMessageID != nil && *ev.ExternalMessageID == extMsg
 	})
 
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageReceived, b broadcasttest.Broadcast) bool {
-		return b.Queued &&
-			len(b.Channels) == 2 &&
-			b.Channels[0] == broadcast.Private("tenant."+fix.tenantUUID+".inboxes") &&
-			b.Channels[1] == broadcast.Private("tenant."+fix.tenantUUID+".conversation."+conv.UUID) &&
-			ev.MessageUUID == msg.UUID &&
-			ev.ContactUUID == contact.UUID
-	})
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
+	recorded := recordedEventsNamed(recorder, ws.EventMessageReceived)
+	if len(recorded) != 1 {
+		t.Fatalf("message.received broadcasts = %d, want 1: %+v", len(recorded), recorder.Events())
+	}
+	if len(recorded[0].Channels) != 2 ||
+		recorded[0].Channels[0] != "private-tenant."+fix.tenantUUID+".inboxes" ||
+		recorded[0].Channels[1] != "private-tenant."+fix.tenantUUID+".conversation."+conv.UUID {
+		t.Fatalf("broadcast channels = %v, want tenant inbox + conversation channels", recorded[0].Channels)
+	}
+	ev := decodeRecordedEvent[ws.MessageReceived](t, recorded[0])
+	if ev.MessageUUID != msg.UUID || ev.ContactUUID != contact.UUID {
+		t.Fatalf("broadcast payload mismatch: %+v", ev)
+	}
 }
 
 func TestProcessIncomingMessageJobReopensAbandonedAndDeduplicatesRepeats(t *testing.T) {
@@ -223,7 +277,7 @@ func TestProcessIncomingMessageJobReopensAbandonedAndDeduplicatesRepeats(t *test
 	}
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	client.TravelTo(secondAt)
 	job := jobs.ProcessIncomingMessageJob{
@@ -293,7 +347,7 @@ func TestProcessIncomingMessageJobReopensAbandonedAndDeduplicatesRepeats(t *test
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 }
 
 func TestProcessIncomingMessageJobSimulatedInboundAllowsMultipleNullExternalIDs(t *testing.T) {
@@ -325,7 +379,7 @@ func TestProcessIncomingMessageJobSimulatedInboundAllowsMultipleNullExternalIDs(
 	}
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	for _, body := range []string{"First simulated message", "Second simulated message"} {
 		client.Attempt(jobs.ProcessIncomingMessageJob{
@@ -364,7 +418,7 @@ func TestProcessIncomingMessageJobSimulatedInboundAllowsMultipleNullExternalIDs(
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](2)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 2)
 }
 
 func TestProcessIncomingMessageJobRejectsCrossTenantRecordsAndRollsBackEvents(t *testing.T) {
@@ -374,7 +428,7 @@ func TestProcessIncomingMessageJobRejectsCrossTenantRecordsAndRollsBackEvents(t 
 	fixB := seedIncomingJobTenant(t, ctx, "incoming-rls-b", models.InboxChannelEmail)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	// Tenant A cannot target Tenant B's inbox.
 	client.Attempt(jobs.ProcessIncomingMessageJob{
@@ -410,7 +464,9 @@ func TestProcessIncomingMessageJobRejectsCrossTenantRecordsAndRollsBackEvents(t 
 	}
 
 	dispatched.AssertNothingDispatched()
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 }
 
 func TestProcessIncomingMessageJobQueueSerializationRoundTrip(t *testing.T) {
@@ -419,7 +475,7 @@ func TestProcessIncomingMessageJobQueueSerializationRoundTrip(t *testing.T) {
 	fix := seedIncomingJobTenant(t, ctx, "incoming-queue", models.InboxChannelEmail)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	extMsg := "queued-ext-1"
 	if _, err := queue.Dispatch(ctx, jobs.ProcessIncomingMessageJob{
@@ -440,7 +496,7 @@ func TestProcessIncomingMessageJobQueueSerializationRoundTrip(t *testing.T) {
 	client.AssertDatabaseCount("jobs", 0)
 
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 }
 
 func TestProcessIncomingMessageJobWhatsAppMediaAttachmentIdempotencyAndAfterCommit(t *testing.T) {
@@ -450,7 +506,7 @@ func TestProcessIncomingMessageJobWhatsAppMediaAttachmentIdempotencyAndAfterComm
 	emailFix := seedIncomingJobTenant(t, ctx, "incoming-email-media", models.InboxChannelEmail)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 	queued := queuetest.New(client)
 
 	now := time.Date(2026, 12, 24, 15, 0, 0, 0, time.UTC)
@@ -595,10 +651,9 @@ func TestProcessIncomingMessageJobWhatsAppMediaAttachmentIdempotencyAndAfterComm
 			ev.Attachments[0].MimeType == "image/jpeg" &&
 			ev.Attachments[0].Status == models.AttachmentStatusPending
 	})
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageReceived, b broadcasttest.Broadcast) bool {
-		return b.Queued &&
-			ev.MessageUUID == msg.UUID &&
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
+	assertRecordedMessageReceived(t, recorder, func(ev ws.MessageReceived) bool {
+		return ev.MessageUUID == msg.UUID &&
 			ev.InteractionType == models.ConversationInteractionTypeDirectMessage &&
 			ev.MessagingWindowExpiresAt != nil &&
 			ev.MessagingWindowExpiresAt.Equal(wantWindow) &&
@@ -645,7 +700,7 @@ func TestProcessIncomingMessageJobWhatsAppMediaAttachmentIdempotencyAndAfterComm
 
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 
 	// Outer transaction rollback must not commit attachment rows or enqueue DownloadWhatsAppMediaJob.
 	err := db.Transaction(ctx, func(txCtx context.Context) error {
@@ -677,7 +732,7 @@ func TestProcessIncomingMessageJobWhatsAppMediaAttachmentIdempotencyAndAfterComm
 
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 }
 
 func TestProcessIncomingMessageJobMonotonicMessagingWindowAndWhatsAppNormalization(t *testing.T) {
@@ -714,7 +769,7 @@ func TestProcessIncomingMessageJobMonotonicMessagingWindowAndWhatsAppNormalizati
 	}
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	// First inbound message at t1 sets messaging_window_expires_at = t1 + 24h,
 	// normalizes interaction_type = direct_message, and reopens abandoned status.
@@ -803,10 +858,9 @@ func TestProcessIncomingMessageJobMonotonicMessagingWindowAndWhatsAppNormalizati
 			ev.InteractionType == models.ConversationInteractionTypeDirectMessage &&
 			ev.MessagingWindowExpiresAt != nil && ev.MessagingWindowExpiresAt.Equal(wantLatestWindow)
 	})
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](3)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageReceived, b broadcasttest.Broadcast) bool {
-		return b.Queued &&
-			ev.ExternalMessageID != nil && *ev.ExternalMessageID == wamid2 &&
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 3)
+	assertRecordedMessageReceived(t, recorder, func(ev ws.MessageReceived) bool {
+		return ev.ExternalMessageID != nil && *ev.ExternalMessageID == wamid2 &&
 			ev.InteractionType == models.ConversationInteractionTypeDirectMessage &&
 			ev.MessagingWindowExpiresAt != nil && ev.MessagingWindowExpiresAt.Equal(wantLatestWindow)
 	})
@@ -906,7 +960,7 @@ func TestProcessIncomingMessageJobQueuesAndExecutesDownloadWhatsAppMediaJob(t *t
 	t.Cleanup(jobs.WithMediaStorage(mediaStore))
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	if _, err := queue.Dispatch(ctx, jobs.ProcessIncomingMessageJob{
 		TenantID:   fix.tenantID,
@@ -950,9 +1004,9 @@ func TestProcessIncomingMessageJobQueuesAndExecutesDownloadWhatsAppMediaJob(t *t
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 	dispatched.AssertDispatchedTimes[conversation.AttachmentUpdated](1)
-	broadcasts.AssertBroadcastedTimes[ws.AttachmentUpdated](1)
+	assertRecordedCount(t, recorder, ws.EventAttachmentUpdated, 1)
 
 	// Verify the serialized database queue payload for DownloadWhatsAppMediaJob carries explicit tenant fields.
 	client.Attempt(jobs.ProcessIncomingMessageJob{
@@ -1036,7 +1090,7 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 	fix := seedIncomingJobTenant(t, ctx, "incoming-resolved-dedup", models.InboxChannelWhatsApp)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 	queued := queuetest.New(client)
 
 	now := time.Date(2026, 12, 24, 16, 0, 0, 0, time.UTC)
@@ -1079,7 +1133,7 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 
 	// Mark the conversation resolved; subsequent duplicate wamid deliveries
 	// arrive without ConversationID and must not create a new conversation.
@@ -1139,7 +1193,7 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 
 	// A distinct wamid after resolution still starts a new open conversation.
 	newWamid := "wamid.resolved-new-2"
@@ -1174,7 +1228,7 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 		t.Fatalf("message count after new wamid = %d, want 2", msgCount)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](2)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 2)
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
 }
 
@@ -1184,7 +1238,7 @@ func TestProcessIncomingMessageJobAttachmentConflictSkipsDownloadDispatch(t *tes
 	fix := seedIncomingJobTenant(t, ctx, "incoming-att-conflict", models.InboxChannelWhatsApp)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 	queued := queuetest.New(client)
 
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
@@ -1305,8 +1359,8 @@ func TestProcessIncomingMessageJobAttachmentConflictSkipsDownloadDispatch(t *tes
 	if events[1].MessageUUID != msg2.UUID || len(events[1].Attachments) != 0 {
 		t.Fatalf("conflict-delivery event must carry no attachments: %+v", events[1])
 	}
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](2)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageReceived, b broadcasttest.Broadcast) bool {
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 2)
+	assertRecordedMessageReceived(t, recorder, func(ev ws.MessageReceived) bool {
 		return ev.MessageUUID == msg2.UUID && len(ev.Attachments) == 0
 	})
 
@@ -1368,7 +1422,7 @@ func TestProcessIncomingMessageJobAttachmentConflictSkipsDownloadDispatch(t *tes
 		t.Fatalf("download jobs pushed after wamid-less conflict delivery = %d, want 2", got)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](4)
-	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](4)
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 4)
 }
 
 func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testing.T) {
@@ -1386,7 +1440,7 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 		}
 
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 		queued := queuetest.New(client)
 
 		now := time.Date(2026, 12, 26, 18, 0, 0, 0, time.UTC)
@@ -1441,7 +1495,7 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 		dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
 			return ev.MessageUUID == msgs[0].UUID && len(ev.Attachments) == 0
 		})
-		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 	})
 
 	t.Run("reject mode skips attachment creates system reply dispatches SendOutgoingMessageJob deduplicates and rolls back cleanly", func(t *testing.T) {
@@ -1458,7 +1512,7 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 		}
 
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 		queued := queuetest.New(client)
 
 		now := time.Date(2026, 12, 26, 19, 0, 0, 0, time.UTC)
@@ -1537,7 +1591,7 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 				pushed.Job.MessageID == rejectionMsg.ID
 		})
 		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 
 		// Duplicate wamid must not emit a second rejection message or job.
 		client.Attempt(job).AssertSucceeded()
@@ -1572,7 +1626,7 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 		}
 		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
 		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 	})
 
 	t.Run("reject mode delivers rejection message via SendOutgoingMessageJob on database queue", func(t *testing.T) {
@@ -1620,7 +1674,7 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 		t.Cleanup(jobs.WithChannelDriverRegistry(reg))
 
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		phone := "15556660003"
 		wamid := "wamid.reject-e2e-1"
@@ -1678,8 +1732,8 @@ func TestProcessIncomingMessageJobAppliesWhatsAppMediaIngestionPolicies(t *testi
 		}
 		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
 		dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+		assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
+		assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 	})
 }
 
@@ -1730,7 +1784,7 @@ func TestProcessIncomingMessageJobDispatchesAITurnAfterCommitWithCoalesceDelay(t
 
 		queued := queuetest.New(client)
 		dispatched := eventtest.New(client)
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		frozenNow := time.Date(2026, 12, 26, 21, 0, 0, 0, time.UTC)
 		client.TravelTo(frozenNow)
@@ -1769,7 +1823,7 @@ func TestProcessIncomingMessageJobDispatchesAITurnAfterCommitWithCoalesceDelay(t
 				pushed.Job.EnqueuedAt.Equal(frozenNow)
 		})
 		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
-		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+		assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 
 		// Duplicate wamid must not enqueue a second AI turn.
 		client.Attempt(job).AssertSucceeded()
@@ -1847,6 +1901,17 @@ func TestProcessIncomingMessageJobDispatchesAITurnAfterCommitWithCoalesceDelay(t
 			})
 		}); err != nil {
 			t.Fatalf("restore default AI eligibility: %v", err)
+		}
+		// The rollback subtree must start from the default AI eligibility: an
+		// earlier case in this test pauses the default profile and the mutation
+		// is deliberately restored here (mirroring the conversation restore
+		// above) so the rollback case still dispatches AI turn work.
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"handoff_message": nil,
+			})
+		}); err != nil {
+			t.Fatalf("restore default profile AI eligibility: %v", err)
 		}
 		rollbackErr := db.Transaction(ctx, func(txCtx context.Context) error {
 			rbWamid := "wamid.ai-rollback-4"
@@ -1941,6 +2006,13 @@ func TestProcessIncomingMessageJobDispatchesAITurnAfterCommitWithCoalesceDelay(t
 }
 
 func TestProcessIncomingMessageJobReturnsQueueDispatchErrorsDirectlyAfterCommit(t *testing.T) {
+	// Pin the post-COMMIT broadcaster so this test cannot observe, or be
+	// broken by, a *ws.RecordingBroadcaster double some sibling test left
+	// installed: the double records in memory instead of queueing the
+	// framework laravel.broadcast.deliver job through the queue driver that
+	// pushes are counted on below.
+	t.Cleanup(jobs.WithBroadcaster(nil))
+
 	sentinelErr := errors.New("redis queue unavailable")
 	driver := &selectiveFailQueueDriver{
 		match: "ProcessAITurnJob",
@@ -1977,11 +2049,18 @@ func TestProcessIncomingMessageJobReturnsQueueDispatchErrorsDirectlyAfterCommit(
 	if !errors.Is(err, sentinelErr) {
 		t.Fatalf("ProcessIncomingMessageJob.Handle error = %v, want %v", err, sentinelErr)
 	}
+	// Three jobs are dispatched after COMMIT: the media download, the queued
+	// framework broadcast delivery for the received message, and the AI turn
+	// that fails to enqueue. A *ws.RecordingBroadcaster override would swallow
+	// the broadcast delivery and leave only two pushes here.
 	if len(driver.pushes) != 3 {
-		t.Fatalf("queue driver pushes = %v, want 3 pushes ending in ProcessAITurnJob", driver.pushes)
+		t.Fatalf("queue driver pushes = %v, want 3 pushes: DownloadWhatsAppMediaJob, laravel.broadcast.deliver, ProcessAITurnJob", driver.pushes)
 	}
-	if !strings.Contains(driver.pushes[len(driver.pushes)-1], "ProcessAITurnJob") {
-		t.Fatalf("last pushed job = %q, want ProcessAITurnJob (pushes=%v)", driver.pushes[len(driver.pushes)-1], driver.pushes)
+	wantPushes := []string{"DownloadWhatsAppMediaJob", "laravel.broadcast.deliver", "ProcessAITurnJob"}
+	for i, want := range wantPushes {
+		if !strings.Contains(driver.pushes[i], want) {
+			t.Fatalf("push %d = %q, want %q (pushes=%v)", i, driver.pushes[i], want, driver.pushes)
+		}
 	}
 
 	// Inbound message and pending attachment were already committed before the post-commit dispatch failure.

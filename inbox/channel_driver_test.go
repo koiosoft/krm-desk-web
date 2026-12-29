@@ -296,3 +296,159 @@ func TestRegistryRegisterValidationAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// channelParityCase pins the one-to-one relationship between the model layer
+// (channel constants, capability flags) and the driver layer (registry and
+// driver type) for every supported channel.
+type channelParityCase struct {
+	driverChannel      string // inbox package constant
+	modelChannel       string // models package constant
+	wantWebhookURL     bool
+	wantExternalConfig bool
+	wantDriverType     reflect.Type
+}
+
+func channelParityCases() []channelParityCase {
+	return []channelParityCase{
+		{driverChannel: ChannelEmail, modelChannel: models.InboxChannelEmail, wantWebhookURL: false, wantExternalConfig: false, wantDriverType: reflect.TypeOf(stubDriver{})},
+		{driverChannel: ChannelLivechat, modelChannel: models.InboxChannelLivechat, wantWebhookURL: false, wantExternalConfig: false, wantDriverType: reflect.TypeOf(stubDriver{})},
+		{driverChannel: ChannelWhatsApp, modelChannel: models.InboxChannelWhatsApp, wantWebhookURL: true, wantExternalConfig: true, wantDriverType: reflect.TypeOf(&WhatsAppDriver{})},
+		{driverChannel: ChannelMeta, modelChannel: models.InboxChannelMeta, wantWebhookURL: false, wantExternalConfig: false, wantDriverType: reflect.TypeOf(stubDriver{})},
+		{driverChannel: ChannelMercadoLibre, modelChannel: models.InboxChannelMercadoLibre, wantWebhookURL: false, wantExternalConfig: false, wantDriverType: reflect.TypeOf(stubDriver{})},
+	}
+}
+
+func TestChannelConstantsAndDriverSupportMatchModelsOneToOne(t *testing.T) {
+	cases := channelParityCases()
+
+	// Driver-layer constants must be exactly the model-layer constants, in
+	// the same canonical order, with no missing or extra entries.
+	var driverOrder []string
+	for _, tc := range cases {
+		driverOrder = append(driverOrder, tc.driverChannel)
+	}
+	if !reflect.DeepEqual(driverOrder, models.SupportedInboxChannels()) {
+		t.Fatalf("driver channel order = %v, want models.SupportedInboxChannels() = %v", driverOrder, models.SupportedInboxChannels())
+	}
+	if !reflect.DeepEqual(SupportedChannels(), models.SupportedInboxChannels()) {
+		t.Fatalf("inbox.SupportedChannels() = %v, want %v", SupportedChannels(), models.SupportedInboxChannels())
+	}
+	// Registry.Channels() is documented to return sorted names, so compare
+	// against the sorted model list rather than canonical order.
+	wantSorted := models.SupportedInboxChannels()
+	sort.Strings(wantSorted)
+	if got := NewRegistry().Channels(); !reflect.DeepEqual(got, wantSorted) {
+		t.Fatalf("NewRegistry().Channels() = %v, want sorted %v", got, wantSorted)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.driverChannel, func(t *testing.T) {
+			if tc.driverChannel != tc.modelChannel {
+				t.Fatalf("inbox channel constant %q != models constant %q", tc.driverChannel, tc.modelChannel)
+			}
+
+			// Model support and driver support must agree.
+			if !models.IsSupportedInboxChannel(tc.modelChannel) {
+				t.Fatalf("models.IsSupportedInboxChannel(%q) = false, want true", tc.modelChannel)
+			}
+			if !IsSupportedChannel(tc.driverChannel) {
+				t.Fatalf("inbox.IsSupportedChannel(%q) = false, want true", tc.driverChannel)
+			}
+			if err := ValidateChannel(tc.driverChannel); err != nil {
+				t.Fatalf("ValidateChannel(%q) error = %v, want nil", tc.driverChannel, err)
+			}
+			if !NewRegistry().Has(tc.driverChannel) {
+				t.Fatalf("NewRegistry().Has(%q) = false, want true", tc.driverChannel)
+			}
+
+			driver, err := Driver(tc.driverChannel)
+			if err != nil {
+				t.Fatalf("Driver(%q) error = %v", tc.driverChannel, err)
+			}
+			if got := reflect.TypeOf(driver); got != tc.wantDriverType {
+				t.Fatalf("Driver(%q) type = %T, want %v", tc.driverChannel, driver, tc.wantDriverType)
+			}
+			if driver.Channel() != tc.modelChannel {
+				t.Fatalf("driver.Channel() = %q, want model channel %q", driver.Channel(), tc.modelChannel)
+			}
+
+			// Capability flags must match the pinned expectations per channel.
+			if got := models.InboxChannelSupportsWebhookURL(tc.modelChannel); got != tc.wantWebhookURL {
+				t.Fatalf("InboxChannelSupportsWebhookURL(%q) = %v, want %v", tc.modelChannel, got, tc.wantWebhookURL)
+			}
+			if got := models.InboxChannelHasExternalConfig(tc.modelChannel); got != tc.wantExternalConfig {
+				t.Fatalf("InboxChannelHasExternalConfig(%q) = %v, want %v", tc.modelChannel, got, tc.wantExternalConfig)
+			}
+
+			// Only whatsapp is flagged for external config, and it is also the
+			// only channel with a real (non-stub) driver.
+			if (tc.wantDriverType == reflect.TypeOf(&WhatsAppDriver{})) != tc.wantExternalConfig {
+				t.Fatalf("channel %q: real driver and external-config flag disagree", tc.driverChannel)
+			}
+		})
+	}
+}
+
+func TestUnsupportedValuesRetainErrUnknownChannel(t *testing.T) {
+	unsupported := []string{
+		"sms",
+		"telegram",
+		"slack",
+		"messenger",
+		"instagram",
+		"whatsapp_cloud",
+		"EMAIL",
+		"LiveChat",
+		" email",
+		"email ",
+	}
+
+	for _, ch := range unsupported {
+		t.Run("unsupported/"+ch, func(t *testing.T) {
+			if models.IsSupportedInboxChannel(ch) {
+				t.Fatalf("models.IsSupportedInboxChannel(%q) = true, want false", ch)
+			}
+			if IsSupportedChannel(ch) {
+				t.Fatalf("inbox.IsSupportedChannel(%q) = true, want false", ch)
+			}
+			if NewRegistry().Has(ch) {
+				t.Fatalf("NewRegistry().Has(%q) = true, want false", ch)
+			}
+
+			// Capability flags must never leak for unsupported channels.
+			if models.InboxChannelSupportsWebhookURL(ch) {
+				t.Fatalf("InboxChannelSupportsWebhookURL(%q) = true, want false", ch)
+			}
+			if models.InboxChannelHasExternalConfig(ch) {
+				t.Fatalf("InboxChannelHasExternalConfig(%q) = true, want false", ch)
+			}
+
+			// Every entry point must return ErrUnknownChannel.
+			if _, err := Driver(ch); !errors.Is(err, ErrUnknownChannel) {
+				t.Fatalf("Driver(%q) error = %v, want ErrUnknownChannel", ch, err)
+			}
+			if _, err := NewRegistry().Driver(ch); !errors.Is(err, ErrUnknownChannel) {
+				t.Fatalf("Registry.Driver(%q) error = %v, want ErrUnknownChannel", ch, err)
+			}
+			if err := ValidateChannel(ch); !errors.Is(err, ErrUnknownChannel) {
+				t.Fatalf("ValidateChannel(%q) error = %v, want ErrUnknownChannel", ch, err)
+			}
+			if err := NewRegistry().Register(customStubDriver{channel: ch}); !errors.Is(err, ErrUnknownChannel) {
+				t.Fatalf("Register(%q) error = %v, want ErrUnknownChannel", ch, err)
+			}
+
+			// Drivers must reject sending into an unsupported inbox channel.
+			emailDriver, err := Driver(ChannelEmail)
+			if err != nil {
+				t.Fatalf("Driver(email) error = %v", err)
+			}
+			_, err = emailDriver.Send(context.Background(), OutboundMessage{Inbox: models.Inbox{Channel: ch}})
+			if !errors.Is(err, ErrUnknownChannel) {
+				t.Fatalf("stubDriver.Send with unknown channel %q error = %v, want ErrUnknownChannel", ch, err)
+			}
+			if _, err := NewWhatsAppDriver().Send(context.Background(), OutboundMessage{Inbox: models.Inbox{Channel: ch}}); !errors.Is(err, ErrUnknownChannel) {
+				t.Fatalf("WhatsAppDriver.Send with unknown channel %q error = %v, want ErrUnknownChannel", ch, err)
+			}
+		})
+	}
+}

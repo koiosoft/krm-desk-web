@@ -2,14 +2,12 @@ package jobs_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"go.laravel.com/broadcasttest"
 	"go.laravel.com/db"
 	"go.laravel.com/laraveltest"
 	"go.laravel.com/model"
@@ -23,6 +21,29 @@ import (
 	"app/tests"
 	"app/ws"
 )
+
+// newOfflineJobRecorder injects a synchronized ws.RecordingBroadcaster override
+// for the duration of the test. Job post-COMMIT publishes go through
+// resolveBroadcaster(), bypassing the Laravel broadcast driver that
+// broadcasttest intercepts, so the recorder is the only reliable observer.
+func newOfflineJobRecorder(t *testing.T) *ws.RecordingBroadcaster {
+	t.Helper()
+
+	recorder := ws.NewRecordingBroadcaster()
+	t.Cleanup(jobs.WithBroadcaster(recorder))
+	return recorder
+}
+
+// recordedAvailabilityEvents returns the recorded availability.updated events.
+func recordedAvailabilityEvents(recorder *ws.RecordingBroadcaster) []ws.RecordedEvent {
+	var out []ws.RecordedEvent
+	for _, ev := range recorder.Events() {
+		if ev.EventName == ws.EventAvailabilityUpdated {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
 
 type offlineJobFixture struct {
 	tenantID   int64
@@ -152,7 +173,7 @@ func loadTenantMember(t *testing.T, ctx context.Context, tenantID, userID int64)
 func TestCheckAgentOfflineJobPurgesExpiredSocketsMarksOfflineAndBroadcasts(t *testing.T) {
 	client, _ := newOfflineJobTestClient(t)
 	ctx := client.Context()
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	now := time.Date(2026, 12, 23, 21, 0, 0, 0, time.UTC)
 	lastActive := now.Add(-45 * time.Second)
@@ -183,18 +204,15 @@ func TestCheckAgentOfflineJobPurgesExpiredSocketsMarksOfflineAndBroadcasts(t *te
 		t.Fatalf("availability = %q, want offline", member.Availability)
 	}
 
-	recorded := broadcasts.Named(ws.EventAvailabilityUpdated)
+	recorded := recordedAvailabilityEvents(recorder)
 	if len(recorded) != 1 {
 		t.Fatalf("got %d availability broadcasts, want 1", len(recorded))
 	}
-	if len(recorded[0].Channels) != 1 || recorded[0].Channels[0].String() != "private-tenant."+fix.tenantUUID+".inboxes" {
+	if len(recorded[0].Channels) != 1 || recorded[0].Channels[0] != "private-tenant."+fix.tenantUUID+".inboxes" {
 		t.Fatalf("broadcast channels = %v, want private-tenant.%s.inboxes", recorded[0].Channels, fix.tenantUUID)
 	}
 
-	var decoded map[string]any
-	if err := json.Unmarshal(recorded[0].Data, &decoded); err != nil {
-		t.Fatalf("unmarshal broadcast payload: %v", err)
-	}
+	decoded := recorded[0].Payload
 	if decoded["availability"] != "offline" {
 		t.Fatalf("payload availability = %v, want offline", decoded["availability"])
 	}
@@ -218,7 +236,7 @@ func TestCheckAgentOfflineJobPurgesExpiredSocketsMarksOfflineAndBroadcasts(t *te
 func TestCheckAgentOfflineJobKeepsOnlineWhenActiveSocketRemains(t *testing.T) {
 	client, _ := newOfflineJobTestClient(t)
 	ctx := client.Context()
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	now := time.Date(2026, 12, 23, 21, 5, 0, 0, time.UTC)
 	client.TravelTo(now)
@@ -247,13 +265,15 @@ func TestCheckAgentOfflineJobKeepsOnlineWhenActiveSocketRemains(t *testing.T) {
 		t.Fatalf("availability = %q, want online", member.Availability)
 	}
 
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 }
 
 func TestCheckAgentOfflineJobOmitsAgentUUIDWhenNoAgentRowExists(t *testing.T) {
 	client, _ := newOfflineJobTestClient(t)
 	ctx := client.Context()
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	now := time.Date(2026, 12, 23, 21, 10, 0, 0, time.UTC)
 	client.TravelTo(now)
@@ -273,15 +293,12 @@ func TestCheckAgentOfflineJobOmitsAgentUUIDWhenNoAgentRowExists(t *testing.T) {
 		t.Fatalf("availability = %q, want offline", member.Availability)
 	}
 
-	recorded := broadcasts.Named(ws.EventAvailabilityUpdated)
+	recorded := recordedAvailabilityEvents(recorder)
 	if len(recorded) != 1 {
 		t.Fatalf("got %d availability broadcasts, want 1", len(recorded))
 	}
 
-	var decoded map[string]any
-	if err := json.Unmarshal(recorded[0].Data, &decoded); err != nil {
-		t.Fatalf("unmarshal broadcast payload: %v", err)
-	}
+	decoded := recorded[0].Payload
 	if val, exists := decoded["agent_uuid"]; exists && val != nil {
 		t.Fatalf("expected agent_uuid absent or null when no agents row exists, got %v", val)
 	}
@@ -293,7 +310,7 @@ func TestCheckAgentOfflineJobOmitsAgentUUIDWhenNoAgentRowExists(t *testing.T) {
 func TestCheckAgentOfflineJobValidatesPayloadRejectsCrossTenantAndRollsBackBroadcast(t *testing.T) {
 	client, _ := newOfflineJobTestClient(t)
 	ctx := client.Context()
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	fixA := seedOfflineJobMember(t, ctx, "offline-rls-a", "online", nil, true)
 	fixB := seedOfflineJobMember(t, ctx, "offline-rls-b", "online", nil, true)
@@ -343,7 +360,9 @@ func TestCheckAgentOfflineJobValidatesPayloadRejectsCrossTenantAndRollsBackBroad
 	if memberA.Availability != "online" {
 		t.Fatalf("memberA availability = %q, want online after rollback", memberA.Availability)
 	}
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 }
 
 func TestCheckAgentOfflineJobDispatchesWithGraceDelayAndQueueRoundTrip(t *testing.T) {
@@ -374,7 +393,7 @@ func TestCheckAgentOfflineJobDispatchesWithGraceDelayAndQueueRoundTrip(t *testin
 	t.Run("database queue honors 30s delay and round-trips job", func(t *testing.T) {
 		client, _ := newOfflineJobTestClient(t, laraveltest.Queue("database"))
 		ctx := client.Context()
-		broadcasts := broadcasttest.New(client)
+		recorder := newOfflineJobRecorder(t)
 
 		start := time.Date(2026, 12, 23, 21, 30, 0, 0, time.UTC)
 		client.TravelTo(start)
@@ -392,7 +411,9 @@ func TestCheckAgentOfflineJobDispatchesWithGraceDelayAndQueueRoundTrip(t *testin
 		// Before the 30s grace window elapses, the worker does not run the job.
 		client.Command("queue:work --stop-when-empty").AssertSuccessful()
 		client.AssertDatabaseCount("jobs", 1)
-		broadcasts.AssertNothingBroadcasted()
+		if got := len(recorder.Events()); got != 0 {
+			t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+		}
 
 		// Once the 30s grace window elapses, the worker executes CheckAgentOfflineJob.
 		client.Travel(jobs.AgentOfflineGraceDelay)
@@ -403,6 +424,8 @@ func TestCheckAgentOfflineJobDispatchesWithGraceDelayAndQueueRoundTrip(t *testin
 		if member.Availability != "offline" {
 			t.Fatalf("availability = %q, want offline", member.Availability)
 		}
-		broadcasts.AssertBroadcastedTimes[ws.AvailabilityUpdated](1)
+		if got := len(recordedAvailabilityEvents(recorder)); got != 1 {
+			t.Fatalf("availability.updated broadcasts = %d, want 1", got)
+		}
 	})
 }

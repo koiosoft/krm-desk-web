@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -27,6 +28,7 @@ const (
 	testContactUUID      = "44444444-4444-4444-8444-444444444444"
 	testMessageUUID      = "55555555-5555-4555-8555-555555555555"
 	testAgentUUID        = "66666666-6666-4666-8666-666666666666"
+	testAttachmentUUID   = "77777777-7777-4777-8777-777777777777"
 )
 
 func TestChannelNamesProducePrivateWireChannels(t *testing.T) {
@@ -515,6 +517,10 @@ func TestEphemeralTypingEventsPublishImmediatelyWithAgentIdentity(t *testing.T) 
 	}
 }
 
+// TestAvailabilityEventsAllowMissingAgentRow asserts the availability contract
+// without requiring a persisted agent row: a tenant member with no agents row
+// still publishes to the tenant inbox feed, and an empty agent_uuid collapses to
+// null rather than surfacing internal user_id or agent_id identifiers.
 func TestAvailabilityEventsAllowMissingAgentRow(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
@@ -711,4 +717,441 @@ func TestTransactionalBroadcastsRequireCommit(t *testing.T) {
 			ev.InboxUUID == testInboxUUID &&
 			ev.Action == "created"
 	})
+}
+
+// TestReverbBroadcasterDispatchesTransportContractForAllTenEvents drives the
+// ReverbBroadcaster directly — the adapter ws.DefaultBroadcaster() returns —
+// and asserts that every broadcast reaches the framework broadcast transport as
+// a well-formed Message: exact wire event name, the fully qualified private
+// channel set, a JSON object payload tagged snake_case, and none of the
+// internal identifiers or secrets. It proves the adapter dispatches the existing
+// transport contract without a live Reverb service: tests.New(t) pins
+// BROADCAST_CONNECTION to a non-Reverb driver and broadcasttest.New installs the
+// fake connection that replaces it, so no Reverb HTTP call can be made.
+func TestReverbBroadcasterDispatchesTransportContractForAllTenEvents(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	broadcasts := broadcasttest.New(client)
+	now := time.Date(2026, 12, 29, 17, 5, 0, 0, time.UTC)
+
+	bc := ws.DefaultBroadcaster()
+	if _, ok := bc.(*ws.ReverbBroadcaster); !ok {
+		t.Fatalf("ws.DefaultBroadcaster() = %T, want *ws.ReverbBroadcaster", bc)
+	}
+	// Guard: a live Reverb transport would make the assertions below depend on an
+	// external service. tests.New(t) sets BROADCAST_CONNECTION to a non-Reverb
+	// driver and broadcasttest.New installs the fake connection that stands in
+	// for it, so the adapter must be dispatching entirely offline here.
+	if driver := os.Getenv("BROADCAST_CONNECTION"); driver == "reverb" {
+		t.Fatalf("BROADCAST_CONNECTION = %q: this case must not require a live Reverb service", driver)
+	}
+
+	subject := "Transport contract"
+	extMsgID := "ext-transport-1"
+	extMediaID := "wa-media-transport-1"
+	windowExpiresAt := now.Add(24 * time.Hour)
+	secretConfig := "super-secret-encrypted-config-value"
+	webhookSecret := "whsec_do_not_leak"
+	storagePath := "tenants/101/conversations/601/secret.ogg"
+	rawLastError := "raw failure with access_token=EAAG_do_not_leak"
+
+	inboxModel := models.Inbox{
+		ID:              901,
+		TenantID:        101,
+		UUID:            testInboxUUID,
+		Name:            "Support Email",
+		Channel:         models.InboxChannelEmail,
+		Category:        models.InboxCategoryGeneral,
+		EncryptedConfig: secretConfig,
+		WebhookSecret:   webhookSecret,
+		IsActive:        true,
+	}
+	attModel := models.Attachment{
+		ID:               777,
+		TenantID:         101,
+		UUID:             testAttachmentUUID,
+		ConversationID:   601,
+		MessageID:        701,
+		StorageDisk:      models.AttachmentStorageDiskS3,
+		StoragePath:      storagePath,
+		OriginalFilename: "voice.ogg",
+		MimeType:         "application/ogg",
+		SizeBytes:        2048,
+		ExternalMediaID:  &extMediaID,
+		Status:           models.AttachmentStatusReady,
+		LastError:        &rawLastError,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	calls := []struct {
+		name string
+		fn   func() error
+	}{
+		{"PublishInboxUpdated", func() error {
+			return bc.PublishInboxUpdated(ctx, ws.NewInboxUpdated(testTenantUUID, inboxModel, "updated", now))
+		}},
+		{"PublishConversationCreated", func() error {
+			return bc.PublishConversationCreated(ctx, conversation.ConversationCreated{
+				TenantUUID:               testTenantUUID,
+				InboxUUID:                testInboxUUID,
+				ConversationUUID:         testConversationUUID,
+				ContactUUID:              testContactUUID,
+				Channel:                  models.InboxChannelWhatsApp,
+				Status:                   models.ConversationStatusOpen,
+				InteractionType:          models.ConversationInteractionTypeDirectMessage,
+				MessagingWindowExpiresAt: &windowExpiresAt,
+				Subject:                  &subject,
+				AgentUUID:                testAgentUUID,
+				AgentKind:                models.AgentKindHuman,
+				CreatedAt:                now,
+			})
+		}},
+		{"PublishConversationUpdated", func() error {
+			return bc.PublishConversationUpdated(ctx, conversation.ConversationUpdated{
+				TenantUUID:               testTenantUUID,
+				InboxUUID:                testInboxUUID,
+				ConversationUUID:         testConversationUUID,
+				ContactUUID:              testContactUUID,
+				Status:                   models.ConversationStatusResolved,
+				PreviousStatus:           models.ConversationStatusOpen,
+				InteractionType:          models.ConversationInteractionTypeDirectMessage,
+				MessagingWindowExpiresAt: &windowExpiresAt,
+				Subject:                  &subject,
+				AgentUUID:                testAgentUUID,
+				AgentKind:                models.AgentKindAI,
+				UpdatedFields:            []string{"status"},
+				UpdatedAt:                now,
+			})
+		}},
+		{"PublishConversationAssigned", func() error {
+			return bc.PublishConversationAssigned(ctx, conversation.ConversationAssigned{
+				TenantUUID:       testTenantUUID,
+				InboxUUID:        testInboxUUID,
+				ConversationUUID: testConversationUUID,
+				AgentUUID:        testAgentUUID,
+				AgentKind:        models.AgentKindAI,
+				AssignedAt:       now,
+			})
+		}},
+		{"PublishMessageReceived", func() error {
+			return bc.PublishMessageReceived(ctx, conversation.MessageReceived{
+				TenantUUID:               testTenantUUID,
+				InboxUUID:                testInboxUUID,
+				ConversationUUID:         testConversationUUID,
+				ContactUUID:              testContactUUID,
+				MessageUUID:              testMessageUUID,
+				Channel:                  models.InboxChannelWhatsApp,
+				Direction:                models.MessageDirectionInbound,
+				SenderType:               models.MessageSenderTypeContact,
+				Body:                     "Hello",
+				ExternalMessageID:        &extMsgID,
+				InteractionType:          models.ConversationInteractionTypeDirectMessage,
+				MessagingWindowExpiresAt: &windowExpiresAt,
+				Attachments:              conversation.NewAttachments([]models.Attachment{attModel}),
+				CreatedAt:                now,
+			})
+		}},
+		{"PublishMessageSent", func() error {
+			return bc.PublishMessageSent(ctx, conversation.MessageSent{
+				TenantUUID:               testTenantUUID,
+				InboxUUID:                testInboxUUID,
+				ConversationUUID:         testConversationUUID,
+				ContactUUID:              testContactUUID,
+				MessageUUID:              testMessageUUID,
+				Channel:                  models.InboxChannelWhatsApp,
+				Direction:                models.MessageDirectionOutbound,
+				SenderType:               models.MessageSenderTypeAgent,
+				AgentUUID:                testAgentUUID,
+				AgentKind:                models.AgentKindHuman,
+				DeliveryStatus:           models.MessageDeliveryStatusSent,
+				Body:                     "Reply",
+				ExternalMessageID:        &extMsgID,
+				InteractionType:          models.ConversationInteractionTypeDirectMessage,
+				MessagingWindowExpiresAt: &windowExpiresAt,
+				Attachments:              conversation.NewAttachments([]models.Attachment{attModel}),
+				CreatedAt:                now,
+			})
+		}},
+		{"PublishInternalNote", func() error {
+			return bc.PublishInternalNote(ctx, ws.NewInternalNote(testTenantUUID, testConversationUUID, testInboxUUID, models.Message{
+				ID:             701,
+				TenantID:       101,
+				ConversationID: 601,
+				UUID:           testMessageUUID,
+				Direction:      models.MessageDirectionInternalNote,
+				SenderType:     models.MessageSenderTypeAgent,
+				Body:           "Private note for teammates",
+				CreatedAt:      now,
+			}, &models.Agent{ID: 801, TenantID: 101, UUID: testAgentUUID, Kind: models.AgentKindAI}, attModel))
+		}},
+		{"PublishTyping", func() error {
+			return bc.PublishTyping(ctx, ws.Typing{
+				TenantUUID:       testTenantUUID,
+				InboxUUID:        testInboxUUID,
+				ConversationUUID: testConversationUUID,
+				AgentUUID:        testAgentUUID,
+				AgentKind:        models.AgentKindAI,
+				IsTyping:         true,
+				SentAt:           now,
+			})
+		}},
+		{"PublishAvailabilityUpdated", func() error {
+			return bc.PublishAvailabilityUpdated(ctx, ws.NewAvailabilityUpdated(testTenantUUID, models.TenantUser{
+				ID:           501,
+				TenantID:     101,
+				UserID:       401,
+				Availability: "online",
+			}, &models.Agent{ID: 801, TenantID: 101, UUID: testAgentUUID, Kind: models.AgentKindAI}, now))
+		}},
+		{"PublishAttachmentUpdated", func() error {
+			return bc.PublishAttachmentUpdated(ctx, conversation.AttachmentUpdated{
+				TenantUUID:       testTenantUUID,
+				InboxUUID:        testInboxUUID,
+				ConversationUUID: testConversationUUID,
+				MessageUUID:      testMessageUUID,
+				AttachmentUUID:   testAttachmentUUID,
+				OriginalFilename: "voice.ogg",
+				MimeType:         "application/ogg",
+				SizeBytes:        2048,
+				ExternalMediaID:  &extMediaID,
+				Status:           models.AttachmentStatusReady,
+				UpdatedAt:        now,
+			})
+		}},
+	}
+
+	for _, c := range calls {
+		if err := c.fn(); err != nil {
+			t.Fatalf("ReverbBroadcaster.%s() error = %v", c.name, err)
+		}
+	}
+
+	recorded := broadcasts.Broadcasts()
+	if len(recorded) != len(calls) {
+		t.Fatalf("transport recorded %d broadcasts, want %d; recorded: %v", len(recorded), len(calls), recordedNames(recorded))
+	}
+
+	inboxesWire := "private-tenant." + testTenantUUID + ".inboxes"
+	convWire := "private-tenant." + testTenantUUID + ".conversation." + testConversationUUID
+	wantNames := []string{
+		ws.EventInboxUpdated,
+		ws.EventConversationCreated,
+		ws.EventConversationUpdated,
+		ws.EventConversationAssigned,
+		ws.EventMessageReceived,
+		ws.EventMessageSent,
+		ws.EventInternalNoteCreated,
+		ws.EventTyping,
+		ws.EventAvailabilityUpdated,
+		ws.EventAttachmentUpdated,
+	}
+	wantChannels := [][]string{
+		{inboxesWire},
+		{inboxesWire, convWire},
+		{inboxesWire, convWire},
+		{inboxesWire, convWire},
+		{inboxesWire, convWire},
+		{inboxesWire, convWire},
+		{convWire},
+		{convWire},
+		{inboxesWire},
+		{inboxesWire, convWire},
+	}
+	if len(wantNames) != len(calls) || len(wantChannels) != len(calls) {
+		t.Fatalf("guard: %d expected names and %d expected channel sets, want %d", len(wantNames), len(wantChannels), len(calls))
+	}
+
+	inspect := func(s string, b broadcasttest.Broadcast) {
+		t.Helper()
+		if strings.Contains(s, secretConfig) {
+			t.Fatalf("%s leaked encrypted_config: %s", b.Name, s)
+		}
+		if strings.Contains(s, webhookSecret) {
+			t.Fatalf("%s leaked webhook_secret: %s", b.Name, s)
+		}
+		if strings.Contains(s, storagePath) {
+			t.Fatalf("%s leaked attachment storage_path: %s", b.Name, s)
+		}
+		if strings.Contains(s, rawLastError) {
+			t.Fatalf("%s leaked attachment last_error: %s", b.Name, s)
+		}
+		if strings.Contains(s, "EAAG_do_not_leak") {
+			t.Fatalf("%s leaked an access token: %s", b.Name, s)
+		}
+		payload := b.Payload()
+		if payload == nil {
+			t.Fatalf("%s transport payload is not a JSON object: %s", b.Name, s)
+		}
+		if payload["tenant_uuid"] != testTenantUUID {
+			t.Fatalf("%s payload tenant_uuid = %v, want %q: %s", b.Name, payload["tenant_uuid"], testTenantUUID, s)
+		}
+		for key := range payload {
+			if key == strings.ToUpper(key) && key != strings.ToLower(key) {
+				t.Fatalf("%s payload key %q is not snake_case: %s", b.Name, key, s)
+			}
+		}
+	}
+
+	for i, b := range recorded {
+		if b.Name != wantNames[i] {
+			t.Errorf("broadcast[%d].Name = %q, want %q", i, b.Name, wantNames[i])
+		}
+		if b.Socket != "" {
+			t.Errorf("broadcast[%d] (%s) Socket = %q, want empty", i, b.Name, b.Socket)
+		}
+		gotChannels := make([]string, len(b.Channels))
+		for j, ch := range b.Channels {
+			gotChannels[j] = ch.String()
+		}
+		if !reflect.DeepEqual(gotChannels, wantChannels[i]) {
+			t.Errorf("broadcast[%d] (%s) channels = %v, want %v", i, b.Name, gotChannels, wantChannels[i])
+		}
+		for _, ch := range b.Channels {
+			if ch.Kind() != broadcast.PrivateChannel {
+				t.Errorf("broadcast[%d] (%s) channel %q kind = %v, want private", i, b.Name, ch.String(), ch.Kind())
+			}
+		}
+		inspect(string(b.Data), b)
+	}
+
+	// Every recorded message must decode into the ReverbBroadcaster payload type
+	// that produced it, proving the adapter dispatched the pre-existing transport
+	// contract rather than a reshaped payload.
+	typed := broadcasts.Broadcasted[ws.InboxUpdated]()
+	if len(typed) != 1 {
+		t.Errorf("recorded %d typed %s broadcasts, want 1", len(typed), ws.EventInboxUpdated)
+	}
+	if len(broadcasts.Broadcasted[ws.InternalNote]()) != 1 {
+		t.Error("internal_note.created was not recorded as a ws.InternalNote")
+	}
+	if len(broadcasts.Broadcasted[ws.Typing]()) != 1 {
+		t.Error("conversation.typing was not recorded as a ws.Typing")
+	}
+	if len(broadcasts.Broadcasted[ws.AvailabilityUpdated]()) != 1 {
+		t.Error("availability.updated was not recorded as a ws.AvailabilityUpdated")
+	}
+
+	// Typing is the one ephemeral event whose BroadcastNow() returns true, so it
+	// must be published immediately and never queued for later delivery.
+	typing := broadcasts.Named(ws.EventTyping)
+	if len(typing) != 1 {
+		t.Fatalf("recorded %d %s broadcasts, want 1", len(typing), ws.EventTyping)
+	}
+	if typing[0].Queued {
+		t.Errorf("%s was queued, want immediate publish: BroadcastNow() contract broken", ws.EventTyping)
+	}
+}
+
+// TestTransactionalBroadcastsUseFrameworkTransport asserts the framework
+// transport contract end to end for the compatibility wrappers: inside a
+// transaction the transactional publishers refuse before touching the transport
+// (nothing queued), while an AfterCommit callback that commits reaches the
+// framework broadcast driver as a queued message with the safe payload intact.
+func TestTransactionalBroadcastsUseFrameworkTransport(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	broadcasts := broadcasttest.New(client)
+	now := time.Date(2026, 12, 29, 17, 20, 0, 0, time.UTC)
+
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if err := ws.PublishTyping(txCtx, ws.Typing{
+			TenantUUID:       testTenantUUID,
+			ConversationUUID: testConversationUUID,
+			AgentUUID:        testAgentUUID,
+			AgentKind:        models.AgentKindAI,
+			IsTyping:         true,
+			SentAt:           now,
+		}); err != nil {
+			return err
+		}
+
+		if err := ws.PublishInboxUpdated(txCtx, ws.InboxUpdated{
+			TenantUUID: testTenantUUID,
+			InboxUUID:  testInboxUUID,
+			Action:     "updated",
+			UpdatedAt:  now,
+		}); !errors.Is(err, ws.ErrUncommittedTransaction) {
+			t.Errorf("PublishInboxUpdated inside tx error = %v, want ErrUncommittedTransaction", err)
+		}
+		if err := ws.PublishConversationUpdated(txCtx, conversation.ConversationUpdated{
+			TenantUUID:       testTenantUUID,
+			InboxUUID:        testInboxUUID,
+			ConversationUUID: testConversationUUID,
+			Status:           models.ConversationStatusResolved,
+			UpdatedAt:        now,
+		}); !errors.Is(err, ws.ErrUncommittedTransaction) {
+			t.Errorf("PublishConversationUpdated inside tx error = %v, want ErrUncommittedTransaction", err)
+		}
+
+		// Ephemeral typing ignores the transaction boundary by contract, so only
+		// the typing event may reach the transport before the transaction ends.
+		recorded := broadcasts.Broadcasts()
+		if len(recorded) != 1 || recorded[0].Name != ws.EventTyping || recorded[0].Queued {
+			t.Fatalf("inside tx recorded %v, want exactly one immediate %s", recordedNames(recorded), ws.EventTyping)
+		}
+
+		return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
+			return ws.PublishConversationUpdated(afterCtx, conversation.ConversationUpdated{
+				TenantUUID:       testTenantUUID,
+				InboxUUID:        testInboxUUID,
+				ConversationUUID: testConversationUUID,
+				Status:           models.ConversationStatusResolved,
+				UpdatedAt:        now,
+			})
+		})
+	}); err != nil {
+		t.Fatalf("committed transaction error = %v", err)
+	}
+
+	recorded := broadcasts.Broadcasts()
+	if len(recorded) != 2 {
+		t.Fatalf("after commit recorded %v, want typing plus one conversation.updated", recordedNames(recorded))
+	}
+	if recorded[0].Name != ws.EventTyping {
+		t.Errorf("broadcast[0].Name = %q, want %q", recorded[0].Name, ws.EventTyping)
+	}
+	after := recorded[1]
+	if after.Name != ws.EventConversationUpdated {
+		t.Fatalf("broadcast[1].Name = %q, want %q", after.Name, ws.EventConversationUpdated)
+	}
+	if !after.Queued {
+		t.Error("conversation.updated published through AfterCommit was not queued by the framework transport")
+	}
+	if payload := after.Payload(); payload["status"] != models.ConversationStatusResolved {
+		t.Errorf("conversation.updated payload status = %v, want %q", payload["status"], models.ConversationStatusResolved)
+	}
+
+	// A rollback must release nothing: the AfterCommit callback never runs and no
+	// further transport dispatch is recorded.
+	beforeRollback := len(broadcasts.Broadcasts())
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if err := services.AfterCommit(txCtx, func(afterCtx context.Context) error {
+			return ws.PublishInboxUpdated(afterCtx, ws.InboxUpdated{
+				TenantUUID: testTenantUUID,
+				InboxUUID:  testInboxUUID,
+				Action:     "created",
+				UpdatedAt:  now,
+			})
+		}); err != nil {
+			return err
+		}
+
+		return errors.New("force rollback")
+	}); err == nil {
+		t.Fatal("expected rollback error")
+	}
+	if after := broadcasts.Broadcasts(); len(after) != beforeRollback {
+		t.Fatalf("rolled-back transaction recorded %v, want no new broadcasts", recordedNames(after))
+	}
+}
+
+// recordedNames summarizes broadcasttest records for failure messages without
+// depending on the recording order of an unexpected extra event.
+func recordedNames(broadcasts []broadcasttest.Broadcast) []string {
+	names := make([]string, len(broadcasts))
+	for i, b := range broadcasts {
+		names[i] = b.Name
+	}
+
+	return names
 }

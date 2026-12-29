@@ -18,6 +18,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 	"go.laravel.com/queuetest"
+	"go.laravel.com/str"
 
 	"app/jobs"
 	"app/llm"
@@ -341,7 +342,7 @@ func TestAIKnowledgePipelineProceedPreTurnExitsAndJEVRetry(t *testing.T) {
 				if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
 					newer := models.Message{
 						TenantID:       fix.tenantID,
-						UUID:           fix.triggerMessage.UUID[:len(fix.triggerMessage.UUID)-1] + "f",
+						UUID:           str.UUID7(),
 						ConversationID: fix.conversation.ID,
 						Direction:      models.MessageDirectionInbound,
 						SenderType:     models.MessageSenderTypeContact,

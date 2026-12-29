@@ -34,7 +34,13 @@ type StoreInput struct {
 func (f *StoreInput) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
-		rule.Field(&f.Channel, rule.Required, inbox.ChannelRule{}),
+		rule.Field(&f.Channel, rule.Required, rule.Func(func(_ context.Context, field validation.Field) error {
+			if !models.IsSupportedInboxChannel(field.String()) {
+				return field.Fail("The :attribute must be one of: " + strings.Join(models.SupportedInboxChannels(), ", ") + ".")
+			}
+
+			return nil
+		})),
 		rule.Field(&f.Category, rule.Max(100)),
 		rule.Field(&f.FromAddress, inbox.EmailAddressRule{}),
 		rule.Field(&f.ReplyToAddress, inbox.EmailAddressRule{}),
@@ -131,7 +137,7 @@ func Store(r *web.Request) *web.Response {
 }
 
 func prepareCreateInbox(ctx context.Context, target *models.Inbox, cfg inbox.Config) (string, error) {
-	if target.Channel == models.InboxChannelWhatsApp {
+	if models.InboxChannelHasExternalConfig(target.Channel) {
 		waCfg, err := inbox.WhatsAppConfigFromConfig(cfg)
 		if err != nil {
 			return "", err

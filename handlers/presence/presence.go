@@ -148,7 +148,7 @@ func Heartbeat(r *web.Request) *web.Response {
 			}
 
 			if shouldBroadcast {
-				return ws.PublishAvailabilityUpdated(afterCtx, availabilityEv)
+				return resolveBroadcaster().PublishAvailabilityUpdated(afterCtx, availabilityEv)
 			}
 
 			return nil

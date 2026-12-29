@@ -18,7 +18,6 @@ import (
 
 	laravel "go.laravel.com"
 	"go.laravel.com/broadcast"
-	"go.laravel.com/broadcasttest"
 	"go.laravel.com/config"
 	"go.laravel.com/crypt"
 	"go.laravel.com/date"
@@ -187,7 +186,7 @@ func TestSendOutgoingMessageJobClaimsCallsDriverPersistsSentAndBroadcastsAfterCo
 	msg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Your order shipped!")
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	reg := inbox.NewRegistry()
 	var seenClaimedStatus string
@@ -269,17 +268,20 @@ func TestSendOutgoingMessageJobClaimsCallsDriverPersistsSentAndBroadcastsAfterCo
 			ev.ExternalMessageID != nil && *ev.ExternalMessageID == "wamid.out.42"
 	})
 
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageSent, b broadcasttest.Broadcast) bool {
-		return b.Queued &&
-			len(b.Channels) == 2 &&
-			b.Channels[0] == broadcast.Private("tenant."+fix.tenantUUID+".inboxes") &&
-			b.Channels[1] == broadcast.Private("tenant."+fix.tenantUUID+".conversation."+fix.conv.UUID) &&
-			ev.MessageUUID == msg.UUID &&
-			ev.DeliveryStatus == models.MessageDeliveryStatusSent &&
-			ev.AgentUUID == fix.agent.UUID &&
-			ev.AgentKind == models.AgentKindAI
-	})
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
+	recorded := recordedEventsNamed(recorder, ws.EventMessageSent)[0]
+	if len(recorded.Channels) != 2 ||
+		recorded.Channels[0] != broadcast.Private("tenant."+fix.tenantUUID+".inboxes").String() ||
+		recorded.Channels[1] != broadcast.Private("tenant."+fix.tenantUUID+".conversation."+fix.conv.UUID).String() {
+		t.Fatalf("unexpected message.sent channels: %v", recorded.Channels)
+	}
+	sent := decodeRecordedEvent[ws.MessageSent](t, recorded)
+	if sent.MessageUUID != msg.UUID ||
+		sent.DeliveryStatus != models.MessageDeliveryStatusSent ||
+		sent.AgentUUID != fix.agent.UUID ||
+		sent.AgentKind != models.AgentKindAI {
+		t.Fatalf("unexpected message.sent payload: %+v", sent)
+	}
 }
 
 func TestSendOutgoingMessageJobDriverFailurePersistsSanitizedLastErrorWithoutSecrets(t *testing.T) {
@@ -299,7 +301,7 @@ func TestSendOutgoingMessageJobDriverFailurePersistsSanitizedLastErrorWithoutSec
 	msg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeSystem, nil, "System notification")
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	reg := inbox.NewRegistry()
 	if err := reg.Register(stubTestDriver{
@@ -372,12 +374,11 @@ func TestSendOutgoingMessageJobDriverFailurePersistsSanitizedLastErrorWithoutSec
 			ev.AgentKind == ""
 	})
 
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageSent, b broadcasttest.Broadcast) bool {
-		return b.Queued &&
-			ev.MessageUUID == msg.UUID &&
-			ev.DeliveryStatus == models.MessageDeliveryStatusFailed
-	})
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
+	failed := decodeRecordedEvent[ws.MessageSent](t, recordedEventsNamed(recorder, ws.EventMessageSent)[0])
+	if failed.MessageUUID != msg.UUID || failed.DeliveryStatus != models.MessageDeliveryStatusFailed {
+		t.Fatalf("unexpected message.sent payload: %+v", failed)
+	}
 }
 
 func TestSendOutgoingMessageJobDoesNotClaimNonPendingNonOutboundOrCrossTenant(t *testing.T) {
@@ -387,7 +388,7 @@ func TestSendOutgoingMessageJobDoesNotClaimNonPendingNonOutboundOrCrossTenant(t 
 	fixB, _ := seedOutgoingJobFixture(t, ctx, "outgoing-guard-b", models.InboxChannelLivechat, nil)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	reg := inbox.NewRegistry()
 	var driverCalls int
@@ -475,7 +476,9 @@ func TestSendOutgoingMessageJobDoesNotClaimNonPendingNonOutboundOrCrossTenant(t 
 		t.Fatalf("expected 0 driver calls for non-claimable messages, got %d", driverCalls)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](0)
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 
 	// Invalid queue payloads fail immediately without touching drivers or broadcasts.
 	for _, bad := range []jobs.SendOutgoingMessageJob{
@@ -497,7 +500,7 @@ func TestSendOutgoingMessageJobRollsBackEventsWhenOuterTransactionAborts(t *test
 	msg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Rolled back outbound")
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	err := db.Transaction(ctx, func(txCtx context.Context) error {
 		if err := (jobs.SendOutgoingMessageJob{
@@ -515,7 +518,9 @@ func TestSendOutgoingMessageJobRollsBackEventsWhenOuterTransactionAborts(t *test
 	}
 
 	dispatched.AssertNothingDispatched()
-	broadcasts.AssertNothingBroadcasted()
+	if got := len(recorder.Events()); got != 0 {
+		t.Fatalf("expected no broadcasts, got %d: %+v", got, recorder.Events())
+	}
 }
 
 func TestSendOutgoingMessageJobQueueSerializationRoundTrip(t *testing.T) {
@@ -525,7 +530,7 @@ func TestSendOutgoingMessageJobQueueSerializationRoundTrip(t *testing.T) {
 	msg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Queued reply")
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	if _, err := queue.Dispatch(ctx, jobs.SendOutgoingMessageJob{
 		TenantID:   fix.tenantID,
@@ -551,7 +556,7 @@ func TestSendOutgoingMessageJobQueueSerializationRoundTrip(t *testing.T) {
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 }
 
 func TestSendOutgoingMessageJobConcurrentClaimAllowsSingleWinner(t *testing.T) {
@@ -591,7 +596,7 @@ func TestSendOutgoingMessageJobConcurrentClaimAllowsSingleWinner(t *testing.T) {
 	msg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Race test")
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	reg := inbox.NewRegistry()
 	var driverCalls atomic.Int32
@@ -651,7 +656,7 @@ func TestSendOutgoingMessageJobConcurrentClaimAllowsSingleWinner(t *testing.T) {
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](1)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 1)
 }
 
 func resolveJobsPoolAdminURL(t *testing.T) string {
@@ -771,7 +776,7 @@ func TestSendOutgoingMessageJobWithRealWhatsAppDriverSendsTextAndSingleAttachmen
 	t.Cleanup(jobs.WithChannelDriverRegistry(reg))
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	textMsg := createOutboundMessage(t, ctx, fix, models.MessageDeliveryStatusPending, models.MessageSenderTypeAgent, &fix.agent.ID, "Hello via WhatsApp")
 	client.Attempt(jobs.SendOutgoingMessageJob{
@@ -857,23 +862,34 @@ func TestSendOutgoingMessageJobWithRealWhatsAppDriverSendsTextAndSingleAttachmen
 			ev.Attachments[0].Status == models.AttachmentStatusReady
 	})
 
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](2)
-	broadcasts.AssertBroadcasted(func(ev ws.MessageSent, b broadcasttest.Broadcast) bool {
-		if ev.MessageUUID != attMsg.UUID {
-			return false
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 2)
+	var attachmentBroadcast *ws.RecordedEvent
+	for _, recorded := range recordedEventsNamed(recorder, ws.EventMessageSent) {
+		ev := decodeRecordedEvent[ws.MessageSent](t, recorded)
+		if ev.MessageUUID == attMsg.UUID {
+			attachmentBroadcast = &recorded
+			break
 		}
-		raw := string(b.Data)
-		if strings.Contains(raw, storagePath) {
-			t.Fatalf("ws.MessageSent leaked storage_path: %s", raw)
-		}
-		return b.Queued &&
-			ev.InteractionType == fix.conv.InteractionType &&
-			ev.MessagingWindowExpiresAt != nil &&
-			len(ev.Attachments) == 1 &&
-			ev.Attachments[0].UUID == attUUID &&
-			ev.Attachments[0].ExternalMediaID != nil &&
-			*ev.Attachments[0].ExternalMediaID == "wa-uploaded-media-888"
-	})
+	}
+	if attachmentBroadcast == nil {
+		t.Fatalf("no message.sent broadcast for attachment message %s: %+v", attMsg.UUID, recorder.Events())
+	}
+	raw, err := json.Marshal(attachmentBroadcast.Payload)
+	if err != nil {
+		t.Fatalf("marshal recorded message.sent payload: %v", err)
+	}
+	if strings.Contains(string(raw), storagePath) {
+		t.Fatalf("ws.MessageSent leaked storage_path: %s", raw)
+	}
+	ev := decodeRecordedEvent[ws.MessageSent](t, *attachmentBroadcast)
+	if ev.InteractionType != fix.conv.InteractionType ||
+		ev.MessagingWindowExpiresAt == nil ||
+		len(ev.Attachments) != 1 ||
+		ev.Attachments[0].UUID != attUUID ||
+		ev.Attachments[0].ExternalMediaID == nil ||
+		*ev.Attachments[0].ExternalMediaID != "wa-uploaded-media-888" {
+		t.Fatalf("unexpected attachment message.sent payload: %+v", ev)
+	}
 }
 
 func TestSendOutgoingMessageJobWithRealWhatsAppDriverSanitizesCredentialsInLastError(t *testing.T) {
@@ -976,7 +992,7 @@ func TestSendOutgoingMessageJobWhatsApp24HourWindowValidation(t *testing.T) {
 	fixEmail, _ := seedOutgoingJobFixture(t, ctx, "email-window", models.InboxChannelEmail, nil)
 
 	dispatched := eventtest.New(client)
-	broadcasts := broadcasttest.New(client)
+	recorder := newOfflineJobRecorder(t)
 
 	reg := inbox.NewRegistry()
 	var driverCalls int
@@ -1053,7 +1069,7 @@ func TestSendOutgoingMessageJobWhatsApp24HourWindowValidation(t *testing.T) {
 		t.Fatalf("expected 0 driver calls when WhatsApp window expired, got %d", driverCalls)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](3)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](3)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 3)
 
 	// Internal notes are allowed on a WhatsApp conversation with an expired window and
 	// are never mutated or failed by SendOutgoingMessageJob.
@@ -1130,7 +1146,7 @@ func TestSendOutgoingMessageJobWhatsApp24HourWindowValidation(t *testing.T) {
 		t.Fatal("expected outer transaction abort error")
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](5)
-	broadcasts.AssertBroadcastedTimes[ws.MessageSent](5)
+	assertRecordedCount(t, recorder, ws.EventMessageSent, 5)
 }
 
 func TestSendOutgoingMessageJobSanitizesInternalIdentifiersAndRejectsUnreadyAttachment(t *testing.T) {

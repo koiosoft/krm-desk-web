@@ -243,7 +243,7 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 	inboxes := make([]InboxProp, 0, len(rows))
 	for _, row := range rows {
 		var waCfg *models.WhatsAppConfigResponse
-		if row.Channel == models.InboxChannelWhatsApp {
+		if models.InboxChannelHasExternalConfig(row.Channel) {
 			var waErr error
 			waCfg, waErr = models.Inbox{
 				Channel:         row.Channel,
@@ -255,7 +255,7 @@ func loadInboxes(ctx context.Context, tenantID int64, tenantUUID string, activeF
 		}
 
 		webhookURL := ""
-		if row.Channel == models.InboxChannelWhatsApp {
+		if models.InboxChannelSupportsWebhookURL(row.Channel) {
 			webhookURL = fmt.Sprintf("/webhooks/%s/%s/%s", row.Channel, tenantUUID, row.UUID)
 		}
 

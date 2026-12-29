@@ -31,7 +31,13 @@ type UpdateInput struct {
 func (f *UpdateInput) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(255)),
-		rule.Field(&f.Channel, rule.Required, inbox.ChannelRule{}),
+		rule.Field(&f.Channel, rule.Required, rule.Func(func(_ context.Context, field validation.Field) error {
+			if !models.IsSupportedInboxChannel(field.String()) {
+				return field.Fail("The :attribute must be one of: " + strings.Join(models.SupportedInboxChannels(), ", ") + ".")
+			}
+
+			return nil
+		})),
 		rule.Field(&f.Category, rule.Max(100)),
 	)
 }
@@ -95,7 +101,7 @@ func Update(r *web.Request) *web.Response {
 			values["from_address"] = merged.FromAddress
 			values["reply_to_address"] = merged.ReplyToAddress
 		}
-		if effectiveChannel == models.InboxChannelWhatsApp {
+		if models.InboxChannelHasExternalConfig(effectiveChannel) {
 			if form.Config.Present {
 				encryptedCfg, err := inbox.ResolveWhatsAppConfigMapUpdate(txCtx, target.EncryptedConfig, form.Config)
 				if err != nil {
