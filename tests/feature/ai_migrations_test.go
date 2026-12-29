@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	aiExtendMigrationName        = "2024_01_01_000140_extend_agents_inboxes_conversations_for_ai"
-	aiTablesMigrationName        = "2024_01_01_000150_create_ai_tables"
-	knowledgeBaseMigrationName   = "2024_01_01_000170_create_knowledge_base_and_rag_tables"
-	compositeFKHeadMigrationName = "2024_01_01_000160_enforce_composite_tenant_foreign_keys"
+	aiExtendMigrationName             = "2024_01_01_000140_extend_agents_inboxes_conversations_for_ai"
+	aiTablesMigrationName             = "2024_01_01_000150_create_ai_tables"
+	knowledgeBaseMigrationName        = "2024_01_01_000170_create_knowledge_base_and_rag_tables"
+	compositeFKHeadMigrationName      = "2024_01_01_000160_enforce_composite_tenant_foreign_keys"
+	aiModelsTimeoutCheckMigrationName = "2024_01_01_000180_add_ai_models_timeout_ms_check"
 )
 
 func resolveAIMigrationsTestAdminURL(t *testing.T) string {
@@ -1741,4 +1742,170 @@ func TestKnowledgeBaseMigrationFreshHeadAndExtensionGuards(t *testing.T) {
 			t.Fatalf("preinstalled extension guard under unprivileged krm_app failed: %v", err)
 		}
 	})
+}
+
+func TestAIModelsTimeoutMSCheckMigrationAndIdempotence(t *testing.T) {
+	adminURL := resolveAIMigrationsTestAdminURL(t)
+	dbURL := createDisposableAIMigrationsDB(t, adminURL)
+	client := bootKnowledgeMigrationEphemeralApp(t, dbURL)
+	ctx := client.Context()
+
+	allMigrations, err := laravel.Migrations(bootstrap.Options())
+	if err != nil {
+		t.Fatalf("collect registered migrations: %v", err)
+	}
+
+	var timeoutMSCheckRun func(context.Context) error
+	for _, m := range migrations.All {
+		if m.Name == aiModelsTimeoutCheckMigrationName {
+			timeoutMSCheckRun = m.Run
+			break
+		}
+	}
+	if timeoutMSCheckRun == nil {
+		t.Fatalf("migration %q not registered in migrations.All", aiModelsTimeoutCheckMigrationName)
+	}
+
+	var upTo000180 []db.Migration
+	var saw000180 bool
+	for _, m := range allMigrations {
+		if m.Name <= aiModelsTimeoutCheckMigrationName {
+			upTo000180 = append(upTo000180, m)
+		}
+		if m.Name == aiModelsTimeoutCheckMigrationName {
+			saw000180 = true
+		}
+	}
+	if !saw000180 {
+		t.Fatalf("migration %q not returned by laravel.Migrations", aiModelsTimeoutCheckMigrationName)
+	}
+
+	if _, err := (db.Migrator{DB: db.From(ctx), Migrations: upTo000180}).Migrate(ctx); err != nil {
+		t.Fatalf("migrate up to %s: %v", aiModelsTimeoutCheckMigrationName, err)
+	}
+
+	assertSingleTimeoutMSConstraint := func(stage string) {
+		t.Helper()
+
+		rows, err := db.Select[struct {
+			ConName string `db:"conname"`
+			ConType string `db:"contype"`
+			Def     string `db:"def"`
+		}](ctx, `
+			SELECT conname, contype::text AS contype, pg_get_constraintdef(oid) AS def
+			FROM pg_constraint
+			WHERE conrelid = 'public.ai_models'::regclass
+			  AND conname = 'ai_models_timeout_ms_positive_check'
+		`)
+		if err != nil {
+			t.Fatalf("%s: query pg_constraint on ai_models: %v", stage, err)
+		}
+		if len(rows) != 1 {
+			t.Fatalf("%s: expected 1 ai_models_timeout_ms_positive_check constraint, got %d (%+v)", stage, len(rows), rows)
+		}
+		if rows[0].ConType != "c" {
+			t.Fatalf("%s: expected check constraint (contype='c'), got %q", stage, rows[0].ConType)
+		}
+		if !strings.Contains(rows[0].Def, "timeout_ms IS NULL") || !strings.Contains(rows[0].Def, "timeout_ms > 0") {
+			t.Fatalf("%s: unexpected constraint definition %q", stage, rows[0].Def)
+		}
+	}
+
+	assertSingleTimeoutMSConstraint("after initial migration")
+
+	// Seed a tenant, provider, and ai_model row to verify valid and invalid timeout_ms updates.
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("relax tenants force rls: %v", err)
+	}
+	tenantID, err := db.SelectOne[int64](ctx, `
+		INSERT INTO tenants (uuid, name, slug, brand_primary, brand_accent, is_active, created_at, updated_at)
+		VALUES (gen_random_uuid(), 'Timeout Check Tenant', 'timeout-check-tenant', '#111111', '#222222', TRUE, NOW(), NOW())
+		RETURNING id
+	`)
+	if err != nil {
+		t.Fatalf("insert tenant: %v", err)
+	}
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("restore tenants force rls: %v", err)
+	}
+
+	var modelID int64
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantID)); err != nil {
+			return err
+		}
+		providerID, err := db.SelectOne[int64](txCtx, `
+			INSERT INTO ai_providers (tenant_id, uuid, name, base_url)
+			VALUES (?, gen_random_uuid(), 'Timeout Provider', 'https://openrouter.ai/api/v1')
+			RETURNING id
+		`, tenantID)
+		if err != nil {
+			return err
+		}
+		modelID, err = db.SelectOne[int64](txCtx, `
+			INSERT INTO ai_models (tenant_id, uuid, ai_provider_id, name, model_slug)
+			VALUES (?, gen_random_uuid(), ?, 'Timeout Model', 'openai/gpt-4o-mini')
+			RETURNING id
+		`, tenantID, providerID)
+		return err
+	}); err != nil {
+		t.Fatalf("seed ai_provider and ai_model: %v", err)
+	}
+
+	updateTimeoutMS := func(val *int) error {
+		return db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantID)); err != nil {
+				return err
+			}
+			_, err := db.Exec(txCtx, "UPDATE ai_models SET timeout_ms = ? WHERE id = ?", val, modelID)
+			return err
+		})
+	}
+
+	// Valid values: NULL and positive integer (e.g. 5000) succeed.
+	if err := updateTimeoutMS(nil); err != nil {
+		t.Fatalf("expected UPDATE ai_models SET timeout_ms = NULL to succeed, got: %v", err)
+	}
+	validTimeout := 5000
+	if err := updateTimeoutMS(&validTimeout); err != nil {
+		t.Fatalf("expected UPDATE ai_models SET timeout_ms = 5000 to succeed, got: %v", err)
+	}
+
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", fmt.Sprintf("%d", tenantID)); err != nil {
+			return err
+		}
+		got, err := db.SelectOne[*int](txCtx, "SELECT timeout_ms FROM ai_models WHERE id = ?", modelID)
+		if err != nil {
+			return err
+		}
+		if got == nil || *got != validTimeout {
+			return fmt.Errorf("expected persisted timeout_ms = %d, got %v", validTimeout, got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("verify persisted valid timeout_ms: %v", err)
+	}
+
+	// Invalid values: 0 and -1 must fail with SQLSTATE 23514 on ai_models_timeout_ms_positive_check.
+	for _, invalid := range []int{0, -1} {
+		v := invalid
+		err := updateTimeoutMS(&v)
+		if err == nil {
+			t.Fatalf("expected UPDATE ai_models SET timeout_ms = %d to fail with SQLSTATE 23514, got nil", invalid)
+		}
+		msg := err.Error()
+		if strings.Contains(msg, "SQLSTATE 25P02") {
+			t.Fatalf("unexpected SQLSTATE 25P02 for timeout_ms = %d: %v", invalid, err)
+		}
+		if !strings.Contains(msg, "SQLSTATE 23514") || !strings.Contains(msg, "ai_models_timeout_ms_positive_check") {
+			t.Fatalf("expected SQLSTATE 23514 on ai_models_timeout_ms_positive_check for timeout_ms = %d, got: %v", invalid, err)
+		}
+	}
+
+	// Running the 000180 migration function a second time must be idempotent and keep the single constraint.
+	if err := timeoutMSCheckRun(ctx); err != nil {
+		t.Fatalf("re-run %s migration function: %v", aiModelsTimeoutCheckMigrationName, err)
+	}
+	assertSingleTimeoutMSConstraint("after idempotent re-run")
 }
