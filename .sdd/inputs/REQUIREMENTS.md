@@ -1,143 +1,213 @@
-# REQUERIMIENTO SDD: CICLO B — PUERTO BROADCASTER, CIERRE RESIDUAL PR-1 Y GATE CI FRONTEND (KRM-DESK)
+# REQUERIMIENTO SDD: SPRINT 2B-2A — AUTOMATION CORE, RECUPERACIÓN E6, RECONCILIADOR POST-COMMIT Y CONTRATOS BACKEND PARA BANDEJA OPERATIVA (KRM-DESK)
 
-## 1. Objetivo y Línea Base Real (Post Sprint 2B-3 — 29 Dic 2026)
-Ejecutar el bloque acotado de fronteras hexagonales ligeras e higiene de CI sobre la línea base cerrada y auditada en vivo de **Sprint 2B-3 (`FEATURE-2026-12-27-172016`)**, dejando el puerto `ws.Broadcaster` listo para los emisores de `automation` y el 100% de los gates en verde antes de entrar a **Sprint 2B-2**:
+## 1. Objetivo y Línea Base Real (Post Ciclo B — 29 Dic 2026)
+Completar el núcleo operativo y de resiliencia backend previo al *dogfooding* real de **KOIOSOFT (Tenant #1)** en WhatsApp y cerrar al 100% los contratos HTTP/Inertia/Reverb que consumirá el refactor modular de `Conversations/Index.tsx` (**Sprint 2B-2B / `PR-7`**):
 
-- **Línea base verificada:**
-  - **Esquema BD:** última migración `2024_01_01_000180_add_ai_models_timeout_ms_check.go` (sobre `000170` Knowledge Base + `pgvector` y `000160` FKs compuestas).
-  - **Aislamiento:** **19/19 tablas tenant-scoped** con `ENABLE + FORCE ROW LEVEL SECURITY` (descubiertas dinámicamente en `tests/feature/ai_rls_test.go`), 0 FKs simples indebidas, 0 funciones `SECURITY DEFINER`, `krm_app` con privilegios mínimos (`NOSUPERUSER`, `NOCREATEDB`, `NOCREATEROLE`, `NOBYPASSRLS`, sin `CREATE` en `public`).
-  - **Suites en verde:** `go build ./...`, `go vet ./...`, `make test`, `env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./...` (`1.257` pruebas en `13/13` paquetes, 0 fallos, 0 omitidas), `npm run types:check`, `npm run build`, `npm run build:ssr` y `npx vitest run` (`4` archivos / `19` tests).
-  - **Único gate en rojo (`exit 1`):** `npm run check` (`vp check`) por los **8 warnings preexistentes** (`FU-1`) en `resources/js/pages/Conversations/Index.pagination-errors.test.tsx`.
+- **Línea base verificada (`FEATURE-2026-12-29-125752`):**
+  - Última migración: `2024_01_01_000180_add_ai_models_timeout_ms_check.go` (**19/19 tablas tenant-scoped** con `ENABLE + FORCE ROW LEVEL SECURITY`, 0 FKs simples indebidas, 0 funciones `SECURITY DEFINER`, `krm_app` con privilegios mínimos).
+  - Puerto `ws.Broadcaster` (`ReverbBroadcaster` + `RecordingBroadcaster` con inyección lock-free `atomic.Pointer`), capacidades de canal centralizadas en `models/inbox.go`, y todos los gates en `exit 0` (`make test`, `go test -count=1 ./...`, `npm run types:check`, `npm run check` con `0 errors / 0 warnings`, `npm run build`, `npm run build:ssr`, `npx vitest run`).
 
-### Alcance exacto (3 bloques + `run_ui: true`)
-1. **Bloque 1 — Puerto `ws.Broadcaster` sobre `ws/broadcast.go` (`ADR PR-3`):** Interfaz `ws.Broadcaster` + adaptador `ReverbBroadcaster` + `RecordingBroadcaster` thread-safe + desacoplamiento de `jobs/` y `handlers/`, preservando intactos los contratos Reverb, la disciplina post-COMMIT, `ws/broadcast_test.go` y la integración RAG de `ProcessAITurnJob`.
-2. **Bloque 2 — Cierre residual de `ADR PR-1` (`models/inbox.go` / `inbox/channel_driver.go`):** Eliminación de comparaciones ad-hoc de literales de canal en `models/inbox.go` (y helpers duplicados en `models/` o `handlers/inboxes/`) hacia una única fuente de reglas coherente con `inbox/channel_driver.go`, **sin crear ciclos de importación `models` ↔ `inbox`**.
-3. **Bloque 3 — Cierre de `FU-1` (`npm run check` → `exit 0`) + Regresión UI (`run_ui: true`):** Resolución limpia de los 8 warnings en `Index.pagination-errors.test.tsx` y validación de regresión UI exclusivamente sobre `vitest` + `jsdom` (cero Playwright, cero cambios de producción en `resources/js/**`).
+### Alcance exacto de Sprint 2B-2A (Backend + Contratos Aditivos + `run_ui: true`)
+1. **Migración `000190` — `conversations.unread_count` e índices operativos:** Columna `unread_count` con regla de silencio inteligente cuando Sofía resuelve, sin nuevas tablas (mantiene 19/19 tablas con `FORCE RLS`).
+2. **Motor Core `automation` + Scheduler periódico (determinístico con `go.laravel.com/date`):**
+   - Cierre automático por inactividad (`status = 'abandoned'`).
+   - Rebote automático **Human-to-Bot** al reabrir conversaciones `abandoned` o `resolved` con un nuevo mensaje entrante (nueva ventana 24h).
+3. **Resiliencia operativa:**
+   - **Cierre de `E6` (`.sdd/inputs/FOLLOW_UP.md`):** Recuperación periódica de mensajes salientes atascados en `delivery_status = 'processing'`.
+   - **Reconciliador periódico post-COMMIT para `DispatchAITurn`:** Recuperación idempotente sin tabla `outbox_events`, usando `ai_turn_logs` como testigo append-only por tenant (`WithTenantOnlyTx`, ventana acotada ~15 min).
+4. **Contratos Backend/Inertia/Reverb para la nueva interfaz (`2B-2B`):**
+   - Control Humano ↔ IA en 1 clic (`POST /conversations/{uuid}/take-control`, `POST /conversations/{uuid}/return-to-ai`) y lectura explícita (`POST /conversations/{uuid}/read`), más traspaso automático a humano al responder un operador en `StoreMessage`.
+   - Filtros combinados, `tab_counts` y `filtered_total` en `GET /conversations` (aditivos y 100% retrocompatibles con la UI actual).
+   - Proyección sanitizada de trazas JEV/RAG (`ai_turn_logs`) en `GET /conversations/{uuid}`.
+5. **Micro-limpieza de arrastre de Ciclo B:** Aserción de copia profunda sobre payload anidado (`updated_fields`) en `ws/recording_broadcaster_test.go` y verificación de 0 llamadas directas a `ws.Publish*` fuera de `ws/` (incluyendo `handlers/inboxes/`).
+6. **Validación UI obligatoria (`run_ui: true`, cero Playwright):** Pruebas exclusivamente en `npx vitest run` (`jsdom`) confirmando retrocompatibilidad de `Conversations/Index.tsx` e `Inboxes/Index.tsx` con los props aditivos, 0 cambios de producción en `resources/js/**` y `npm run check` en `exit 0` (`0 errors`, `0 warnings`).
 
 ---
 
 ## 2. Guardrails e Invariantes de Arquitectura (`.sdd/core/`)
 
-- **Clean Room / AGPLv3:** Código 100% propio. Quedan estrictamente excluidos `.reversa/`, `_reversa_sdd/` y `_reversa_docs/`.
-- **Framework Truth (`go.laravel.com v0.4.0`):** Consultar `.agents/skills/` (`writing-laravel-go-apps`, `queues-and-workflows`, `testing-laravel-go-apps`, `inertia-frontend`) antes de planificar.
-- **Cero cambios de esquema BD:** Este ciclo NO agrega migraciones sobre `000180` ni modifica tablas, políticas RLS, FKs compuestas, índices ni seeders. Las **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY` intactas.
-- **Preservación estricta de contratos en tiempo real y HTTP:**
-  - Canales Reverb inalterados: `tenant.{tenant_uuid}.inboxes` y `tenant.{tenant_uuid}.conversation.{conversation_uuid}`.
-  - Eventos Reverb inalterados: `.inbox.updated`, `.conversation.created`, `.conversation.updated`, `.conversation.assigned`, `.message.received`, `.message.sent`, `.availability.updated`, `.internal_note.created`, `.attachment.updated`, `.conversation.typing`.
-  - Payloads JSON/Inertia en `snake_case`; prohibido exponer `id` (`BIGINT`), `agent_id`, `user_id`, `default_ai_agent_id`, `encrypted_config`, `encrypted_api_key`, `webhook_secret`, vectores/embeddings crudos ni rutas privadas de disco.
-- **Invariante post-COMMIT y garantías de 2B-3:**
-  - Toda publicación vía `ws.Broadcaster` DEBE ejecutarse estrictamente **después** del `COMMIT` de PostgreSQL; nunca dentro de una transacción abierta ni silenciando despachos críticos de cola dentro de `db.AfterCommit` (`go.laravel.com/db/tx.go` descarta errores en callbacks de `AfterCommit`).
-  - Al cablear `ws.Broadcaster` en `jobs/process_ai_turn_job.go`, mantener intactas todas las garantías de `KnowledgeRetriever`, la reutilización del puntero `Knowledge` en reintentos JEV, la telemetría RAG (`ai_turn_logs`) y la disciplina sin tx abierta durante HTTP.
-- **Testing y UI (`run_ui: true` obligatorio, cero Playwright):**
-  - Mantener `run_ui: true` en `.sdd/plans/FEATURE.md`.
-  - Todas las pruebas UI corren exclusivamente sobre **`npx vitest run` (`jsdom`)**. Prohibido instalar o invocar Playwright, Cypress, Puppeteer o navegadores headless.
-  - **Cero modificaciones en archivos de producción bajo `resources/js/**`** (solo tests `*.test.ts(x)`), salvo que una prueba revele un bug real de contrato.
+- **Clean Room / AGPLv3:** Código 100% propio. Quedan excluidos `.reversa/`, `_reversa_sdd/` y `_reversa_docs/`.
+- **Framework Truth (`go.laravel.com v0.4.0`):** Consultar `.agents/skills/` (`queues-and-workflows`, `database-and-models`, `writing-laravel-go-apps`, `testing-laravel-go-apps`, `inertia-frontend`) antes de planificar —en particular la API exacta de tareas programadas (`schedule`) y despachos en `go.laravel.com v0.4.0`. Usar exclusivamente `model.Builder[T]` / `model.Query[T]()` y `*db.Query` (`db.Table(...)`) en `WhereIn`/`WhereExists`.
+- **PostgreSQL 18 + RLS + Multi-Tenant en tareas periódicas:**
+  - Ninguna tarea periódica (`automation`, `E6`, reconciliador) puede ejecutar consultas de negocio cross-tenant ni desactivar `FORCE RLS`.
+  - Para enumerar tenants activos en el scheduler/jobs periódicos, leer `(tenant_id, tenant_uuid)` desde la tabla índice pre-RLS **`webhook_tenants WHERE is_active = true`** (que no contiene secretos y ya se sincroniza por trigger sobre `tenants`), y ejecutar el procesamiento de **cada tenant aisladamente dentro de `services.WithTenantOnlyTx(ctx, tenantID, ...)`**.
+  - **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY`, **0 FKs simples indebidas**, **0 funciones `SECURITY DEFINER`**, `krm_app` con privilegios mínimos.
+- **Reloj determinístico y concurrencia:**
+  - Usar **`go.laravel.com/date` (`date.Now(ctx)`)** para todos los umbrales de inactividad (`abandoned`), timeout `processing` (`E6`), ventana de reconciliación y timestamps actualizados, de modo que todo sea testeable de forma determinística con `client.TravelTo(t)`.
+  - Usar `FOR UPDATE SKIP LOCKED` al reclamar filas en `E6` o jobs periódicos para evitar duplicación con múltiples workers; probar concurrencia real sobre BD desechable migrada (patrón `pool_concurrency_test.go`, no `RefreshDatabase`).
+- **Disciplina Post-COMMIT y `ws.Broadcaster`:**
+  - Todos los eventos de tiempo real nuevos DEBEN emitirse a través de **`ws.Broadcaster`** (inyectable para tests con `ws.RecordingBroadcaster`) y **strictly post-COMMIT**.
+  - Todo despacho crítico a Redis (`SendOutgoingMessageJob`, `ProcessAITurnJob`) DEBE ocurrir **después** de cerrar la transacción, propagando errores explícitamente (nunca silenciado dentro de `db.AfterCommit`).
+- **Seguridad y redacción:**
+  - Nunca exponer `id` (`BIGINT`), `agent_id`, `user_id`, `default_ai_agent_id`, `encrypted_config`, `encrypted_api_key`, `webhook_secret`, vectores crudos ni rutas privadas de disco en respuestas HTTP, props Inertia, broadcasts Reverb o `last_error`.
+- **Frontend / Testing (`run_ui: true`, cero Playwright):**
+  - Mantener `run_ui: true` en `.sdd/plans/FEATURE.md`; correr pruebas UI exclusivamente en **`npx vitest run` (`jsdom`)**. Prohibido Playwright, Cypress o Puppeteer.
+  - **0 cambios en archivos de producción bajo `resources/js/**`** (los cambios visuales de `Conversations/Index.tsx` corresponden a Sprint 2B-2B / `PR-7`). Todo archivo `*.test.ts(x)` editado o añadido debe mantener `npm run check` en **`exit 0` (`0 errors`, `0 warnings`)**.
   - Tests 100% offline; prohibido `FlushDB` en Redis DB 0.
-- **Regla de cierre (aprendida de la auditoría de 2B-3):**
-  - Prohibido declarar el ciclo cerrado con "0 pendientes" sin haber ejecutado **realmente por CLI** todos los comandos del Handoff Local y verificado `exit 0` en cada uno (incluido `npm run check` y `go test -race`).
-- **Granularidad SDD:** Agrupar ediciones por paquete/archivo para evitar micro-tareas y ciclos excesivos de revisión.
+- **Regla de cierre por CLI real:** Ejecutar realmente por CLI todos los gates del Handoff Local antes de cerrar el ciclo.
 
 ---
 
-## 3. Bloque 1 — Puerto `ws.Broadcaster` sobre `ws/broadcast.go` (`ADR PR-3`)
+## 3. Bloque 1 — Migración `000190`: `conversations.unread_count` e Índices Operativos
 
-1. **Definición de la interfaz `ws.Broadcaster` (`ws/broadcaster.go` o `ws/broadcast.go`):**
-   - Inspeccionar todos los publishers de dominio existentes en `ws/broadcast.go` (alineados con `docs/architecture/contracts/realtime-events.md` y el estado actualizado en 2B-3 en `ws/broadcast_test.go`).
-   - Definir `type Broadcaster interface` con métodos tipados 1:1 para cada publicación de dominio, preservando exactamente los nombres de canales, nombres de eventos y estructuras de payload JSON `snake_case` actuales.
-2. **Adaptador por defecto `ReverbBroadcaster`:**
-   - Implementar `ReverbBroadcaster` delegando al mecanismo actual de emisión sobre Reverb (verificado en compilación `var _ Broadcaster = (*ReverbBroadcaster)(nil)`).
-   - Exponer constructor limpio (`NewReverbBroadcaster()`) y un proveedor por defecto libre de *data races* (sin mutación no sincronizada de variables globales bajo `go test -race`).
-   - Mantener los helpers `Publish*` actuales únicamente si delegan limpiamente o migrar todos los call-sites internos al puerto `ws.Broadcaster` de forma coherente y sin duplicación de lógica de serialización.
-3. **Desacoplamiento de `jobs/` y `handlers/`:**
-   - Cablear los emisores de `jobs/` (`process_ai_turn_job.go`, `process_incoming_message.go`, `send_outgoing_message.go`, `download_whatsapp_media.go`, `process_whatsapp_status.go`, `check_agent_offline.go` en cada punto donde emitan eventos) para publicar mediante `ws.Broadcaster` inyectable (con fallback seguro a `ReverbBroadcaster` en runtime y helper de inyección seguro en tests, siguiendo el patrón ya usado en `jobs/export_test.go` para `KnowledgeRetriever`/`LLMRegistry`, protegido contra *data races*).
-   - Cablear los emisores de `handlers/` (`handlers/conversations/`, `handlers/inboxes/`, `handlers/presence/`) para recibir/resolver `ws.Broadcaster` inyectable con fallback seguro al adaptador Reverb por defecto.
-   - Mantener intacta la lógica transaccional y post-COMMIT existente en cada job y handler (incluyendo `ProcessAITurnJob` con RAG y `ProcessIncomingMessageJob` con WhatsApp).
-4. **Doble de prueba reutilizable `RecordingBroadcaster` y tests:**
-   - Implementar `RecordingBroadcaster` (en `ws/` o `ws/recording_broadcaster.go`) protegido con `sync.Mutex`, capaz de registrar todos los eventos emitidos (canal/tipo/payload), consultarlos de forma segura en tests concurrentes y opcionalmente inyectar errores controlados para probar manejo de fallos de broadcast.
-   - Preservar y ampliar `ws/broadcast_test.go` (respetando todas las aserciones agregadas en 2B-3) para verificar:
-     - Equivalencia exacta de canales, eventos y payloads `snake_case` de `ReverbBroadcaster` (sin `BIGINT`, secretos ni datos internos de Knowledge/RAG).
-     - Seguridad concurrente de `RecordingBroadcaster` y `ReverbBroadcaster` bajo `go test -race`.
-     - Tests en `jobs/` (incluyendo `ProcessAITurnJob` y al menos otro job emisor como `ProcessIncomingMessageJob` o `SendOutgoingMessageJob`) y `handlers/` confirmando emisión esperada contra un `RecordingBroadcaster` inyectado, 100% offline y post-COMMIT.
+Crear migración *forward-only* `database/migrations/2024_01_01_000190_add_conversation_unread_count_and_automation_indexes.go` y registrarla en `database/migrations/migrations.go`.
 
----
-
-## 4. Bloque 2 — Cierre Residual de `ADR PR-1` (`models/inbox.go` / `inbox/channel_driver.go`)
-
-1. **Fuente única de reglas/capacidades de canal sin ciclos de importación:**
-   - Inspeccionar las comparaciones literales ad-hoc de canal en `models/inbox.go` (como las verificaciones directas de `"whatsapp"` y equivalentes) y cualquier helper duplicado en `models/` o `handlers/inboxes/`.
-   - Inspeccionar el grafo real de imports entre `models/` e `inbox/`:
-     - Dado que `inbox/` ya importa `models/` (o viceversa), **está prohibido introducir un ciclo `models` ↔ `inbox`**.
-     - Centralizar las constantes y metadatos/capacidades declarativas de canal (los 5 canales soportados: `email`, `livechat`, `whatsapp`, `meta`, `mercadolibre`, exposición de `webhook_url`, etc.) en un único punto de verdad (ya sea en un archivo dedicado dentro del paquete hoja actual `models/` consumido por `inbox/channel_driver.go`, o en un subpaquete hoja sin dependencias de `models` ni `inbox` importado por ambos), de modo que `models/inbox.go`, `handlers/inboxes/` e `inbox/channel_driver.go` lean exactamente la misma definición.
-2. **Frontera limpia con el protocolo Meta Cloud API:**
-   - **No** tocar los literales `"whatsapp"` en `inbox/whatsapp.go` que corresponden a campos de protocolo de Meta (`messaging_product`, payloads JSON de webhook/Graph API).
-3. **Preservación exacta del contrato externo:**
-   - `webhook_url` sigue generándose y exponiéndose únicamente para canales habilitados (`whatsapp`).
-   - `has_secret`, validación de canales permitidos, soft-delete (`deleted_at`) y redacción de `encrypted_config`, `webhook_secret` y `default_ai_agent_id` permanecen 100% sin cambios.
-4. **Tests unitarios y de coherencia:**
-   - Verificar en `models/` e `inbox/` que la lista de los 5 canales válidos y las capacidades declarativas (como `webhook_url` solo en `whatsapp`) coinciden 1:1 entre `models/inbox.go` e `inbox/channel_driver.go`, sin regresiones en `handlers/inboxes/`.
+1. **Columna `unread_count` en `conversations`:**
+   - `ALTER TABLE conversations ADD COLUMN unread_count INTEGER NOT NULL DEFAULT 0 CHECK (unread_count >= 0);`
+   - *(En PostgreSQL 18, `ADD COLUMN ... DEFAULT 0` es operación de metadatos sin `UPDATE` de backfill ni necesidad de relajar `FORCE RLS`.)*
+2. **Índices operativos (si no existen ya equivalentes) encabezados por `tenant_id`:**
+   - Índice parcial para `E6` en `messages`: `(tenant_id, updated_at) WHERE direction = 'outbound' AND delivery_status = 'processing'`.
+   - Índice parcial para `automation` (`abandoned`) en `conversations`: `(tenant_id, status, last_message_at) WHERE status = 'open'`.
+   - Índice para testigo de reconciliación en `ai_turn_logs`: `(tenant_id, trigger_message_id) WHERE trigger_message_id IS NOT NULL` (acelera el `NOT EXISTS` del reconciliador bajo `krm_app` + `FORCE RLS`).
+3. **Reglas de negocio de `unread_count`:**
+   - **Mensaje entrante (`ProcessIncomingMessageJob` y `SimulateInbound`):** incrementa atómicamente `unread_count = unread_count + 1` dentro de la misma transacción de persistencia del mensaje.
+   - **Silencio inteligente de Sofía IA (`PersistAITurn`):**
+     - Si el turno termina en `outcome = 'sent'` (respuesta aprobada y enviada sin derivación) → resetea `unread_count = 0` dentro de la transacción de persistencia.
+     - Si el turno termina en `handoff_human` o `fallback_handoff` (JEV, `media_policy`, fallo LLM) → **conserva `unread_count`** sin resetearlo (si venía en `0`, asegurar al menos `1` o mantener el acumulado) para alertar al equipo humano en la bandeja.
+     - En `ask_text` (respuesta automática a 0 tokens sin pausa) → resetea `unread_count = 0`.
+   - **Acciones humanas (`StoreMessage` outbound humano, `Take Control` y `POST /conversations/{uuid}/read`):** resetean `unread_count = 0`.
+   - **Sincronización en vivo:** Exponer `unread_count` en `models/conversation.go` (JSON `snake_case`), props Inertia y en los payloads de `.message.received` y `.conversation.updated` emitidos vía `ws.Broadcaster`.
 
 ---
 
-## 5. Bloque 3 — Cierre de `FU-1` (`npm run check` → `exit 0`) y Regresión UI (`run_ui: true`)
+## 4. Bloque 2 — Motor Core `automation` y Scheduler Periódico
 
-1. **Resolución de los 8 warnings en `resources/js/pages/Conversations/Index.pagination-errors.test.tsx`:**
-   - Corregir los 8 warnings preexistentes (`typescript(unbound-method)` y `typescript(no-base-to-string)`) sobre `vi.mocked(router.get)` / `vi.mocked(router.visit)` usando tipado/wrapper limpio (p. ej., anotación/helper tipado del mock sin referencias unbound ni coerción implícita a string).
-   - **Prohibido** desactivar reglas globalmente en configuración de linter, borrar casos de prueba o debilitar aserciones existentes (las 11 pruebas del archivo deben seguir ejecutándose y pasando).
-   - Confirmar que `npm run check` (`vp check`) sobre todo el repositorio termina con **`exit 0`, `0 errors` y `0 warnings`**.
-2. **Validación UI automatizada (`run_ui: true`, exclusivamente `vitest` + `jsdom`, cero Playwright):**
-   - Mantener en verde los 4 archivos de Vitest existentes (`19+` tests, incluidos `Inboxes/Index.hardening-regression.test.tsx` y `Conversations/Index.hardening-regression.test.tsx`).
-   - Verificar en `vitest` + `jsdom` (ampliando o añadiendo pruebas focalizadas en `*.test.ts(x)` con `0 errors` y `0 warnings` en `vp check`) que:
-     - `Inboxes/Index.tsx` sigue renderizando limpiamente el contrato de `Inbox` (`webhook_url` solo para `whatsapp`, `has_secret`, cero secretos ni `BIGINT`) tras el cierre de `PR-1`.
-     - `Conversations/Index.tsx` y `resources/js/lib/realtime.ts` suscriben y procesan sin errores de consola los eventos publicados vía `ws.Broadcaster` (`.message.received`, `.message.sent`, `.internal_note.created`, `.conversation.updated`, `.conversation.assigned`, `.inbox.updated`).
-   - Complementar con las pruebas de contrato Inertia/HTTP en Go (`make test`) confirmando ausencia de fugas en `/inboxes` y `/conversations`.
+Configuración vía variables de entorno en `.env.example` (con defaults seguros en `config/`):
+- `AUTOMATION_ABANDONED_AFTER_HOURS=24` *(entero > 0; tiempo de inactividad para marcar `abandoned`)*
+- `OUTBOUND_PROCESSING_TIMEOUT_MINUTES=5` *(entero > 0; umbral de atasco `E6`)*
+- `OUTBOUND_MAX_RECOVERY_ATTEMPTS=3` *(entero >= 1; tope total de intentos en `E6`)*
+- `AI_RECONCILE_WINDOW_MINUTES=15` *(entero > 0; ventana hacia atrás del reconciliador post-COMMIT)*
+- `AI_RECONCILE_GRACE_SECONDS=30` *(entero > 0; margen mínimo > `coalesce_window_ms` para no competir con jobs recién encolados)*
+
+### 4.1. Cierre automático por inactividad (`abandoned`)
+- Servicio `services/automation_inactivity.go` + job periódico `jobs/close_abandoned_conversations_job.go` (registrado en `jobs.All` y en el scheduler de la app, ej. cada 5–15 min).
+- Por cada tenant activo (resuelto desde `webhook_tenants WHERE is_active = true`), dentro de `WithTenantOnlyTx`:
+  - Seleccionar en lotes acotados (con `FOR UPDATE SKIP LOCKED`) conversaciones con `status = 'open'` donde `COALESCE(last_message_at, created_at) <= date.Now(ctx) - abandonedAfter` (y opcionalmente también si `messaging_window_expires_at IS NOT NULL && messaging_window_expires_at <= date.Now(ctx)` solo si además superó la inactividad configurada —usar el umbral único `abandonedAfter` basado en `COALESCE(last_message_at, created_at)` para comportamiento predecible).
+  - Transicionar `status = 'abandoned'`, `updated_at = date.Now(ctx)` y crear `internal_note` (`direction = 'internal_note'`, `sender_type = 'system'`, `sender_agent_id = NULL`) con mensaje fijo sanitizado indicando cierre por inactividad.
+  - **Post-COMMIT:** emitir `.conversation.updated` y `.internal_note.created` vía `ws.Broadcaster`.
+
+### 4.2. Rebote automático Human-to-Bot al reabrir conversación
+- En la ingesta de mensaje entrante (`ProcessIncomingMessageJob` y `SimulateInbound`), **dentro de la transacción de ingesta**, cuando la conversación existente estaba en `status IN ('abandoned', 'resolved')`:
+  1. Reabrir la conversación: `status = 'open'`.
+  2. Si el inbox tiene `default_ai_agent_id != NULL` apuntando a un agente `kind = 'ai'` activo del mismo tenant:
+     - Limpiar `ai_paused = false`, `ai_paused_at = NULL`, `ai_pause_reason = NULL`.
+     - Reasignar `assigned_agent_id = inbox.default_ai_agent_id`.
+     - Crear `internal_note` (`sender_type = 'system'`) indicando reapertura automática y reasignación al agente IA.
+     - Marcar para emitir `.conversation.updated`, `.conversation.assigned` e `.internal_note.created` **post-COMMIT** vía `ws.Broadcaster`.
+     - Evaluar y encolar `ProcessAITurnJob` post-COMMIT siguiendo el flujo estándar de coalescencia.
+  3. **Invariante de seguridad operativa:** Si la conversación ya estaba en `status = 'open'` con un agente humano asignado o `ai_paused = true`, **NUNCA** debe rebotar sola a la IA al llegar un nuevo mensaje.
 
 ---
 
-## 6. Criterios de Aceptación Binarios (Definition of Done)
+## 5. Bloque 3 — Resiliencia: Recuperación `E6` (`FOLLOW_UP.md`) y Reconciliador Post-COMMIT
 
-### 6.1. Gate Automático (Pasa / Falla)
-1. **Puerto `ws.Broadcaster` (`ADR PR-3`):**
-   - [ ] Existe la interfaz `ws.Broadcaster` implementada por `ReverbBroadcaster` (verificada en compilación) cubriendo todos los publishers de dominio de `ws/broadcast.go`.
-   - [ ] Los emisores de `jobs/` (incluido `process_ai_turn_job.go`) y `handlers/` emiten a través de `ws.Broadcaster` inyectable, preservando estrictamente la ejecución post-COMMIT y todas las garantías RAG/telemetría de 2B-3.
-   - [ ] Existe `RecordingBroadcaster` thread-safe (`sync.Mutex`) reutilizable en tests; `ws/broadcast_test.go` y los tests de `jobs/`/`handlers/` verifican canales, nombres de eventos y payloads `snake_case` sin `BIGINT`, secretos ni fugas de Knowledge/RAG.
-2. **Cierre residual `ADR PR-1`:**
-   - [ ] Eliminadas las comparaciones ad-hoc duplicadas de canal en `models/inbox.go` (y helpers duplicados en `models/`/`handlers/inboxes/`), centralizadas en una sola fuente coherente con `inbox/channel_driver.go` sin ciclos de importación (`go build ./...` limpio).
-   - [ ] Literales de protocolo en `inbox/whatsapp.go` intactos; contratos de `/inboxes` y `/conversations` sin cambios ni fugas.
-3. **Gate CI Frontend (`FU-1`) y Regresión UI (`run_ui: true`):**
-   - [ ] `npm run check` (`vp check`) finaliza con **`exit 0` (`0 errors`, `0 warnings`)** en todo el repositorio (los 8 warnings de `Index.pagination-errors.test.tsx` resueltos sin borrar ni debilitar pruebas).
-   - [ ] `run_ui: true` en `.sdd/plans/FEATURE.md`, ejecutado únicamente con **`npx vitest run` (`jsdom`)** (cero Playwright/Cypress/Puppeteer) cubriendo `Inboxes/Index.tsx`, `Conversations/Index.tsx` y `resources/js/lib/realtime.ts`.
-   - [ ] `git diff --name-only -- resources/js/` confirma **0 cambios en archivos de producción** bajo `resources/js/**` (solo `*.test.ts(x)`).
-4. **Integridad de BD y Suites Completas:**
-   - [ ] **0 migraciones nuevas** sobre `2024_01_01_000180_add_ai_models_timeout_ms_check.go`; **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY` (verificado por `tests/feature/ai_rls_test.go`).
-   - [ ] `go build ./...` → **`exit 0`**.
-   - [ ] `go vet ./...` → **`exit 0`**.
-   - [ ] `make test` → **`exit 0`**, 0 FAIL, 0 SKIP (sin pérdida de cobertura sobre la línea base de `1.257` pruebas).
+### 5.1. Recuperación `E6` de mensajes salientes atascados en `processing`
+- Verificar que `SendOutgoingMessageJob` actualiza `updated_at = date.Now(ctx)` al reclamar un mensaje pasando `delivery_status = 'processing'`.
+- Servicio `services/outbound_recovery.go` + job periódico `jobs/recover_stuck_outbound_messages_job.go` (registrado en `jobs.All` y en el scheduler, ej. cada 1–2 min).
+- Por cada tenant activo (`webhook_tenants`), dentro de `WithTenantOnlyTx`:
+  - Seleccionar en lotes acotados (`FOR UPDATE SKIP LOCKED`) mensajes con `direction = 'outbound'`, `delivery_status = 'processing'` y `updated_at <= date.Now(ctx) - processingTimeout`.
+  - Para cada mensaje reclamado:
+    - **Caso recuperable (`attempts < maxRecoveryAttempts`):** pasar `delivery_status = 'pending'`, `updated_at = date.Now(ctx)`, guardar nota sanitizada en `last_error` si procede o limpiarlo, y acumular en lista de re-despacho post-COMMIT.
+    - **Caso agotado (`attempts >= maxRecoveryAttempts`):** pasar `delivery_status = 'failed'`, `updated_at = date.Now(ctx)`, `last_error = "delivery failed: processing timeout exceeded"` (sanitizado fijo), y acumular evento `.message.sent` (estado de entrega actualizado) para broadcast post-COMMIT.
+- **Post-COMMIT (fuera de tx):**
+  - Para cada mensaje recuperable: despachar `SendOutgoingMessageJob` propagando/registrando fallos sin perder el resto del lote.
+  - Para cada mensaje agotado: emitir `.message.sent` vía `ws.Broadcaster`.
+- Actualizar `.sdd/inputs/FOLLOW_UP.md` marcando **`E6` como resuelto** una vez implementado y probado.
+
+### 5.2. Reconciliador periódico post-COMMIT para `DispatchAITurn` (sin tabla `outbox_events`)
+- Servicio `services/ai_turn_reconciler.go` + job periódico `jobs/reconcile_missed_ai_turns_job.go` (registrado en `jobs.All` y en el scheduler, ej. cada 1–2 min).
+- Por cada tenant activo (`webhook_tenants`), dentro de `WithTenantOnlyTx`:
+  - Calcular ventana `[now - reconcileWindow, now - gracePeriod]` usando `date.Now(ctx)`.
+  - Buscar conversaciones con `status = 'open'`, `ai_paused = false`, con agente IA elegible (`assigned_agent` con `kind = 'ai'` activo o `assigned_agent_id IS NULL` + `inbox.default_ai_agent_id` activo) y sin ventana 24h expirada (`messaging_window_expires_at IS NULL OR messaging_window_expires_at > now`).
+  - Identificar el **último mensaje `inbound`** de cada conversación candidata cuyo `created_at` caiga dentro de `[now - reconcileWindow, now - gracePeriod]`, que sea posterior al último mensaje `outbound` de la conversación, y para el cual:
+    1. **NO exista** ninguna fila en `ai_turn_logs` con `tenant_id = ... AND trigger_message_id = msg.id` (testigo append-only).
+    2. **NO exista** un adjunto en `status = 'pending'` si el perfil IA tiene `media_policy = 'analyze_with_ai'` y `primary_model.supports_vision = true` (evita interferir con la espera de `DownloadWhatsAppMediaJob`).
+  - Cerrar tx y, **post-COMMIT**, despachar `ProcessAITurnJob` (reutilizando `services.DispatchAITurn` con `EnqueuedAt = date.Now(ctx)` y delay `0` o `coalesce_window_ms`) para cada trigger huérfano detectado.
+- **Propiedad idempotente:** si un turno ya generó cualquier registro en `ai_turn_logs` (incluido `sent`, `handoff_human`, `ask_text`, `skipped_preturn`, `discarded_race`), el reconciliador jamás vuelve a re-encolar ese `trigger_message_id`; y si un mensaje más nuevo ya llegó, `ProcessAITurnJob` absorbe los triggers obsoletos por coalescencia.
+
+---
+
+## 6. Bloque 4 — Contratos Backend/Inertia para la Bandeja Operativa (`Sprint 2B-2B`)
+
+Todos los cambios en `GET /conversations` y `GET /conversations/{uuid}` son **estrictamente aditivos y retrocompatibles** con el `Conversations/Index.tsx` actual.
+
+### 6.1. Endpoints de control 1 clic y lectura explícita (`routes/web.go` + `handlers/conversations/`)
+Registrar bajo el middleware autenticado + tenant context existente:
+1. **`POST /conversations/{uuid}/take-control`:**
+   - Resuelve el agente `kind = 'human'` activo del usuario autenticado dentro del tenant actual (si el usuario no tiene agente humano activo en ese tenant, retornar HTTP `403` o `422` sanitizado sin mutar estado).
+   - Dentro de `WithTenantTx`: asigna `assigned_agent_id = humanAgent.ID`, fija `ai_paused = true`, `ai_paused_at = date.Now(ctx)`, `ai_pause_reason = 'human_takeover'`, resetea `unread_count = 0`, y crea `internal_note` (`sender_type = 'system'`) indicando toma de control humano.
+   - **Post-COMMIT:** emite `.conversation.assigned`, `.conversation.updated` e `.internal_note.created` vía `ws.Broadcaster`.
+2. **`POST /conversations/{uuid}/return-to-ai`:**
+   - Resuelve el agente `kind = 'ai'` destino del tenant (priorizando `inbox.default_ai_agent_id` si es `kind = 'ai'` y `is_active = true`; si no, el agente IA activo configurado del tenant o error `422` sanitizado si no existe ninguno).
+   - Valida que la conversación esté `open` (si no, retorna `422` sanitizado).
+   - Dentro de `WithTenantTx`: asigna `assigned_agent_id = aiAgent.ID`, limpia `ai_paused = false`, `ai_paused_at = NULL`, `ai_pause_reason = NULL`, y crea `internal_note` (`sender_type = 'system'`) indicando retorno a atención por agente IA.
+   - **Post-COMMIT:** emite `.conversation.assigned`, `.conversation.updated` e `.internal_note.created` vía `ws.Broadcaster`.
+3. **`POST /conversations/{uuid}/read`:**
+   - Dentro de `WithTenantTx`: si `unread_count > 0`, actualiza `unread_count = 0` y `updated_at = date.Now(ctx)` (operación idempotente; si ya era `0` responde éxito sin emitir ruido innecesario).
+   - **Post-COMMIT:** si cambió de `> 0` a `0`, emite `.conversation.updated` vía `ws.Broadcaster`.
+4. **Coherencia automática en `POST /conversations/{uuid}/messages` (`StoreMessage`):**
+   - Cuando un agente humano envía un mensaje `direction = 'outbound'` (no `internal_note`), además de persistir y despachar el mensaje: resetear `unread_count = 0`, y si la conversación tenía un agente IA asignado o estaba sin agente asignado (o `ai_paused = true` sin humano), asignar `assigned_agent_id = humanAgent.ID` y asegurar `ai_paused = true` (`ai_pause_reason = 'human_takeover'` si no tenía razón previa), emitiendo `.conversation.assigned` / `.conversation.updated` post-COMMIT vía `ws.Broadcaster`.
+
+### 6.2. Filtros combinados, contadores y trazas JEV/RAG en `GET /conversations` y `GET /conversations/{uuid}`
+1. **Parámetros de consulta aditivos en `GET /conversations` (y compartidos en `Show`):**
+   - `inbox_uuids` (lista o CSV de `inbox.uuid` válidos del tenant)
+   - `channels` (valores válidos desde `models.IsSupportedInboxChannel`)
+   - `tab`: `'open'` | `'unassigned'` | `'mine'` | `'closed'` (donde `'closed'` agrupa `status IN ('abandoned', 'resolved')`, `'unassigned'` cubre `status = 'open' AND assigned_agent_id IS NULL` o `ai_paused = true` sin humano asignado —definir semántica exacta y documentarla en tests: `status = 'open' AND (assigned_agent_id IS NULL OR (ai_paused = true AND assigned_agent.kind != 'human'))` para que los handoffs pendientes de JEV aparezcan inmediatamente en `Unassigned`, y `'mine'` cubre `status = 'open'` asignadas al agente humano del usuario actual)
+   - `ai_state`: `'ai_active'` | `'ai_paused'` | `'human'`
+   - `window`: `'expiring'` (ventana 24h activa con `<= 4h` restantes) | `'expired'` (`messaging_window_expires_at <= now`)
+   - `category`: categoría del inbox
+   - `q`: búsqueda textual sanitizada (nombre/teléfono/email de contacto o asunto/cuerpo reciente bajo RLS)
+2. **Props aditivos seguros (todos en `snake_case`, cero `BIGINT` ni secretos):**
+   - En cada item de conversación: `unread_count`, `ai_paused`, `ai_pause_reason`, `ai_control_state` (`'ai_active' | 'ai_paused' | 'human'`).
+   - En props de listado: `tab_counts: { open, unassigned, mine, closed }` (calculados bajo el mismo scope de inboxes/filtros activos de canal) y `filtered_total`.
+   - En `GET /conversations/{uuid}` (`selected_conversation` o prop hermano `ai_turn_traces`): lista acotada (ej. últimos 50 turnos) de trazas sanitizadas desde `ai_turn_logs` con `uuid`, `trigger_message_uuid`, `response_message_uuid`, `agent_name`, `outcome`, `jev_verdict`, `reason`, `retrieval_mode`, `retrieved_chunks` (`item_uuid`, `collection_uuid`, `chunk_index`, `source`, `score`), `retry_count`, `total_tokens`, `total_latency_ms`, `created_at` (jamás exponer `id`, `agent_id`, `ai_profile_id`, claves ni `last_error` sin sanitizar).
+
+### 6.3. Micro-limpieza de arrastre de Ciclo B
+1. En `ws/recording_broadcaster_test.go` (`TestRecordingBroadcasterSnapshotIsolation`): añadir aserción que mute un elemento anidado (ej. `Payload["updated_fields"].([]any)[0]`) en el snapshot devuelto por `Events()` y confirme que la copia interna del recorder permanece intacta.
+2. Verificar con barrido y test/ACK que existen **0 llamadas directas** a funciones de paquete `ws.Publish*` fuera de `ws/` (revisando explícitamente `handlers/inboxes/` además de `handlers/conversations/`, `handlers/presence/` y `jobs/`).
+
+---
+
+## 7. Criterios de Aceptación Binarios (Definition of Done)
+
+### 7.1. Gate Automático (Pasa / Falla)
+1. **Migración `000190` e integridad RLS:**
+   - [ ] `make migrate` aplica `000190` limpiamente sobre `000180` y sobre una BD nueva.
+   - [ ] **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY`, **0 FKs simples indebidas**, **0 funciones `SECURITY DEFINER`**, `krm_app` con privilegios mínimos.
+   - [ ] `unread_count` incrementa en inbound, se resetea a `0` cuando Sofía responde `outcome = 'sent'` o `ask_text`, se conserva en `handoff_human` / `fallback_handoff`, y se resetea a `0` en respuesta humana, `take-control` y `POST /conversations/{uuid}/read`.
+2. **Automation Core (determinístico con `date.Now(ctx)` / `TravelTo`):**
+   - [ ] Conversaciones `open` inactivas más allá de `AUTOMATION_ABANDONED_AFTER_HOURS` pasan a `abandoned`, crean `internal_note` del sistema y emiten vía `ws.Broadcaster` post-COMMIT (aisladas por tenant bajo `WithTenantOnlyTx`).
+   - [ ] Un nuevo mensaje `inbound` sobre una conversación `abandoned` o `resolved` en un inbox con `default_ai_agent_id` activo la reabre (`open`), limpia `ai_paused`, reasigna al agente IA, emite vía `ws.Broadcaster` y encola `ProcessAITurnJob` post-COMMIT.
+   - [ ] Una conversación `open` con agente humano o `ai_paused = true` NO rebota a IA al llegar un nuevo mensaje.
+3. **Resiliencia (`E6` y Reconciliador Post-COMMIT):**
+   - [ ] **`E6`:** mensajes `outbound` atascados en `processing` más allá del timeout con `attempts < max` pasan a `pending` y re-despachan `SendOutgoingMessageJob` post-COMMIT; los que alcanzan `attempts >= max` pasan a `failed` con `last_error` sanitizado fijo y emiten `.message.sent` vía `ws.Broadcaster`. Verificado con concurrencia real (`FOR UPDATE SKIP LOCKED`, sin doble despacho) en BD desechable.
+   - [ ] `.sdd/inputs/FOLLOW_UP.md` actualizado marcando `E6` resuelto.
+   - [ ] **Reconciliador post-COMMIT:** simula un fallo de `DispatchAITurn` tras COMMIT (mensaje inbound persistido sin fila en `ai_turn_logs`), avanza el reloj con `TravelTo` más allá del grace period y confirma que el reconciliador detecta y despacha exactamente 1 `ProcessAITurnJob` bajo `WithTenantOnlyTx`; una segunda corrida tras existir `ai_turn_logs` (o para mensajes más viejos que la ventana de 15 min) despacha 0 jobs.
+4. **Endpoints de control, filtros y trazas JEV/RAG:**
+   - [ ] Tests de feature verifican `POST /conversations/{uuid}/take-control`, `POST /conversations/{uuid}/return-to-ai` y `POST /conversations/{uuid}/read` con aislamiento multi-tenant (`KOIOSOFT` ↔ `DEMO Tenant`), emisión post-COMMIT sobre `ws.RecordingBroadcaster`, y traspaso a humano en `StoreMessage`.
+   - [ ] Tests verifican filtros combinados (`inbox_uuids`, `channels`, `tab`, `ai_state`, `window`, `category`, `q`), `tab_counts`, `filtered_total`, y `ai_turn_traces` sanitizadas sin `BIGINT`, secretos ni vectores crudos.
+5. **Micro-limpieza Ciclo B y Validación UI (`run_ui: true`, cero Playwright):**
+   - [ ] `TestRecordingBroadcasterSnapshotIsolation` valida aislamiento ante mutación de campos anidados (`updated_fields`).
+   - [ ] 0 llamadas directas a `ws.Publish*` fuera de `ws/`.
+   - [ ] `run_ui: true` en `.sdd/plans/FEATURE.md`; pruebas UI ejecutadas únicamente con **`npx vitest run` (`jsdom`)** confirmando que `Conversations/Index.tsx` e `Inboxes/Index.tsx` renderizan sin errores con los nuevos props aditivos.
+   - [ ] `git diff --name-only -- resources/js/` confirma **0 cambios en archivos de producción** bajo `resources/js/**`.
+6. **Suites Completas (Verificación Real por CLI):**
+   - [ ] `go build ./...`, `go vet ./...`, `make test` → **`exit 0`**, 0 FAIL, 0 SKIP.
    - [ ] `env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./...` → **`exit 0`**, 0 FAIL, 0 SKIP.
-   - [ ] `go test -race ./ws/... ./inbox/... ./models/... ./jobs/... ./handlers/...` → **`exit 0`**.
-   - [ ] `npm run types:check`, `npm run check`, `npm run build`, `npm run build:ssr`, `npx vitest run` → **`exit 0`** todos.
+   - [ ] `DATABASE_URL=$DB_TEST_URL go test -race ./ws/... ./services/... ./jobs/... ./handlers/...` → **`exit 0`**.
+   - [ ] `npm run types:check`, `npm run check` (`0 errors`, `0 warnings`), `npm run build`, `npm run build:ssr`, `npx vitest run` → **`exit 0`**.
 
-### 6.2. Handoff Local Obligatorio al Cierre (Verificación Real por CLI)
-Antes de declarar el ciclo cerrado con "0 pendientes", ejecutar **realmente por CLI** y reportar la salida/estado real de:
-1. **Backend Go:**
-   - `go build ./...`
-   - `go vet ./...`
-   - `make test`
-   - `env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./...`
-   - `go test -race ./ws/... ./inbox/... ./models/... ./jobs/... ./handlers/...`
-2. **Frontend / CI Gate:**
-   - `npm run types:check`
-   - `npm run check` *(confirmando explícitamente `exit 0`, `0 errors`, `0 warnings`)*
-   - `npm run build`
-   - `npm run build:ssr`
-   - `npx vitest run`
-3. **Referencia para Sprint 2B-2:**
-   - Firma final de `ws.Broadcaster`, patrón de inyección en `jobs/` y `handlers/`, y ejemplo breve de uso de `RecordingBroadcaster` para que `automation`, `E6` y el reconciliador post-COMMIT en **Sprint 2B-2** nazcan desacoplados desde el día 1.
-   - Confirmación explícita de 0 migraciones nuevas sobre `000180` y 0 cambios en componentes de producción React.
+### 7.2. Handoff Local Obligatorio al Cierre (Verificado por CLI)
+1. Nuevas variables de entorno en `.env.example` (`AUTOMATION_ABANDONED_AFTER_HOURS`, `OUTBOUND_PROCESSING_TIMEOUT_MINUTES`, `OUTBOUND_MAX_RECOVERY_ATTEMPTS`, `AI_RECONCILE_WINDOW_MINUTES`, `AI_RECONCILE_GRACE_SECONDS`).
+2. `make migrate` aplicado en `krm_desk` (confirmando `000190` + 19/19 tablas con `FORCE RLS`).
+3. Resumen exacto de los contratos HTTP/Inertia cerrados (`take-control`, `return-to-ai`, `read`, query params de `GET /conversations`, `tab_counts`, `ai_turn_traces`, `unread_count` y eventos Reverb) listo como entrada directa para **Sprint 2B-2B (`PR-7`)**.
+4. Salida real por CLI de todos los gates backend y frontend en `exit 0`.
 
 ---
 
-## 7. Fuera de Alcance (NO implementar en Ciclo B)
-- **`ADR PR-2` (`application/ProcessInboundMessage`):** Diferido post-dogfooding por riesgo de regresión sobre el flujo transaccional de WhatsApp.
-- **Sprint 2B-2 (siguiente ciclo):** Motor `automation` core (inactividad `abandoned`, rebote Human-to-Bot), recuperación `E6`, reconciliador periódico post-COMMIT sobre `ai_turn_logs`, y `PR-7` (refactor modular de `Conversations/Index.tsx` + control 1 clic Humano/IA + trazas).
-- **Sprint 3+:** `PR-8` (`Inboxes/Index.tsx` + refactor `lib/realtime.ts`), canales Meta (IG/FB) y MercadoLibre, `KRM-Desk/Widget`, RBAC y CRUD visual de IA/Knowledge.
-- **Descartados definitivamente:** `PR-5` (`contact_resolver` sin ORM), `PR-6` (mover `TenantContext`/`local_media_storage` a `infra/`) y Playwright/Cypress/Puppeteer.
+## 8. Fuera de Alcance (NO implementar en Sprint 2B-2A)
+- **Sprint 2B-2B (`PR-7`, siguiente ciclo):** Refactor modular de `Conversations/Index.tsx` y construcción visual de la nueva bandeja (cinta de inboxes, drawer de filtros, chips de 3 estados, botón 1 clic Humano/IA, badges `unread_count`, trazas JEV/RAG y vista móvil).
+- **UI visual de reglas `automation` / JEV / Knowledge:** Sprint 4.
+- **Canales Meta / MercadoLibre y `PR-8` (`Inboxes/Index.tsx` + `lib/realtime.ts`):** Sprint 3.
+- **Tabla `outbox_events`:** Descartada explícitamente (el reconciliador usa `ai_turn_logs` como testigo append-only).
+- **Playwright / Cypress / Puppeteer:** Prohibidos.
