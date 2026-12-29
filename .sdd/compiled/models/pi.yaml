@@ -62,7 +62,7 @@ subagents:
     name: compiled.test-runner
     model_options:
       - name: "default"
-        model: "alibaba-openai/deepseek-v4.1-flash"
+        model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
         priority: 1
         thinking: "off"
@@ -81,12 +81,12 @@ subagents:
     name: compiled.test-writer
     model_options:
       - name: "default"
-        model: "alibaba-openai/glm-5.4"
+        model: "alibaba-openai/deepseek-v4.1-flash-1214"
         harness: "pi"
         priority: 1
         thinking: "low"
       - name: "cheap"
-        model: "alibaba-openai/deepseek-v4.1-flash-1214"
+        model: "alibaba-openai/glm-5.4"
         harness: "pi"
         priority: 2
         thinking: "off"
