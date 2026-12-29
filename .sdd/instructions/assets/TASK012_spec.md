@@ -1,8 +1,7 @@
 ## Specification: TASK012
-Add IndexKnowledgeItemJob in jobs/index_knowledge_item_job.go with TenantID int64, TenantUUID string, ItemID int64, ItemUUID string and ExpectedContentHash string, using tenant_id, tenant_uuid, item_id, item_uuid and expected_content_hash JSON names.
-Mirror existing job options, queue failure behavior and db.InTransaction(ctx) guards in jobs/index_knowledge_item_job.go. Use services.WithTenantOnlyTx for tenant work and never keep a transaction open across embeddings HTTP.
-Load the item, collection, embedding model and provider in the first transaction in jobs/index_knowledge_item_job.go. Return nil for missing or inactive items or mismatched expected content hashes; validate an active embedding-kind model and decrypt the provider key only in memory.
-Handle always_include in jobs/index_knowledge_item_job.go before embedding requirements: delete prior chunks, set index_status to ready, clear last_error and return with zero embedding tokens. Mark missing valid embedding configuration as failed with a sanitized last_error.
-Chunk and embed outside transactions in jobs/index_knowledge_item_job.go using ChunkKnowledgeText and ExpectedDimensions from the embedding model.
-Lock the item FOR UPDATE in the second transaction in jobs/index_knowledge_item_job.go and recheck ExpectedContentHash. Silently discard changed content; otherwise atomically replace chunks using explicit ?::vector SQL casts, preserve generated tsv, record embedding_model, set ready and clear last_error.
-On embedding or vector-validation failure in jobs/index_knowledge_item_job.go, recheck staleness before setting failed and models.SanitizeAITurnLogError(err), then return a sanitized retryable error.
+Add SupportedInboxChannels() []string in models/inbox.go, replacing duplicated supported-channel knowledge with the canonical ordered list email, livechat, whatsapp, meta, mercadolibre.
+Add IsSupportedInboxChannel(channel string) bool in models/inbox.go and make existing model-level supported-channel checks consume the canonical definitions rather than independent literal lists.
+Add InboxChannelSupportsWebhookURL(channel string) bool in models/inbox.go, returning true only for InboxChannelWhatsApp and false for the other supported channels and unsupported values.
+Add InboxChannelHasExternalConfig(channel string) bool or equivalent declarative metadata in models/inbox.go and route existing safe configuration projection through it; preserve current external-configuration behavior rather than inventing capability values not supplied in the requirements.
+Keep models/inbox.go a leaf dependency for inbox/ and handlers/inboxes/ without introducing imports back into those packages; preserve has_secret, WhatsApp-only webhook_url, and deleted_at projection behavior.
+Limit this change to models/inbox.go without migrations, schema changes, RLS changes, seeders, or edits to protocol literals in inbox/whatsapp.go.

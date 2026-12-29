@@ -1,5 +1,4 @@
 ## Specification: TASK016
-Add overrideKnowledgeRetr services.KnowledgeRetriever and resolveKnowledgeRetriever to jobs/process_ai_turn_job.go, mirroring overrideLLMRegistry and overrideLLMClient and defaulting to services.NewPostgresHybridKnowledgeRetriever().
-Call Retrieve once in ProcessAITurnJob.Handle in jobs/process_ai_turn_job.go only after EvaluateAIPreTurn returns DecisionProceed and authorizes the LLM call, outside any transaction. Supply the tenant, profile, bounded coalesced inbound query, resolved embedding registry and HTTP client.
-Pass the same retrieval result pointer into PrimaryGenerationInput, JEVTurnInput and AITurnPersistenceInput in jobs/process_ai_turn_job.go without adding retrieval state to AIPreTurnSnapshot.
-Preserve zero retrieval calls and zero embedding tokens on absorbed bursts, human-agent handling, ai_paused, expired 24-hour windows, and handoff_human or ask_text media-policy exits in jobs/process_ai_turn_job.go.
+Replace warning-producing unbound method references in resources/js/pages/Conversations/Index.pagination-errors.test.tsx with typed spy variables or arrow wrappers, resolving the existing typescript(unbound-method) warnings without disabling lint rules.
+Replace unsafe implicit object-to-string conversions in resources/js/pages/Conversations/Index.pagination-errors.test.tsx with explicit string narrowing, resolving typescript(no-base-to-string) warnings without weakening assertions.
+Restrict this remediation to resources/js/pages/Conversations/Index.pagination-errors.test.tsx; preserve every test and its assertion strength, and do not modify production resources/js/** files or linter configuration.

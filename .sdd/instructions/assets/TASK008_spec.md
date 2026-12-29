@@ -1,2 +1,3 @@
 ## Specification: TASK008
-Add the Embed method required by llm/driver.go to any additional existing production LLMDriver implementations, preserving their current chat behavior and error-sanitization conventions. Do not invent a provider integration where no additional implementation exists.
+Add package-local injectable ws.Broadcaster resolvers in handlers/conversations/broadcaster.go and handlers/presence/broadcaster.go, replacing the absence of handler injection points with safe ReverbBroadcaster fallbacks.
+Protect handler override reads and writes in handlers/conversations/broadcaster.go and handlers/presence/broadcaster.go using sync.RWMutex or atomic.Pointer, supporting test override helpers that return restore closures without unsynchronized global assignments.

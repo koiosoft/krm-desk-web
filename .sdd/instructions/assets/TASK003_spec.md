@@ -1,4 +1,3 @@
 ## Specification: TASK003
-Add models/knowledge_collection.go and models/knowledge_item.go for the new collection and item schemas, following models/ai_model.go with model.Model embedding, TableName, UUID route keys where UUID columns exist, Creating hooks using str.UUID7(), and tenant-scoping helpers using model.Builder[T].
-Hide internal ID and TenantID fields with json:"-" in models/knowledge_collection.go and models/knowledge_item.go, and provide safe MarshalJSON responses and LogValue behavior following the existing AI model pattern. Do not expose internal collection or embedding-model foreign-key ids.
-Represent knowledge-item indexing state, content_hash, injection_mode, priority, metadata and sanitized last_error in models/knowledge_item.go without introducing behavior rules into factual knowledge storage. Use models.SanitizeAITurnLogError for indexing error values.
+Add an internal injectable ws.Broadcaster resolver in jobs/broadcaster.go, replacing direct reliance on package publishers with synchronized resolution and a safe ReverbBroadcaster fallback.
+Protect override reads and writes in jobs/broadcaster.go with sync.RWMutex or atomic.Pointer; provide the internal state access needed for the existing jobs/export_test.go With* restore-closure pattern without holding synchronization locks during publisher execution.

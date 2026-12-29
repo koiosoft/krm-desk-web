@@ -1,4 +1,4 @@
 ## Specification: TASK004
-Add models/knowledge_chunk.go and models/ai_profile_knowledge_collection.go matching the chunk and bridge schemas, using the existing model conventions, TableName methods and supported tenant-scoping helpers. Use UUID creation and route-key behavior for knowledge chunks; do not invent a UUID column for the bridge.
-Prevent internal ids, foreign-key ids and raw vectors from appearing in JSON or logs in models/knowledge_chunk.go and models/ai_profile_knowledge_collection.go. Follow the safe response and LogValue conventions from models/ai_model.go.
-Keep vector writes outside generic ORM creation in models/knowledge_chunk.go: indexing must use explicit SQL with ?::vector casts, and retrieval must not select unused 1536-float vectors into model structs.
+Replace direct ws publishing inside publishMessageSent in jobs/send_outgoing_message.go, identified near line 388, with the injectable job broadcaster's PublishMessageSent method while preserving the wrapper's existing signature and behavior.
+Route message-sent emission in jobs/process_whatsapp_status.go through the same injectable publishMessageSent chokepoint; the supplied reference identifies its call near line 209.
+Preserve post-COMMIT placement, event construction, and broadcast error handling in jobs/send_outgoing_message.go and jobs/process_whatsapp_status.go; do not move external HTTP calls inside open database transactions.

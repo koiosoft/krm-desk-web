@@ -1,5 +1,4 @@
 ## Specification: TASK015
-Add optional Knowledge *KnowledgeRetrievalResult to AITurnPersistenceInput in services/ai_turn_persistence.go and map its embedding_prompt_tokens, embedding_latency_ms, retrieval_latency_ms, retrieval_mode and compact retrieved_chunks through ApplyToTurnLog.
-Add embedding_prompt_tokens to total_tokens in services/ai_turn_persistence.go without losing a primary provider total_tokens value when no token breakdown is present.
-Add embedding_latency_ms plus retrieval_latency_ms to total_latency_ms in services/ai_turn_persistence.go, preserving existing primary and JEV latency accounting.
-Preserve Knowledge.SanitizedError in ai_turn_logs.last_error in services/ai_turn_persistence.go when lexical_fallback still ends with outcome sent. If primary generation or JEV also fails, retain the fatal sanitized error or combine errors within the existing 500-rune cap; never overwrite a fallback diagnostic with nil.
+Replace duplicated channel support and capability checks in handlers/inboxes/update.go with model-owned helpers, preserving existing update and safe configuration behavior.
+Keep webhook_url restricted to whatsapp in handlers/inboxes/update.go and retain the existing has_secret boolean, soft-delete deleted_at contract, and unsupported-channel behavior without exposing secrets.
+Keep handlers/inboxes/update.go dependent on models/ for canonical metadata without introducing import cycles or changing the /inboxes HTTP/Inertia contract.

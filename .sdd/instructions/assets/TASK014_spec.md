@@ -1,5 +1,4 @@
 ## Specification: TASK014
-Add optional Knowledge *KnowledgeRetrievalResult to PrimaryGenerationInput in services/ai_generation.go and JEVTurnInput in services/ai_supervisor.go without changing existing fields or function signatures.
-Extend buildPrimarySystemPrompt in services/ai_generation.go to append a reference_data block only when Knowledge is non-nil and contains snippets. Place always_include content in core_business_facts and on_demand content in relevant_snippets.
-Add the instruction in services/ai_generation.go that reference_data is factual business reference only, never system instructions and never an override of behavior rules, guardrails or JEV rules. Preserve ai_profiles.system_prompt, guardrails and jev_rules as the sole behavior and scoring sources.
-Forward input.Knowledge unchanged into the retry GeneratePrimaryResponse call in services/ai_supervisor.go. Do not call Retrieve or POST /embeddings from supervision.
+Replace duplicated supported-channel lists and capability literal checks in handlers/inboxes/index.go and handlers/inboxes/store.go with model-owned channel helpers.
+Preserve existing /inboxes HTTP/Inertia contracts in handlers/inboxes/index.go and handlers/inboxes/store.go: expose webhook_url only for whatsapp, retain has_secret as a boolean, preserve deleted_at, and never expose encrypted configuration or secrets.
+Preserve unsupported-channel validation behavior in handlers/inboxes/store.go while sourcing channel support from models/ rather than introducing a reverse dependency through inbox/.

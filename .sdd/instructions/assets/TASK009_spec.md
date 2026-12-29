@@ -1,3 +1,4 @@
 ## Specification: TASK009
-Add ChunkKnowledgeText(title, content string) []string in services/knowledge_chunker.go using deterministic approximately 900–1200-character chunks and approximately 150 characters of overlap, producing at least one non-empty chunk for valid knowledge input.
-Add ComputeKnowledgeContentHash(title, content, injectionMode string) string in services/knowledge_chunker.go returning a stable SHA-256 hexadecimal hash over title, content and injection_mode so stale indexing work can be detected.
+Replace direct ws publisher calls in handlers/conversations/actions.go and handlers/conversations/messages.go with matching methods on the injectable conversation-handler broadcaster.
+Preserve existing HTTP/Inertia responses, event channels, event names, snake_case payloads, and explicit broadcast error handling in handlers/conversations/actions.go and handlers/conversations/messages.go.
+Keep transactional emissions strictly post-COMMIT in handlers/conversations/actions.go and handlers/conversations/messages.go; retain ephemeral typing behavior wherever used.

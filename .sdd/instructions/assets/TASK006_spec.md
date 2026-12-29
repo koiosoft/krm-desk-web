@@ -1,5 +1,4 @@
 ## Specification: TASK006
-Extend LLMDriver in llm/driver.go with Embed(ctx context.Context, req EmbedRequest) (EmbedResponse, error), retaining Driver and ChatCompletion unchanged.
-Add EmbedRequest to llm/types.go with BaseURL string, APIKey string tagged json:"-", ExtraHeaders map[string]string tagged json:"-", Model string, Inputs []string, ExpectedDimensions int and TimeoutMS *int. Preserve the specified JSON names base_url, model, inputs, expected_dimensions and timeout_ms, with omitempty on the last two.
-Add EmbedResponse to llm/types.go with Vectors [][]float32, Usage TokenUsage, LatencyMS int and RawModel string using vectors, usage, latency_ms and raw_model JSON names.
-Implement EmbedRequest.LogValue and EmbedRequest.Format in llm/types.go with the same redaction shape as ChatRequest, never exposing APIKey or ExtraHeaders.
+Replace direct ws calls in the PublishInternalNote and PublishConversationUpdated callbacks passed to services.AITurnPostCommitDispatchers in jobs/process_ai_turn_job.go, identified near lines 337-359, with calls through the injectable ws.Broadcaster.
+Preserve post-COMMIT execution, KnowledgeRetriever behavior, pointer reuse across JEV retries, and ai_turn_logs RAG telemetry in jobs/process_ai_turn_job.go; leave services/ai_turn_persistence.go and all other services/ files untouched.
+Preserve the invariant that external HTTP calls occur without open database transactions in jobs/process_ai_turn_job.go; do not introduce automation, recovery, or reconciliation features.

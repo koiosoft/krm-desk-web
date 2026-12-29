@@ -8,184 +8,152 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Implement tenant-isolated, seeded business knowledge with pgvector hybrid retrieval, asynchronous indexing, graceful lexical fallback, and additive AI pipeline telemetry without production frontend changes.
+Introduce an injectable realtime broadcaster port, centralize inbox channel capabilities, and restore warning-free frontend checks while preserving event contracts, post-commit behavior, and existing UI behavior.
 
 ## Key Artifacts (to focus on)
-- **Files**: compose.yaml, docker/postgres/init.sql, database/migrations/2024_01_01_000170_create_knowledge_base_and_rag_tables.go, database/migrations/migrations.go, models/knowledge_collection.go, models/knowledge_item.go, models/knowledge_chunk.go, models/ai_profile_knowledge_collection.go, models/ai_model.go, models/ai_turn_log.go, llm/driver.go, llm/types.go, llm/openai_compatible.go, services/knowledge_chunker.go, services/knowledge_retriever.go, services/ai_generation.go, services/ai_supervisor.go, services/ai_turn_persistence.go, jobs/index_knowledge_item_job.go, jobs/process_ai_turn_job.go, jobs/export_test.go, database/seeders/koiosoft_knowledge_seeder.go, database/seeders/data/koiosoft_snippets.json, database/seeders/seeders.go, .env.example, tests/feature/ai_migrations_test.go, tests/feature/ai_rls_test.go, tests/feature/composite_fk_rls_test.go, tests/feature/koiosoft_knowledge_seeder_test.go, resources/js/pages/Conversations/Index.pagination-errors.test.tsx
-- **Classes/Interfaces**: KnowledgeCollection, KnowledgeItem, KnowledgeChunk, AIProfileKnowledgeCollection, LLMDriver, EmbedRequest, EmbedResponse, OpenAICompatibleDriver, KnowledgeRetrievalInput, RetrievedSnippet, RetrievedChunk, TurnLogRetrievedChunk, KnowledgeRetrievalResult, KnowledgeRetriever, PostgresHybridKnowledgeRetriever, IndexKnowledgeItemJob, PrimaryGenerationInput, JEVTurnInput, AITurnPersistenceInput, ProcessAITurnJob
-- **Configuration**: AI_EMBEDDING_MODEL_SLUG, AI_PROVIDER_API_KEY, DATABASE_URL, DB_TEST_URL, app.current_tenant_id
+- **Files**: ws/broadcast.go, ws/broadcaster.go, ws/recording_broadcaster.go, ws/broadcast_test.go, ws/recording_broadcaster_test.go, jobs/broadcaster.go, jobs/export_test.go, jobs/check_agent_offline.go, jobs/download_whatsapp_media.go, jobs/process_ai_turn_job.go, jobs/process_incoming_message.go, jobs/process_whatsapp_status.go, jobs/send_outgoing_message.go, jobs/broadcaster_test.go, handlers/conversations/broadcaster.go, handlers/conversations/actions.go, handlers/conversations/messages.go, handlers/conversations/store.go, handlers/conversations/broadcaster_test.go, handlers/presence/broadcaster.go, handlers/presence/presence.go, handlers/presence/broadcaster_test.go, models/inbox.go, models/inbox_channel_capabilities_test.go, inbox/channel_driver.go, inbox/channel_driver_test.go, handlers/inboxes/index.go, handlers/inboxes/store.go, handlers/inboxes/update.go, tests/feature/inboxes_test.go, tests/feature/ai_rls_test.go, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Inboxes/Index.test.tsx, resources/js/lib/realtime.test.ts
+- **Classes/Interfaces**: ws.Broadcaster, ws.ReverbBroadcaster, ws.RecordingBroadcaster, services.AITurnPostCommitDispatchers
+- **Configuration**: (none)
 
 ## Task List
 
-- TASK001 [ ] Enable pgvector in the PostgreSQL container image and database initialization. [ASSET: ./assets/TASK001_spec.md]
+- TASK001 [ ] Implement the broadcaster interface, default provider, and Reverb delegation in ws/broadcaster.go and ws/broadcast.go. [CONTEXT_REQUIRED: Existing publisher bodies and validation rules were not supplied; inspect them before moving their implementation.] [ASSET: ./assets/TASK001_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK002 [ ] Implement the thread-safe recording adapter in ws/recording_broadcaster.go. [ASSET: ./assets/TASK002_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK003 [ ] Add race-free job broadcaster resolution in jobs/broadcaster.go. [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK004 [ ] Route message-sent job emission through the broadcaster in jobs/send_outgoing_message.go and jobs/process_whatsapp_status.go. [CONTEXT_REQUIRED: Current wrapper implementation, status emitter call sites, and error handling were not supplied.] [ASSET: ./assets/TASK004_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK005 [ ] Route received-message and attachment job wrappers through the broadcaster in jobs/process_incoming_message.go and jobs/download_whatsapp_media.go. [CONTEXT_REQUIRED: Current wrapper implementations and their error-handling behavior were not supplied.] [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK006 [ ] Inject broadcaster calls into AI-turn post-commit dispatchers in jobs/process_ai_turn_job.go. [CONTEXT_REQUIRED: The callback bodies and surrounding retry behavior were not supplied.] [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK007 [ ] Route offline-agent job events through the broadcaster in jobs/check_agent_offline.go. [CONTEXT_REQUIRED: Existing publisher call sites and transaction boundaries were not supplied.] [ASSET: ./assets/TASK007_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
+- TASK008 [ ] Add synchronized broadcaster resolvers for conversation and presence handlers in handlers/conversations/broadcaster.go and handlers/presence/broadcaster.go. [ASSET: ./assets/TASK008_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK002 [ ] Implement and register the forward-only knowledge schema migration. [ASSET: ./assets/TASK002_spec.md]
+- TASK009 [ ] Route conversation action and message events through handler broadcaster resolution in handlers/conversations/actions.go and handlers/conversations/messages.go. [CONTEXT_REQUIRED: Existing emitter implementations, validation, and error-handling paths were not supplied.] [ASSET: ./assets/TASK009_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK010 [ ] Route conversation creation events through the broadcaster in handlers/conversations/store.go. [CONTEXT_REQUIRED: Existing creation publisher calls and transaction boundaries were not supplied.] [ASSET: ./assets/TASK010_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK011 [ ] Route presence events through the broadcaster in handlers/presence/presence.go. [CONTEXT_REQUIRED: Existing presence publisher calls and error-handling paths were not supplied.] [ASSET: ./assets/TASK011_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK012 [ ] Centralize supported channels and declarative capabilities in models/inbox.go. [CONTEXT_REQUIRED: Existing channel constants, configuration projection logic, and external-configuration capability values were not supplied.] [ASSET: ./assets/TASK012_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK003 [ ] Implement tenant-safe collection and knowledge-item models. [ASSET: ./assets/TASK003_spec.md]
-## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK004 [ ] Implement safe chunk and profile-to-collection bridge models. [ASSET: ./assets/TASK004_spec.md]
-## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK005 [ ] Extend existing AI model and immutable turn-log models additively. [ASSET: ./assets/TASK005_spec.md]
-## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK006 [ ] Add embedding request, response and driver contracts. [ASSET: ./assets/TASK006_spec.md]
+- TASK013 [ ] Consume model-owned channel definitions in inbox/channel_driver.go. [CONTEXT_REQUIRED: Existing driver registry, capability declarations, and unknown-channel handling were not supplied.] [ASSET: ./assets/TASK013_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK007 [ ] Implement protected OpenAI-compatible embedding requests. [ASSET: ./assets/TASK007_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK008 [ ] Update any additional production LLMDriver implementations for the embedding contract (none exist in production beyond llm/openai_compatible.go; update test-only stubHTTPDriver in llm/driver_test.go). [ASSET: ./assets/TASK008_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK009 [ ] Implement deterministic knowledge chunking and content hashes. [ASSET: ./assets/TASK009_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK010 [ ] Implement retrieval contracts, redaction and a validated vector-literal helper in services/knowledge_retriever.go. [ASSET: ./assets/TASK010_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
-- TASK011 [ ] Implement tenant-scoped hybrid retrieval and lexical degradation in services/knowledge_retriever.go. [ASSET: ./assets/TASK011_spec.md]
-## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK012 [ ] Implement the stale-safe asynchronous knowledge indexing job. [ASSET: ./assets/TASK012_spec.md]
-## SKILLS_REQUIRED: [queues-and-workflows, database-and-models, writing-laravel-go-apps]
-- TASK013 [ ] Register the knowledge indexing job with the queue in jobs/jobs.go (jobs.All). [ASSET: ./assets/TASK013_spec.md]
-## SKILLS_REQUIRED: [queues-and-workflows, writing-laravel-go-apps]
-- TASK014 [ ] Inject factual reference context into primary generation and reuse it during JEV retries. [ASSET: ./assets/TASK014_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK015 [ ] Persist retrieval telemetry while preserving token, latency and error invariants. [ASSET: ./assets/TASK015_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
-- TASK016 [ ] Invoke retrieval exactly once after Pre-Turn authorization in ProcessAITurnJob. [ASSET: ./assets/TASK016_spec.md]
-## SKILLS_REQUIRED: [queues-and-workflows, writing-laravel-go-apps]
-- TASK017 [ ] Implement embedded factual knowledge seeding with idempotent post-commit indexing using the approved KOIOSOFT collection and snippets in .sdd/inputs/REQUIREMENTS.md Section 8. [ASSET: ./assets/TASK017_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK018 [ ] Register the knowledge seeder and expose the non-secret embedding-model setting. [ASSET: ./assets/TASK018_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK014 [ ] Use canonical channel capabilities in inbox listing and creation handlers in handlers/inboxes/index.go and handlers/inboxes/store.go. [CONTEXT_REQUIRED: Existing validation and safe configuration projection implementations were not supplied.] [ASSET: ./assets/TASK014_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, validation-and-input]
+- TASK015 [ ] Use canonical channel capabilities in handlers/inboxes/update.go. [CONTEXT_REQUIRED: Existing update validation and configuration projection implementations were not supplied.] [ASSET: ./assets/TASK015_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, validation-and-input]
+- TASK016 [ ] Refactor warning-producing expressions in resources/js/pages/Conversations/Index.pagination-errors.test.tsx without changing test coverage. [CONTEXT_REQUIRED: The eight warning locations and current assertions were not supplied.] [ASSET: ./assets/TASK016_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] In llm/types_test.go, verify EmbedRequest JSON excludes APIKey and ExtraHeaders and that fmt formatting and slog LogValue redact both fields.
-- UNIT002 [ ] In llm/openai_compatible_test.go, use httptest.Server to verify POST /embeddings, batched inputs, model payload, response ordering by index, usage and latency mapping, count validation, and 1536-dimensional vectors. Update existing test-only LLMDriver fakes for the additive Embed method without network access.
-- UNIT003 [ ] In llm/openai_compatible_test.go, reject empty vectors, wrong dimensions, count mismatch, NaN, Inf and zero norm; verify existing SSRF protections including all six reserved RFC 6890 ranges, reserved-header filtering, timeout ceiling, cancellation, non-success status handling, sanitized errors, and the 2 MiB response limit.
-- UNIT004 [ ] In services/knowledge_chunker_test.go, verify deterministic chunk boundaries, approximate 900–1200-character sizes, approximately 150-character overlap, Unicode handling, short input, title-only input, and nonempty chunks for valid content. Verify stable hexadecimal hashes and changes for each hash input.
-- UNIT005 [ ] In services/knowledge_retriever_test.go, verify nil-safe result formatting, credential and vector redaction, compact retrieved-chunk projections, validated vector literals, character-budget enforcement, per-collection limits and embedding token fallback from total_tokens.
-- UNIT006 [ ] In services/ai_generation_test.go and services/ai_supervisor_test.go, verify nil and empty knowledge leave prompts unchanged, factual reference sections use the required tags and instruction, and JEV retry passes the exact same Knowledge pointer without retrieval.
-- UNIT007 [ ] In services/ai_turn_persistence_test.go, verify exact telemetry projection, additive token and latency totals, preservation of primary total-only usage, fallback last_error on sent outcomes, fatal-error precedence, nil-safe inputs and the 500-rune sanitization cap.
-- UNIT008 [ ] In model tests under models/, verify new model table names, UUID creation where applicable, safe JSON and LogValue behavior, absence of internal ids and vectors, additive AI model fields, and unchanged ErrAITurnLogImmutable update/delete rejection.
-- UNIT009 [ ] In jobs/export_test.go, add WithKnowledgeRetriever(r services.KnowledgeRetriever) func() with save/restore semantics matching WithLLMRegistry, and use it in job tests to verify one retrieval call per authorized turn and no calls for every non-proceed Pre-Turn path.
-- UNIT010 [ ] Run go build ./..., go vet ./..., make test, and env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DB_TEST_URL" go test ./... -count=1 with offline fakes and httptest servers; require successful exits with no failures or skipped tests and never FlushDB on Redis DB 0.
+- UNIT001 [ ] Expand ws/broadcast_test.go to cover all ten methods through ReverbBroadcaster and the compatibility package functions, preserving existing tests and checking exact event names, channel templates, snake_case payloads, and absence of internal identifiers, secrets, raw embeddings, and private disk paths.
+- UNIT002 [ ] In ws/broadcast_test.go, verify transactional publishers retain ws.ErrUncommittedTransaction when db.InTransaction(ctx) is true and PublishTyping retains BroadcastNow() == true.
+- UNIT003 [ ] Add ws/recording_broadcaster_test.go for all ten recorded event types, Events() snapshot isolation, global error injection, individual-call error injection, and concurrent recording, inspection, and error configuration without external transport.
+- UNIT004 [ ] Extend jobs/export_test.go with the synchronized WithBroadcaster override returning func() and add jobs/broadcaster_test.go to verify default fallback, override restoration, and concurrent resolver access without unsynchronized global writes.
+- UNIT005 [ ] Add offline cases in jobs/broadcaster_test.go using RecordingBroadcaster for the message-sent, message-received, and attachment-updated wrappers, WhatsApp status reuse, offline-agent emission, and AI-turn dispatcher callbacks; assert exact channels, event names, payloads, and existing handling of injected broadcast errors.
+- UNIT006 [ ] Add handlers/conversations/broadcaster_test.go and handlers/presence/broadcaster_test.go with synchronized restore-closure helpers; verify resolver fallback, override restoration, offline recording of each handler emitter, controlled broadcast errors, and unchanged typing behavior. Do not add package-level tests under handlers/inboxes/.
+- UNIT007 [ ] Add models/inbox_channel_capabilities_test.go to assert the exact ordered supported-channel list, positive and unsupported-channel membership cases, webhook support only for WhatsApp, and coherence between canonical external-configuration metadata and existing safe projection behavior.
+- UNIT008 [ ] Extend or add inbox/channel_driver_test.go to compare model and driver support and capability flags one-to-one across email, livechat, whatsapp, meta, and mercadolibre, and verify unsupported values retain inbox.ErrUnknownChannel.
+- UNIT009 [ ] Run go test -race ./ws/... ./inbox/... ./models/... ./jobs/... ./handlers/... to validate recorder synchronization, resolver access, test override restoration, and existing package behavior under the race detector.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] Extend tests/feature/ai_migrations_test.go to apply the knowledge migration on a fresh PostgreSQL database and the existing head; verify all columns, defaults, checks, generated Spanish tsv, indexes, extension inheritance, and the privileged, preinstalled and unprivileged extension-guard paths.
-- INT002 [ ] Extend tests/feature/ai_rls_test.go to assert 19 of 19 tenant tables have ENABLE and FORCE RLS, four explicit policies exist on every new table, krm_app retains all four false privilege flags and no CREATE in public, and public contains no SECURITY DEFINER functions.
-- INT003 [ ] Extend tests/feature/composite_fk_rls_test.go under SET LOCAL ROLE krm_app to exercise all four tables, identity inserts without explicit ids, tenant visibility isolation, independent transactions producing SQLSTATE 23503 for each cross-tenant domain reference, all five composite knowledge foreign keys, no improper single-column domain foreign keys, and complete tenant deletion cascades.
-- INT004 [ ] Add tests/feature/knowledge_indexing_test.go with real PostgreSQL and an offline embedding server to verify no open transaction during HTTP, always_include readiness at zero tokens, generated tsv and cast vector writes, atomic chunk replacement, invalid-model failure, retryable sanitized embedding failures, and stale hashes both before HTTP and after an in-flight content change.
-- INT005 [ ] Add tests/feature/knowledge_retrieval_test.go using pgvector and Spanish tsvector fixtures for KOIOSOFT and DEMO Tenant. Verify cosine-plus-lexical RRF, pure lexical proper-noun hits such as Farma24 or SoliPlus, the 0.25 vector floor, deterministic ties, collection max_chunks, character budgets, ready/active filtering and strict tenant isolation.
-- INT006 [ ] In tests/feature/knowledge_retrieval_test.go, verify one embedding request per distinct model, one request for collections sharing a model, no cross-model vector comparisons, safe NULL-model handling, an 8000 ms timeout ceiling, zero-token none/always_only paths, and lexical fallback on HTTP failure, timeout or invalid vectors without holding a transaction during HTTP.
-- INT007 [ ] Add tests/feature/ai_knowledge_pipeline_test.go with offline driver and retriever injection to verify retrieval follows DecisionProceed, every specified Pre-Turn exit incurs zero embedding tokens, reference data reaches generation, JEV RETRY does not repeat embeddings, and exact sanitized retrieval telemetry reaches the immutable turn log.
-- INT008 [ ] In tests/feature/ai_knowledge_pipeline_test.go, exercise embedding outage and timeout through the complete turn: preserve always_include plus lexical hits, send the response without forced handoff, persist lexical_fallback and sanitized last_error, and retain fatal primary/JEV diagnostics when generation also fails.
-- INT009 [ ] Add tests/feature/koiosoft_knowledge_seeder_test.go following tests.New and laraveltest.Env conventions. Run the seeder twice to confirm no duplicates or re-queue of unchanged ready items, approved facts remain separate from behavior configuration, changed hashes queue work only after commit, and tenant FORCE RLS survives success and failure.
-- INT010 [ ] Exercise registered queue resolution and processing for IndexKnowledgeItemJob using the actual jobs.All registry and offline embeddings; confirm serialized payloads resolve and retries preserve sanitized failure state.
-- INT011 [ ] Extend the existing Go Inertia and Reverb contract tests to confirm inbox and conversation responses expose no internal ids, embeddings, provider keys or extra headers. The exact contract-test paths must be located in the repository because they were not supplied.
+- INT001 [ ] Preserve and extend framework-backed coverage in ws/broadcast_test.go using broadcasttest.Fake and tests.New(t) where applicable; confirm the Reverb adapter and compatibility wrappers dispatch the existing transport contracts without a live Reverb service.
+- INT002 [ ] Exercise actual transaction boundaries for job and conversation-handler emission using focused cases in jobs/broadcaster_test.go and handlers/conversations/broadcaster_test.go: verify successful commit precedes publication and rollback or failed persistence does not emit transactional events.
+- INT003 [ ] Exercise AI-turn post-commit dispatch through jobs/broadcaster_test.go and existing persistence integration coverage; verify injected internal-note and conversation-update publication while retaining retry pointer reuse, KnowledgeRetriever behavior, RAG telemetry, and the absence of open transactions during external HTTP calls, without modifying services/.
+- INT004 [ ] Use tests/feature/inboxes_test.go as the database-backed regression safety net for listing, creation, and update across the five channel definitions; verify backend webhook_url is exposed only for WhatsApp, has_secret remains boolean, deleted_at behavior is preserved, unsupported channels retain HTTP 422 semantics, and secrets remain absent.
+- INT005 [ ] Run tests/feature/ai_rls_test.go to confirm all nineteen tenant-scoped tables retain ENABLE and FORCE ROW LEVEL SECURITY; verify no migrations, RLS changes, or seeders were added and the latest migration remains 2024_01_01_000180_add_ai_models_timeout_ms_check.go.
+- INT006 [ ] Execute the backend CLI handoff gates and require zero exit status: go build ./..., go vet ./..., make test, and env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./....
+- INT007 [ ] Execute npm run types:check, npm run check, npm run build, and npm run build:ssr with zero exit status; require npm run check to report zero errors and zero warnings. Inspect git diff --name-only -- resources/js/ and require every changed frontend path to end in .test.ts or .test.tsx, with no production frontend or linter configuration changes.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] Use only npx vitest run with jsdom to exercise the existing Inboxes/Index.tsx regression tests, requiring clean rendering and zero console errors; locate the existing test file rather than changing production components.
-- UIT002 [ ] Use only npx vitest run with jsdom to exercise Conversations/Index.tsx regression coverage, including existing pagination/error behavior, with zero console errors and no production changes under resources/js/**.
-- UIT003 [ ] Run vp check on every new or edited TS/TSX test file and require zero errors and warnings. Do not expand scope to fix the eight pre-existing warnings in resources/js/pages/Conversations/Index.pagination-errors.test.tsx; report them separately if that unchanged file is included in npm run check.
-- UIT004 [ ] Verify npm run types:check, npm run build, npm run build:ssr and npx vitest run exit successfully; report npm run check explicitly and distinguish the eight reserved pre-existing warnings. Do not use Playwright, Cypress or Puppeteer.
+- UIT001 [ ] Verify or extend resources/js/pages/Inboxes/Index.test.tsx under Vitest with jsdom, reusing the existing suite if located elsewhere. Render backend-shaped inbox props for all five channels and assert webhook_url is supplied only for WhatsApp rather than validating only the client-side getInboxWebhookUrl fallback.
+- UIT002 [ ] Run and, where coverage is missing, extend resources/js/pages/Conversations/Index.pagination-errors.test.tsx and resources/js/pages/Conversations/Index.hardening-regression.test.tsx under Vitest with jsdom; verify pagination-error and existing hardening behavior remains unchanged after the typed-spy and string-narrowing remediation.
+- UIT003 [ ] Verify or extend resources/js/lib/realtime.test.ts under Vitest with jsdom, reusing the existing suite if located elsewhere; assert unchanged realtime channel subscriptions, event names, and snake_case payload handling for the preserved backend contracts without editing resources/js/lib/realtime.ts.
+- UIT004 [ ] Execute all UI regression validation exclusively with npx vitest run using jsdom and require zero exit status; do not introduce Playwright, Cypress, Puppeteer, or other headless browser tooling, and limit frontend edits to test files.
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] The configured image is pgvector/pgvector:pg18.
-    - ACK002 [ ] Fresh initialization installs vector in krm_desk and template1.
-    - ACK003 [ ] An ephemeral database created from template1 supports vector(1536).
-    - ACK004 [ ] Existing PostgreSQL volumes are not silently destroyed or reused across incompatible major versions.
+    - ACK001 [ ] Both existing package functions and ReverbBroadcaster expose all ten publishers with identical typed inputs and error behavior.
+    - ACK002 [ ] ReverbBroadcaster satisfies Broadcaster at compile time and owns publisher validation and transport dispatch.
+    - ACK003 [ ] Default resolution is race-free and always supplies a usable ReverbBroadcaster fallback.
+    - ACK004 [ ] Existing event names, channels, payloads, transaction guards, and typing behavior remain unchanged.
 - TASK002:
-    - ACK005 [ ] The migration applies on both a fresh database and the existing migration head without disabling FORCE RLS on existing tables.
-    - ACK006 [ ] The schema has 19 tenant-scoped tables with ENABLE and FORCE RLS and 18 composite domain foreign keys.
-    - ACK007 [ ] Each new table has four explicit tenant policies and working identity-sequence privileges for krm_app.
-    - ACK008 [ ] The extension guard succeeds for a preinstalled extension and provides actionable failure for an unprivileged missing-extension case.
-    - ACK009 [ ] Cross-tenant domain references fail and tenant deletion cascades cleanly.
+    - ACK005 [ ] RecordingBroadcaster satisfies the complete interface at compile time and operates without external transport or a framework test client.
+    - ACK006 [ ] Concurrent recording, event inspection, and error configuration produce no data races.
+    - ACK007 [ ] Tests can inspect channel, event name, and payload and can inject global or individual-call failures.
+    - ACK008 [ ] Modifying an event snapshot cannot mutate recorder-owned state.
 - TASK003:
-    - ACK010 [ ] Models map all required schema fields and use UUID public identities.
-    - ACK011 [ ] Safe JSON and logging omit internal identifiers and secrets.
-    - ACK012 [ ] Tenant scopes use supported Laravel for Go builder types.
+    - ACK009 [ ] Job code can resolve a usable broadcaster without configuring a test override.
+    - ACK010 [ ] Override installation, resolution, and restoration access shared state through synchronization.
+    - ACK011 [ ] Publisher calls occur outside resolver synchronization locks.
 - TASK004:
-    - ACK013 [ ] Chunk and bridge fields match their tables without adding unsupported columns.
-    - ACK014 [ ] Serialization and logging do not expose internal ids or embeddings.
-    - ACK015 [ ] Tenant-scoped queries use model.Builder[T] or supported database query APIs.
+    - ACK012 [ ] Both outgoing-message and WhatsApp-status paths publish message-sent events through the injected broadcaster.
+    - ACK013 [ ] The existing internal wrapper remains compatible with its callers.
+    - ACK014 [ ] Transaction boundaries and existing failure-handling behavior are unchanged.
 - TASK005:
-    - ACK016 [ ] Existing model callers remain compatible with additive fields.
-    - ACK017 [ ] Turn logs remain append-only.
-    - ACK018 [ ] Safe telemetry serialization contains only the permitted retrieved-chunk summary fields.
-    - ACK019 [ ] Existing identifier and credential redaction remains intact.
+    - ACK015 [ ] An injected RecordingBroadcaster observes received-message and attachment-updated events through the existing wrappers.
+    - ACK016 [ ] Neither wrapper publishes before its transaction commits.
+    - ACK017 [ ] Inbound processing and media download behavior remain unchanged apart from broadcaster resolution.
 - TASK006:
-    - ACK020 [ ] The driver interface exposes the exact embedding method contract.
-    - ACK021 [ ] Embedding request and response fields match the required types and JSON tags.
-    - ACK022 [ ] Formatting and structured logging never expose API keys or extra headers.
+    - ACK018 [ ] Both AI-turn callbacks use the injected broadcaster and retain their existing error propagation.
+    - ACK019 [ ] AI-turn persistence, retry pointer reuse, retrieval, and telemetry behavior remain unchanged.
+    - ACK020 [ ] No services/ files are modified and no broadcast is moved before commit.
 - TASK007:
-    - ACK023 [ ] Batch inputs produce correctly ordered embedding vectors.
-    - ACK024 [ ] Malformed vector count, dimensions or numeric values produce sanitized errors.
-    - ACK025 [ ] Timeout, destination, header and response-size protections match ChatCompletion.
-    - ACK026 [ ] No provider key, reserved header value or raw error payload leaks.
+    - ACK021 [ ] Every domain publish in the offline-agent job resolves the injectable broadcaster.
+    - ACK022 [ ] Offline-agent behavior, event contents, and transaction discipline remain unchanged.
 - TASK008:
-    - ACK027 [ ] Every production implementation still satisfies LLMDriver.
-    - ACK028 [ ] Existing chat behavior is unchanged.
-    - ACK029 [ ] The concrete implementation file scope is recorded and does not exceed two files.
+    - ACK023 [ ] Each handler package resolves a production broadcaster without an override.
+    - ACK024 [ ] Concurrent override access and resolution are race-free.
+    - ACK025 [ ] Resolver locks are not held while executing broadcaster methods.
 - TASK009:
-    - ACK030 [ ] Repeated calls with identical input return identical chunks and hashes.
-    - ACK031 [ ] Chunking respects character boundaries and the requested approximate size and overlap.
-    - ACK032 [ ] Changes to title, content or injection mode change the content hash.
-    - ACK033 [ ] Valid input never produces an empty chunk list or empty chunks.
+    - ACK026 [ ] All domain emissions in both files are observable through an injected RecordingBroadcaster.
+    - ACK027 [ ] Response contracts and event payloads are unchanged.
+    - ACK028 [ ] Transactional events occur only after commit and typing remains ephemeral.
 - TASK010:
-    - ACK034 [ ] The retrieval interface and result types match the required additive contracts.
-    - ACK035 [ ] Retrieved-chunk telemetry contains no full content or internal ids.
-    - ACK036 [ ] Logging and formatting do not expose vectors, credentials or header values.
-    - ACK037 [ ] The vector helper rejects invalid vectors before SQL execution.
+    - ACK029 [ ] Conversation creation emits through the configured broadcaster after commit.
+    - ACK030 [ ] Existing response and failure behavior are unchanged.
+    - ACK031 [ ] Published payloads retain the existing public identifiers and exclude internal data.
 - TASK011:
-    - ACK038 [ ] No embedding HTTP request runs inside a database transaction.
-    - ACK039 [ ] Shared embedding models produce one request per distinct model rather than one per collection.
-    - ACK040 [ ] Exact cosine and lexical ranks are fused with the specified formula and deterministic final ordering.
-    - ACK041 [ ] Collection limits, content budgets and tenant isolation apply in both retrieval paths.
-    - ACK042 [ ] Embedding failures return useful lexical fallback without becoming fatal turn errors.
-    - ACK043 [ ] No HNSW index or cross-model vector comparison is introduced.
+    - ACK032 [ ] Presence events use the injected broadcaster with a safe production fallback.
+    - ACK033 [ ] Presence responses and event contents remain unchanged.
+    - ACK034 [ ] Typing retains its nontransactional ephemeral behavior.
 - TASK012:
-    - ACK044 [ ] Stale jobs do not invoke unnecessary embedding calls or overwrite newer content.
-    - ACK045 [ ] always_include reaches ready without any embedding call.
-    - ACK046 [ ] Successful on_demand indexing atomically replaces chunks and generates searchable Spanish tsv values.
-    - ACK047 [ ] Embedding failures persist sanitized failure state and return retryable sanitized errors.
-    - ACK048 [ ] HTTP executes with no open transaction.
+    - ACK035 [ ] The canonical supported list contains exactly the five specified channels in the specified order.
+    - ACK036 [ ] Channel support, webhook capability, and external-configuration projection use one model-owned definition.
+    - ACK037 [ ] Only WhatsApp supports webhook_url and existing safe configuration behavior remains unchanged.
+    - ACK038 [ ] No import cycle or database change is introduced.
 - TASK013:
-    - ACK049 [ ] A serialized IndexKnowledgeItemJob resolves through the normal worker registry.
-    - ACK050 [ ] Existing job registrations remain unchanged.
+    - ACK039 [ ] Driver support and capability reporting agree with model definitions for all five channels.
+    - ACK040 [ ] Unsupported channels retain the existing error identity and HTTP semantics.
+    - ACK041 [ ] No import cycle, new channel driver, or WhatsApp protocol change is introduced.
 - TASK014:
-    - ACK051 [ ] Nil or empty knowledge leaves the existing prompt unchanged.
-    - ACK052 [ ] Nonempty knowledge uses the required reference_data, core_business_facts and relevant_snippets tags.
-    - ACK053 [ ] JEV retry receives the same Knowledge pointer and makes no additional retrieval call.
-    - ACK054 [ ] Existing callers remain nil-safe and source-compatible.
+    - ACK042 [ ] Listing and creation consume canonical model-owned channel support and capabilities.
+    - ACK043 [ ] WhatsApp alone receives webhook_url in backend props.
+    - ACK044 [ ] Existing validation, safe configuration projection, and response shapes remain unchanged.
 - TASK015:
-    - ACK055 [ ] Persisted telemetry exactly matches retrieval results and includes no raw vectors or full snippet content.
-    - ACK056 [ ] Token totals retain provider-only totals and include embedding usage once.
-    - ACK057 [ ] Latency totals include both requested retrieval contributions once.
-    - ACK058 [ ] Successful lexical-fallback turns retain sanitized diagnostics.
-    - ACK059 [ ] Fatal generation or supervision diagnostics are not lost.
+    - ACK045 [ ] Update validation and projection use the canonical channel definitions.
+    - ACK046 [ ] Webhook visibility, secret indicators, and soft-delete behavior remain unchanged.
+    - ACK047 [ ] The handler continues to reject unsupported channels using existing semantics.
 - TASK016:
-    - ACK060 [ ] Authorized turns invoke retrieval once outside transactions.
-    - ACK061 [ ] Every non-proceed Pre-Turn path makes no retrieval or embedding call.
-    - ACK062 [ ] Primary generation, supervision and persistence receive the identical Knowledge pointer.
-    - ACK063 [ ] Lexical fallback does not force handoff or abort otherwise successful turns.
-- TASK017:
-    - ACK064 [ ] Two consecutive runs produce no duplicate model, collection, bridge link or knowledge item.
-    - ACK065 [ ] Unchanged ready items are not re-queued.
-    - ACK066 [ ] Changed items receive jobs carrying the expected content hash after commit.
-    - ACK067 [ ] Tenant FORCE RLS is restored on success and failure.
-    - ACK068 [ ] Only approved factual content is seeded; behavior and scoring configuration is unchanged.
-- TASK018:
-    - ACK069 [ ] make seed SEEDER=koiosoft-knowledge resolves the seeder.
-    - ACK070 [ ] .env.example includes the exact embedding-model default.
-    - ACK071 [ ] No API keys or other secrets are introduced.
+    - ACK048 [ ] All eight pre-existing warnings are eliminated and npm run check reports zero errors and zero warnings.
+    - ACK049 [ ] The same pagination-error scenarios and assertion strength are retained.
+    - ACK050 [ ] No lint suppression, removed test, production frontend edit, or linter configuration change is introduced.
 
 ## End Reviewer List
