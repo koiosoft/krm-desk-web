@@ -136,17 +136,16 @@ func dispatchKoiosoftKnowledgePostCommitWork(ctx context.Context, work koiosoftK
 	if !work.HasWork() {
 		return nil
 	}
-	if db.InTransaction(ctx) {
-		return services.ErrPersistenceInsideTransaction
-	}
 
-	for _, job := range work.IndexJobs {
-		if _, err := queue.Dispatch(ctx, job); err != nil {
-			return fmt.Errorf("koiosoft knowledge seeder: dispatch index job for item %s: %w", job.ItemUUID, err)
+	return db.AfterCommit(ctx, func(ctx context.Context) error {
+		for _, job := range work.IndexJobs {
+			if _, err := queue.Dispatch(ctx, job); err != nil {
+				return fmt.Errorf("koiosoft knowledge seeder: dispatch index job for item %s: %w", job.ItemUUID, err)
+			}
 		}
-	}
 
-	return nil
+		return nil
+	})
 }
 
 func loadEmbeddedKoiosoftSnippets() ([]koiosoftSnippetSeed, error) {

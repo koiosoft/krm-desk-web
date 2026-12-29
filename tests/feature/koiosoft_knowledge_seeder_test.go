@@ -396,14 +396,18 @@ func TestSeedKoiosoftKnowledgeSupportsCustomEmbeddingSlugAndRejectsUnprivilegedR
 	}
 	queued.AssertPushedTimes[jobs.IndexKnowledgeItemJob](4)
 
-	// Ensure post-commit dispatch rejects an open transaction when jobs are pending.
-	err = db.Transaction(ctx, func(txCtx context.Context) error {
-		return seeders.SeedKoiosoftKnowledge(txCtx)
-	})
-	if !errors.Is(err, services.ErrPersistenceInsideTransaction) {
-		t.Fatalf("expected ErrPersistenceInsideTransaction when called inside an outer tx, got %v", err)
+	// Re-running inside an outer transaction while on_demand items are still pending
+	// succeeds and defers dispatch until the outer transaction commits.
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if err := seeders.SeedKoiosoftKnowledge(txCtx); err != nil {
+			return err
+		}
+		queued.AssertPushedTimes[jobs.IndexKnowledgeItemJob](4)
+		return nil
+	}); err != nil {
+		t.Fatalf("expected SeedKoiosoftKnowledge inside outer tx to succeed, got %v", err)
 	}
-	queued.AssertPushedTimes[jobs.IndexKnowledgeItemJob](4)
+	queued.AssertPushedTimes[jobs.IndexKnowledgeItemJob](8)
 
 	// Unprivileged krm_app must not be able to run SeedKoiosoftKnowledge.
 	if err := db.Transaction(ctx, func(txCtx context.Context) error {
@@ -418,6 +422,86 @@ func TestSeedKoiosoftKnowledgeSupportsCustomEmbeddingSlugAndRejectsUnprivilegedR
 	}); err != nil {
 		t.Fatalf("transaction failed: %v", err)
 	}
+}
+
+func TestSeedKoiosoftKnowledgeOuterTransactionAfterCommitContract(t *testing.T) {
+	t.Run("defers dispatch until outer transaction commits and stays idempotent when ready", func(t *testing.T) {
+		client := tests.New(t, laraveltest.Env(map[string]string{
+			"APP_KEY": testAIAppKey1,
+		}))
+		ctx := client.Context()
+		queued := queuetest.New(client)
+		tenantID := seedKoiosoftWithAIForKnowledgeTest(t, ctx)
+		t.Setenv("AI_EMBEDDING_MODEL_SLUG", "")
+
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if err := seeders.SeedKoiosoftKnowledge(txCtx); err != nil {
+				return err
+			}
+			// Outer transaction is still uncommitted, so AfterCommit must not fire yet.
+			queued.AssertNothingPushed()
+			return nil
+		}); err != nil {
+			t.Fatalf("SeedKoiosoftKnowledge inside committed outer tx failed: %v", err)
+		}
+
+		queued.AssertPushedTimes[jobs.IndexKnowledgeItemJob](4)
+		client.AssertDatabaseCount("knowledge_collections", 1)
+		client.AssertDatabaseCount("knowledge_items", 6)
+
+		// Mark on_demand items ready, then re-run inside an outer transaction: 0 additional jobs.
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, tenantID, func(txCtx context.Context) error {
+			_, err := db.Exec(txCtx, `
+				UPDATE knowledge_items
+				SET index_status = ?
+				WHERE tenant_id = ? AND injection_mode = ?
+			`, models.KnowledgeItemIndexStatusReady, tenantID, models.KnowledgeItemInjectionModeOnDemand)
+			return err
+		}); err != nil {
+			t.Fatalf("mark on_demand items ready: %v", err)
+		}
+
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			return seeders.SeedKoiosoftKnowledge(txCtx)
+		}); err != nil {
+			t.Fatalf("second SeedKoiosoftKnowledge inside outer tx failed: %v", err)
+		}
+
+		queued.AssertPushedTimes[jobs.IndexKnowledgeItemJob](4)
+		assertForceRLSEnabledOnTables(t, ctx, []string{
+			"tenants",
+			"ai_models",
+			"knowledge_collections",
+			"knowledge_items",
+			"ai_profile_knowledge_collections",
+		})
+	})
+
+	t.Run("discards deferred jobs when outer transaction rolls back", func(t *testing.T) {
+		client := tests.New(t, laraveltest.Env(map[string]string{
+			"APP_KEY": testAIAppKey1,
+		}))
+		ctx := client.Context()
+		queued := queuetest.New(client)
+		seedKoiosoftWithAIForKnowledgeTest(t, ctx)
+		t.Setenv("AI_EMBEDDING_MODEL_SLUG", "")
+
+		rollbackErr := errors.New("rollback outer seeder tx")
+		err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if err := seeders.SeedKoiosoftKnowledge(txCtx); err != nil {
+				return err
+			}
+			queued.AssertNothingPushed()
+			return rollbackErr
+		})
+		if !errors.Is(err, rollbackErr) {
+			t.Fatalf("expected rollback sentinel error %v, got %v", rollbackErr, err)
+		}
+
+		queued.AssertNothingPushed()
+		client.AssertDatabaseCount("knowledge_collections", 0)
+		client.AssertDatabaseCount("knowledge_items", 0)
+	})
 }
 
 func seedKoiosoftWithAIForKnowledgeTest(t *testing.T, ctx context.Context) int64 {

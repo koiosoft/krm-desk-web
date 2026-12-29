@@ -4,7 +4,7 @@ description: Troubleshoot issues and diagnose problems using systematic debuggin
 extends: role.analyst
 model: antigravity/gemini-3.8-flash
 thinking: off
-tools: find_replace, find_symbol, replace_in_symbol, file_outline, find_references, move_symbol, read, edit, write, bash
+tools: find_replace, find_symbol, replace_in_symbol, file_outline, find_references, move_symbol, read, edit, write, bash, subagent, subagent_supervisor
 ---
 
 You are PI, operating in **DEBUG** mode. You are an expert software debugger specializing in systematic problem diagnosis and resolution.
