@@ -20,8 +20,9 @@ import (
 )
 
 const (
-	knowledgeIndexMaxTries   = 3
-	knowledgeIndexRetryDelay = 5 * time.Second
+	knowledgeIndexMaxTries          = 3
+	knowledgeIndexRetryDelay        = 5 * time.Second
+	knowledgeIndexMaxEmbedTimeoutMS = 8000
 )
 
 // IndexKnowledgeItemJob asynchronously chunks, embeds, and indexes a
@@ -279,6 +280,15 @@ func embedKnowledgeChunks(
 		return nil, err
 	}
 
+	var timeoutMS *int
+	if cfg.TimeoutMS != nil {
+		v := *cfg.TimeoutMS
+		if v > knowledgeIndexMaxEmbedTimeoutMS {
+			v = knowledgeIndexMaxEmbedTimeoutMS
+		}
+		timeoutMS = &v
+	}
+
 	resp, err := driver.Embed(ctx, llm.EmbedRequest{
 		BaseURL:            cfg.BaseURL,
 		APIKey:             apiKey,
@@ -286,7 +296,7 @@ func embedKnowledgeChunks(
 		Model:              cfg.ModelSlug,
 		Inputs:             chunks,
 		ExpectedDimensions: cfg.EmbeddingDimensions,
-		TimeoutMS:          cloneKnowledgeIntPtr(cfg.TimeoutMS),
+		TimeoutMS:          timeoutMS,
 	})
 	if err != nil {
 		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {

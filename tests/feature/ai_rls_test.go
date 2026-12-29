@@ -778,52 +778,45 @@ func TestKnowledgeAndTenantCatalogRLSInvariants(t *testing.T) {
 	client := tests.New(t)
 	ctx := client.Context()
 
-	all19TenantTables := []string{
-		"tenants",
-		"tenant_users",
-		"contacts",
-		"visitors",
-		"contact_notes",
-		"agents",
-		"inboxes",
-		"conversations",
-		"messages",
-		"attachments",
-		"ai_providers",
-		"ai_models",
-		"ai_profiles",
-		"agent_ai_configs",
-		"ai_turn_logs",
-		"knowledge_collections",
-		"knowledge_items",
-		"knowledge_chunks",
-		"ai_profile_knowledge_collections",
+	// 1. Discover all tenant-scoped base tables dynamically from the PostgreSQL
+	// catalog (either named "tenants" or having a "tenant_id" column in public,
+	// excluding the intentionally unscoped webhook_tenants/webhook_endpoints
+	// routing index tables) and assert every discovered table has ENABLE and FORCE RLS.
+	tenantTables, err := db.Select[struct {
+		RelName             string `db:"relname"`
+		RelRowSecurity      bool   `db:"relrowsecurity"`
+		RelForceRowSecurity bool   `db:"relforcerowsecurity"`
+	}](ctx, `
+		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public'
+		  AND c.relkind IN ('r', 'p')
+		  AND c.relname NOT IN ('webhook_tenants', 'webhook_endpoints')
+		  AND (
+			c.relname = 'tenants'
+			OR EXISTS (
+				SELECT 1
+				FROM pg_attribute a
+				WHERE a.attrelid = c.oid
+				  AND a.attname = 'tenant_id'
+				  AND a.attnum > 0
+				  AND NOT a.attisdropped
+			)
+		  )
+		ORDER BY c.relname
+	`)
+	if err != nil {
+		t.Fatalf("query tenant tables from pg_class: %v", err)
 	}
-	if len(all19TenantTables) != 19 {
-		t.Fatalf("expected 19 tenant tables, got %d", len(all19TenantTables))
+	if len(tenantTables) < 19 {
+		t.Fatalf("expected at least 19 tenant tables, got %d (%+v)", len(tenantTables), tenantTables)
 	}
 
-	// 1. Assert 19/19 tenant tables have ENABLE and FORCE RLS.
-	forcedCount := 0
-	for _, table := range all19TenantTables {
-		rls, err := db.SelectOne[struct {
-			RelRowSecurity      bool `db:"relrowsecurity"`
-			RelForceRowSecurity bool `db:"relforcerowsecurity"`
-		}](ctx, `
-			SELECT relrowsecurity, relforcerowsecurity
-			FROM pg_class
-			WHERE oid = ('public.' || ?)::regclass
-		`, table)
-		if err != nil {
-			t.Fatalf("query pg_class RLS flags for %s: %v", table, err)
+	for _, table := range tenantTables {
+		if !table.RelRowSecurity || !table.RelForceRowSecurity {
+			t.Fatalf("table %s missing ENABLE/FORCE RLS: %+v", table.RelName, table)
 		}
-		if !rls.RelRowSecurity || !rls.RelForceRowSecurity {
-			t.Fatalf("table %s missing ENABLE/FORCE RLS: %+v", table, rls)
-		}
-		forcedCount++
-	}
-	if forcedCount != 19 {
-		t.Fatalf("verified ENABLE/FORCE RLS on %d tables, want 19", forcedCount)
 	}
 
 	// 2. Assert four explicit RLS policies exist on every new knowledge table.

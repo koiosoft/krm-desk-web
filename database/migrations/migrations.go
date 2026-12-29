@@ -24,4 +24,5 @@ var All = []db.Migration{
 	{Name: "2024_01_01_000150_create_ai_tables", Run: createAITables},
 	{Name: "2024_01_01_000160_enforce_composite_tenant_foreign_keys", Run: enforceCompositeTenantForeignKeys},
 	{Name: "2024_01_01_000170_create_knowledge_base_and_rag_tables", Run: createKnowledgeBaseAndRAGTables},
+	{Name: "2024_01_01_000180_add_ai_models_timeout_ms_check", Run: addAIModelsTimeoutMSCheck},
 }
