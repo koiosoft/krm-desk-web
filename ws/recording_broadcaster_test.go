@@ -689,16 +689,14 @@ func TestRecordingBroadcasterNilErrorClearsInjection(t *testing.T) {
 
 	recorder.SetCallError(ws.EventTyping, errors.New("boom"))
 	recorder.SetCallError(ws.EventTyping, nil)
-	// A stored nil entry is treated as an injected failure by the map lookup, so
-	// assert actual behaviour explicitly instead of assuming either outcome.
 	err := recorder.PublishTyping(ctx, ws.Typing{
 		TenantUUID: rbTenantUUID, ConversationUUID: rbConversationUUID,
 	})
-	recorded := recorder.Events()
 	if err != nil {
-		t.Logf("SetCallError(name, nil) still fails the call with %v; events=%d", err, len(recorded))
+		t.Fatalf("SetCallError(name, nil) did not clear injection: err = %v", err)
 	}
-	if err == nil && len(recorded) != 2 {
+	recorded := recorder.Events()
+	if len(recorded) != 2 {
 		t.Errorf("expected typing to record after nil call error, got %d events", len(recorded))
 	}
 }

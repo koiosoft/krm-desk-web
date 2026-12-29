@@ -8,6 +8,7 @@ import (
 	"go.laravel.com/broadcast"
 
 	"app/conversation"
+	"app/models"
 )
 
 // RecordedEvent captures a broadcast event for offline testing without requiring
@@ -189,7 +190,7 @@ func (r *RecordingBroadcaster) PublishMessageReceived(ctx context.Context, ev co
 // PublishMessageSent records an outbound message or internal note event.
 func (r *RecordingBroadcaster) PublishMessageSent(ctx context.Context, ev conversation.MessageSent) error {
 	var channels []broadcast.Channel
-	if ev.Direction == "internal_note" {
+	if ev.Direction == models.MessageDirectionInternalNote {
 		channels = []broadcast.Channel{broadcast.Private("tenant." + ev.TenantUUID + ".conversation." + ev.ConversationUUID)}
 	} else {
 		channels = conversationAndInboxChannels(ev.TenantUUID, ev.ConversationUUID)

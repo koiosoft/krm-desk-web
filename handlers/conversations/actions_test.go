@@ -12,7 +12,7 @@ import (
 	"time"
 
 	laravel "go.laravel.com"
-		"go.laravel.com/config"
+	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/eventtest"
 	"go.laravel.com/hash"
