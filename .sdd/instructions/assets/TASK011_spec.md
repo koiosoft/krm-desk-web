@@ -1,3 +1,3 @@
 ## Specification: TASK011
 Replace direct ws publisher calls in handlers/presence/presence.go with corresponding methods on the injectable presence-handler broadcaster.
-Preserve existing presence response contracts, event payloads, error handling, and transaction requirements in handlers/presence/presence.go; retain PublishTyping as ephemeral with BroadcastNow() == true wherever used.
+Preserve existing presence response contracts, event payloads, error handling, and post-COMMIT transaction requirements in handlers/presence/presence.go (note: handlers/presence/presence.go only emits AvailabilityUpdated; PublishTyping is not used here and is covered by TASK009).

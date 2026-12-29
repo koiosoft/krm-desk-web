@@ -54,12 +54,12 @@ Introduce an injectable realtime broadcaster port, centralize inbox channel capa
 
 ## Unit Test List
 
-- UNIT001 [ ] Expand ws/broadcast_test.go to cover all ten methods through ReverbBroadcaster and the compatibility package functions, preserving existing tests and checking exact event names, channel templates, snake_case payloads, and absence of internal identifiers, secrets, raw embeddings, and private disk paths.
+- UNIT001 [ ] Expand ws/broadcast_test.go to cover unit-level assertions for all ten methods through ReverbBroadcaster and the compatibility package functions, preserving existing tests and checking exact event names, channel templates, snake_case payloads, and absence of internal identifiers, secrets, raw embeddings, and private disk paths.
 - UNIT002 [ ] In ws/broadcast_test.go, verify transactional publishers retain ws.ErrUncommittedTransaction when db.InTransaction(ctx) is true and PublishTyping retains BroadcastNow() == true.
 - UNIT003 [ ] Add ws/recording_broadcaster_test.go for all ten recorded event types, Events() snapshot isolation, global error injection, individual-call error injection, and concurrent recording, inspection, and error configuration without external transport.
 - UNIT004 [ ] Extend jobs/export_test.go with the synchronized WithBroadcaster override returning func() and add jobs/broadcaster_test.go to verify default fallback, override restoration, and concurrent resolver access without unsynchronized global writes.
 - UNIT005 [ ] Add offline cases in jobs/broadcaster_test.go using RecordingBroadcaster for the message-sent, message-received, and attachment-updated wrappers, WhatsApp status reuse, offline-agent emission, and AI-turn dispatcher callbacks; assert exact channels, event names, payloads, and existing handling of injected broadcast errors.
-- UNIT006 [ ] Add handlers/conversations/broadcaster_test.go and handlers/presence/broadcaster_test.go with synchronized restore-closure helpers; verify resolver fallback, override restoration, offline recording of each handler emitter, controlled broadcast errors, and unchanged typing behavior. Do not add package-level tests under handlers/inboxes/.
+- UNIT006 [ ] Add handlers/conversations/broadcaster_test.go and handlers/presence/broadcaster_test.go with synchronized restore-closure helpers; verify resolver fallback, override restoration, offline recording of each handler emitter, controlled broadcast errors, and unchanged typing behavior in handlers/conversations/ (presence has no Typing emitter). Do not add package-level tests under handlers/inboxes/.
 - UNIT007 [ ] Add models/inbox_channel_capabilities_test.go to assert the exact ordered supported-channel list, positive and unsupported-channel membership cases, webhook support only for WhatsApp, and coherence between canonical external-configuration metadata and existing safe projection behavior.
 - UNIT008 [ ] Extend or add inbox/channel_driver_test.go to compare model and driver support and capability flags one-to-one across email, livechat, whatsapp, meta, and mercadolibre, and verify unsupported values retain inbox.ErrUnknownChannel.
 - UNIT009 [ ] Run go test -race ./ws/... ./inbox/... ./models/... ./jobs/... ./handlers/... to validate recorder synchronization, resolver access, test override restoration, and existing package behavior under the race detector.
@@ -68,7 +68,7 @@ Introduce an injectable realtime broadcaster port, centralize inbox channel capa
 
 ## Integration Test List
 
-- INT001 [ ] Preserve and extend framework-backed coverage in ws/broadcast_test.go using broadcasttest.Fake and tests.New(t) where applicable; confirm the Reverb adapter and compatibility wrappers dispatch the existing transport contracts without a live Reverb service.
+- INT001 [ ] Preserve and extend only the framework-backed integration cases in ws/broadcast_test.go requiring broadcasttest.Fake and tests.New(t) (outside UNIT001's unit assertions); confirm the Reverb adapter and compatibility wrappers dispatch the existing transport contracts without a live Reverb service.
 - INT002 [ ] Exercise actual transaction boundaries for job and conversation-handler emission using focused cases in jobs/broadcaster_test.go and handlers/conversations/broadcaster_test.go: verify successful commit precedes publication and rollback or failed persistence does not emit transactional events.
 - INT003 [ ] Exercise AI-turn post-commit dispatch through jobs/broadcaster_test.go and existing persistence integration coverage; verify injected internal-note and conversation-update publication while retaining retry pointer reuse, KnowledgeRetriever behavior, RAG telemetry, and the absence of open transactions during external HTTP calls, without modifying services/.
 - INT004 [ ] Use tests/feature/inboxes_test.go as the database-backed regression safety net for listing, creation, and update across the five channel definitions; verify backend webhook_url is exposed only for WhatsApp, has_secret remains boolean, deleted_at behavior is preserved, unsupported channels retain HTTP 422 semantics, and secrets remain absent.
@@ -133,7 +133,7 @@ Introduce an injectable realtime broadcaster port, centralize inbox channel capa
 - TASK011:
     - ACK032 [ ] Presence events use the injected broadcaster with a safe production fallback.
     - ACK033 [ ] Presence responses and event contents remain unchanged.
-    - ACK034 [ ] Typing retains its nontransactional ephemeral behavior.
+    - ACK034 [ ] Availability updates remain strictly post-COMMIT (PublishTyping does not exist in handlers/presence/presence.go and is covered by TASK009/ACK028).
 - TASK012:
     - ACK035 [ ] The canonical supported list contains exactly the five specified channels in the specified order.
     - ACK036 [ ] Channel support, webhook capability, and external-configuration projection use one model-owned definition.
