@@ -402,7 +402,38 @@ func Assign(r *web.Request) *web.Response {
 }
 ```
 
-> **Pendiente de escribir en implementación (no en el plan):** `loadAssignableHumanAgent(ctx, tenantID, agentUUID) (models.Agent, bool, error)` — análogo a `loadActiveHumanAgent` (`messages.go:460`) pero por `agent_uuid` (parse UUID + query `agents` bajo RLS exigiendo `kind='human' AND is_active=true`), y **rechaza** `kind='ai'` (para IA ya existe `POST /return-to-ai`). `Assign` también importa `strings` (no listado arriba por brevedad del esbozo).
+**`loadAssignableHumanAgent` — helper de `assign.go` (especificado, no pendiente):**
+
+```go
+// loadAssignableHumanAgent resuelve un agente humano activo del tenant actual a
+// partir del agent_uuid del payload. Devuelve allowed=false cuando el uuid es
+// inválido, no existe, pertenece a otro tenant, es de tipo IA o está inactivo;
+// el handler responde 422 sanitizado sin mutar estado.
+func loadAssignableHumanAgent(ctx context.Context, tenantID int64, agentUUID string) (models.Agent, bool, error) {
+	if !routing.UUID(agentUUID) {
+		return models.Agent{}, false, nil
+	}
+
+	agent, err := model.Query[models.Agent]().
+		WhereEq("tenant_id", tenantID).
+		WhereEq("uuid", agentUUID).
+		First(ctx)
+	if err != nil {
+		if db.IsNotFound(err) {
+			return models.Agent{}, false, nil
+		}
+		return models.Agent{}, false, err
+	}
+
+	if !agent.IsActive || agent.Kind != models.AgentKindHuman {
+		return models.Agent{}, false, nil
+	}
+
+	return agent, true, nil
+}
+```
+
+Es el gemelo exacto de `loadActiveHumanAgent` (`messages.go:460`, que filtra por `user_id`) y de `loadOptionalAgent` (`control.go:287`, que filtra por `id`), cambiando solo la columna de búsqueda a `uuid`. `routing.UUID` es el guard estándar del repo (`attachment/show.go:45`, `conversations/index.go:241`, `messages.go:75`). Campos verificados en `models/agent.go:18-23`: `TenantID`, `UUID`, `Kind`, `DisplayName`, `IsActive`; `AgentKindHuman="human"` / `AgentKindAI="ai"` en `:10-11`. Para pasar a IA ya existe `POST /conversations/{uuid}/return-to-ai`, así que `kind='ai'` se rechaza aquí. El esbozo de `Assign` necesita el import `strings`.
 
 **Regla condicional unificada aplicada a `TakeControl` (D5) — diff esperado en `control.go:75-78`:**
 
