@@ -27,7 +27,7 @@ Ola 1 builds the **foundations** that the modular redesign of `/conversations` (
 - `scroll-area.tsx` is **deferred to Ola 3** (`ScrollArea` is available in `radix-ui`, but no file in this wave consumes it).
 
 **B3 — Contract `000200` TypeScript delta (`resources/js/types/`)**
-- `conversation.ts`: add `AIControlState`, `ConversationTab`, `ConversationWindowFilter`, `ConversationTabCounts`, `AITurnTrace` (1:1 with `docs/architecture/contracts/inertia-and-http.md`); extend `Conversation`, `ConversationsPageProps`, `ConversationFilters`. All 6 new filter fields are **optional**.
+- `conversation.ts`: add `AIControlState`, `ConversationTab`, `ConversationWindowFilter`, `ConversationTabCounts`, `AITurnTrace` — the **full 13-field projection** serialized by `handlers/conversations/ai_turn_traces.go :: AITurnTraceProp`, since the written contract doc omits the field list; extend `Conversation`, `ConversationsPageProps`, `ConversationFilters`. All 6 new filter fields are **optional**.
 - `tenant.ts`: add `locale?: string` and `supported_locales?: string[]` to `PageProps`.
 - `agent.ts`: declare `export type AgentAvailability = 'online' | 'away' | 'offline'` — the single source of truth. Re-export from `types/index.ts` and from `lib/presence.ts`.
 - `types/index.ts`: re-export every new public type and const.
@@ -124,7 +124,7 @@ Block placement: 24 declarations appended at the end of the existing `:root { �
 | `ConversationTab` (new) | `'open' \| 'unassigned' \| 'mine' \| 'closed'` | value of `ConversationFilters.tab`; keys of `ConversationTabCounts` | none |
 | `ConversationWindowFilter` (new) | `'expiring' \| 'expired'` | value of `ConversationFilters.window` | none |
 | `ConversationTabCounts` (new) | `open: number; unassigned: number; mine: number; closed: number` | value of `ConversationsPageProps.tab_counts` | none |
-| `AITurnTrace` (new) | `uuid: string; outcome: string; retrieved_chunks: AITurnTraceChunk[]; created_at?: string` | element of `ConversationsPageProps.ai_turn_traces`; extends `AITurnTraceChunk` (already on disk with `item_title`) | none |
+| `AITurnTrace` (new) | **all 13 fields of `AITurnTraceProp`**: `uuid: string; outcome: string; retrieved_chunks: AITurnTraceChunk[]; trigger_message_uuid?: string \| null; response_message_uuid?: string \| null; agent_name?: string \| null; jev_verdict?: string \| null; reason?: string \| null; retrieval_mode?: string \| null; retry_count?: number; total_tokens?: number \| null; total_latency_ms?: number \| null; created_at?: string` | element of `ConversationsPageProps.ai_turn_traces`; `retrieved_chunks` uses the existing `AITurnTraceChunk`; the five `*_uuid`/text/`*_count`/`*_ms` fields are nullable in Go (`*string`/`*int`) except `retry_count` (`int`) | none |
 | `Conversation` (extended) | `+ unread_count?: number; + ai_paused?: boolean; + ai_pause_reason?: string \| null; + ai_control_state?: AIControlState` | `ai_control_state` is the derived projection of `ai_paused` + assignment | none |
 | `ConversationsPageProps` (extended) | `+ tab_counts?: ConversationTabCounts; + filtered_total?: number; + ai_turn_traces?: AITurnTrace[]` | `filtered_total` ≤ `conversations.total` | none |
 | `ConversationFilters` (extended) | `+ inbox_uuids?: string[]; + channels?: string[]; + tab?: ConversationTab \| ''; + ai_state?: AIControlState \| ''; + window?: ConversationWindowFilter \| ''; + q?: string` | the 3 existing required fields (`category`, `status`, `assigned_agent_uuid`) stay required | none |
@@ -183,6 +183,7 @@ export function formatSystemEvent(
   systemParams: Record<string, string> | null | undefined,
   fallbackBody: string | null | undefined,
 ): string;
+export class LocaleUpdateError extends Error {}
 export function updateUserLocale(locale: SupportedLocale): Promise<{ locale: SupportedLocale }>;
 ```
 
@@ -285,6 +286,9 @@ flowchart LR
 | D12 | `X-Socket-ID` is attached **only** when `getRealtimeSocketId()` returns a non-empty trimmed string | Mirrors the existing pattern in `Index.tsx` L1417–L1420 and `MessageComposer.tsx` L60–L63; avoids sending the literal header value `"null"`/`""`. |
 | D13 | SSR safety is per-callsite, not `resources/js/ssr.tsx` | No `ssr.tsx` exists and none may be created. Every new helper guards `window`/`document`/`localStorage` with `isBrowser()` or inside `useEffect`. |
 | D14 | Tests rewritten to consume `@/types`, not local mirrors | The duplicate-interface mirror in `Index.additive-props.test.tsx` is exactly what hides a broken contract delta. |
+| D15 | `AITurnTrace` is typed with all **13** fields from `handlers/conversations/ai_turn_traces.go :: AITurnTraceProp`, not the 4 the contract doc implies | `docs/architecture/contracts/inertia-and-http.md` names only `retrieved_chunks` and never enumerates the trace fields; the Go struct is the only authoritative source. Typing 4 of 13 would force reopening `types/conversation.ts` in Ola 4 when the `(i)` panel renders `jev_verdict`, `retrieval_mode`, `total_tokens`, `total_latency_ms`, `agent_name`. |
+| D16 | `updateUserLocale` hardens against `response.redirected` and a non-JSON `content-type`, not just `!response.ok` | An expired session can answer `200` with an HTML login page; `!response.ok` is false there and `response.json()` would throw a raw `SyntaxError` instead of the typed `LocaleUpdateError`. |
+| D17 | `updatePresenceAvailability` wraps its `fetch` in `try/catch` with an optional `onError`, matching `postPresenceJson` | Without it a network failure or an invalid JSON body rejects the promise, contradicting the documented convention of resolving to `null` and reporting through a callback. |
 
 ### Code patterns to follow
 
@@ -293,7 +297,7 @@ flowchart LR
 - **Naming:** `PascalCase` components, `camelCase` hooks/utilities (`CONVENTIONS.md` §3). Inertia prop keys stay `snake_case` in the types even though local variables are `camelCase`.
 - **Fetch + CSRF:** the existing `readCsrfHeaders({ 'Content-Type': 'application/json' })` composition, then `credentials: 'same-origin'`, then a conditional `X-Socket-ID` — the exact block already used by `Index.tsx` L1414–L1420.
 - **SSR guard:** the `if (!isBrowser() || typeof fetch !== 'function') return null;` shape from `presence.ts :: postPresenceJson`.
-- **Error discipline:** `CONVENTIONS.md` §6 — errors are explicit and never swallowed. `updateUserLocale` throws a typed error when `!response.ok`; `updatePresenceAvailability` follows the existing `presence.ts` convention (resolve to `null` and surface via an optional callback) because its callers are fire-and-forget UI controls.
+- **Error discipline:** `CONVENTIONS.md` §6 — errors are explicit and never swallowed. `updateUserLocale` throws a typed `LocaleUpdateError` when `!response.ok || response.redirected` or when the payload is not JSON; `updatePresenceAvailability` follows the existing `presence.ts` convention — `try/catch`, resolve to `null`, and surface via an optional `onError` callback — because its callers are fire-and-forget UI controls.
 - **No `any`,** no `as unknown as` **in production code** (a test-only cast to inject fixtures remains acceptable and is already the established pattern).
 - **Test style:** mirror `Index.additive-props.test.tsx` — `vi.mock` per boundary, `beforeEach` spy on `console.error`, `afterEach` `cleanup()`, assertions on visible text, `expect(consoleErrorSpy).not.toHaveBeenCalled()`.
 
@@ -321,34 +325,41 @@ export interface PresenceAvailabilityResponse {
  */
 export async function updatePresenceAvailability(
     availability: AgentAvailability,
+    options?: { onError?: (error: unknown) => void },
 ): Promise<PresenceAvailabilityResponse | null> {
     if (!isBrowser() || typeof fetch !== 'function') {
         return null;
     }
 
-    const headers = readCsrfHeaders({ 'Content-Type': 'application/json' });
-    const socketId = getRealtimeSocketId();
-    if (typeof socketId === 'string' && socketId.trim().length > 0) {
-        headers['X-Socket-ID'] = socketId.trim();
-    }
+    try {
+        const headers = readCsrfHeaders({ 'Content-Type': 'application/json' });
+        const socketId = getRealtimeSocketId();
+        if (typeof socketId === 'string' && socketId.trim().length > 0) {
+            headers['X-Socket-ID'] = socketId.trim();
+        }
 
-    const response = await fetch(PRESENCE_AVAILABILITY_ENDPOINT, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers,
-        body: JSON.stringify({ availability }),
-    });
+        const response = await fetch(PRESENCE_AVAILABILITY_ENDPOINT, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ availability }),
+        });
 
-    if (!response.ok || response.redirected) {
+        if (!response.ok || response.redirected) {
+            options?.onError?.(new Error(`Presence availability request failed with status ${response.status}`));
+            return null;
+        }
+
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!contentType.includes('application/json')) {
+            return null;
+        }
+
+        return (await response.json()) as PresenceAvailabilityResponse;
+    } catch (error) {
+        options?.onError?.(error);
         return null;
     }
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!contentType.includes('application/json')) {
-        return null;
-    }
-
-    return (await response.json()) as PresenceAvailabilityResponse;
 }
 ```
 
@@ -427,6 +438,21 @@ const sheetVariants = cva('fixed z-50 flex flex-col gap-4 bg-background shadow-l
     defaultVariants: { side: 'right' },
 });
 
+const Sheet = DialogPrimitive.Root;
+const SheetTrigger = DialogPrimitive.Trigger;
+const SheetClose = DialogPrimitive.Close;
+const SheetPortal = DialogPrimitive.Portal;
+
+function SheetOverlay({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Overlay>) {
+    return (
+        <DialogPrimitive.Overlay
+            data-slot="sheet-overlay"
+            className={cn('fixed inset-0 z-50 bg-black/50', className)}
+            {...props}
+        />
+    );
+}
+
 function SheetContent({
     className,
     side = 'right',
@@ -434,8 +460,8 @@ function SheetContent({
     ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & VariantProps<typeof sheetVariants>) {
     return (
-        <DialogPrimitive.Portal>
-            <DialogPrimitive.Overlay data-slot="sheet-overlay" className="fixed inset-0 z-50 bg-black/50" />
+        <SheetPortal>
+            <SheetOverlay />
             <DialogPrimitive.Content
                 data-slot="sheet-content"
                 data-side={side}
@@ -444,23 +470,29 @@ function SheetContent({
             >
                 {children}
             </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
+        </SheetPortal>
     );
 }
 
-export { Sheet, SheetTrigger, SheetClose, SheetContent, SheetHeader, SheetFooter, SheetTitle, SheetDescription };
+export {
+    Sheet, SheetTrigger, SheetClose, SheetPortal, SheetOverlay,
+    SheetContent, SheetHeader, SheetFooter, SheetTitle, SheetDescription,
+};
 ```
 
 **D. The one durable contract test — `Index.additive-props.test.tsx` after the rewrite**
 
 ```tsx
 import type {
-    AITurnTrace, Conversation, ConversationDetail, ConversationFilters,
-    ConversationsPageProps, PaginatedData, TenantSummary,
+    AITurnTrace, Agent, Contact, Conversation, ConversationDetail, ConversationFilters,
+    ConversationInbox, ConversationsPageProps, PaginatedData, TenantSummary,
 } from '@/types';
 
-// Only props the backend sends but ConversationsPageProps does not declare yet:
-// inboxes, agents, contacts, can_simulate_inbound. Everything else comes from @/types.
+// Legacy props the backend sends but ConversationsPageProps does not declare yet.
+// Everything from contract 000200 (locale, supported_locales, tab_counts, filtered_total,
+// ai_turn_traces, unread_count, ai_control_state, open_count, system_event, system_params,
+// item_title) is consumed straight from @/types, so this test doubles as a contract test:
+// a field renamed or dropped on either side fails `tsc --noEmit`, not the assertion.
 type LegacyIndexProps = ConversationsPageProps & {
     inboxes?: ConversationInbox[];
     agents?: Agent[];
@@ -531,6 +563,8 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 
 **B3 — Types**
 - [ ] `resources/js/types/conversation.ts` exports `AIControlState`, `ConversationTab`, `ConversationWindowFilter`, `ConversationTabCounts`, `AITurnTrace`; `Conversation` gains `unread_count?`, `ai_paused?`, `ai_pause_reason?`, `ai_control_state?`; `ConversationsPageProps` gains `tab_counts?`, `filtered_total?`, `ai_turn_traces?`; `ConversationFilters` gains the 6 optional fields.
+- [ ] `AITurnTrace` declares all 13 fields of `AITurnTraceProp` (`uuid`, `trigger_message_uuid`, `response_message_uuid`, `agent_name`, `outcome`, `jev_verdict`, `reason`, `retrieval_mode`, `retrieved_chunks`, `retry_count`, `total_tokens`, `total_latency_ms`, `created_at`), with the nullable Go pointers typed `| null` and optional; a field-by-field comparison against `handlers/conversations/ai_turn_traces.go` L47–L59 finds no missing key.
+- [ ] `ConversationTabCounts` keys are `open`, `unassigned`, `mine`, `closed` — matching the JSON tags of `ConversationTabCountsProp` (`handlers/conversations/filters.go` L67–L72), not the `*_count` DB column names.
 - [ ] `resources/js/types/tenant.ts` adds `locale?: string` and `supported_locales?: string[]` to `PageProps`.
 - [ ] `resources/js/types/agent.ts` is the **only** declaration of `AgentAvailability = 'online' | 'away' | 'offline'`; it is re-exported from `resources/js/types/index.ts` and from `resources/js/lib/presence.ts`; `grep -rn "type AgentAvailability" resources/js` returns exactly one declaration.
 - [ ] `AvailabilityUpdatedEvent.availability` and `Membership.availability` are still typed `string` (unchanged), and `Dashboard.tsx`, `Conversations/Index.tsx`, `AppLayout.tsx` compile with zero edits.
@@ -542,7 +576,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 - [ ] `systemEvent.*` covers the **8 exact** backend codes; each has an `es` and an `en` string; the whitelist is exactly `agent_name` and `reason`.
 - [ ] `formatSystemEvent` returns `fallbackBody` verbatim for a `null`, empty, or unrecognized code, interpolates `agent_name`/`reason` for a recognized code, and never returns a raw `systemEvent.*` key.
 - [ ] `resolveLocale` returns `'es'` for `null`, `undefined`, `''`, `'fr'`, `'ES'` (case-insensitive accept), and never reads `navigator`, `localStorage`, or `document` (asserted by a test that stubs `navigator.language = 'en-US'` and still resolves `'es'`).
-- [ ] `updateUserLocale` issues exactly one `POST /locale` with `Accept: application/json`, `Content-Type: application/json`, `credentials: 'same-origin'`, and CSRFF headers — asserted by a spy on `fetch` — and throws a typed error when `!response.ok`.
+- [ ] `updateUserLocale` issues exactly one `POST /locale` with `Accept: application/json`, `Content-Type: application/json`, `credentials: 'same-origin'`, and CSRFF headers — asserted by a spy on `fetch` — and throws `LocaleUpdateError` when `!response.ok`, when `response.redirected` is true (an expired session returning an HTML login page with `200`), or when `content-type` is not `application/json`.
 - [ ] `updateUserLocale` performs **zero** `fetch` calls when `isBrowser()` is false (SSR guard asserted).
 - [ ] No production component under `resources/js/pages/` or `resources/js/layouts/` or `resources/js/components/` imports `@/i18n`.
 
@@ -551,12 +585,13 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 - [ ] `startPresenceHeartbeat`, `stopPresenceHeartbeat`, `sendPresenceHeartbeat`, `sendPresenceDisconnect` are unchanged (diff shows additions only).
 - [ ] `updatePresenceAvailability('away')` issues a `POST /presence/availability` whose JSON body is exactly `{"availability":"away"}` — **no `socket_id` key** — with `Accept: application/json`, `Content-Type: application/json`, `credentials: 'same-origin'`, CSRF headers, and `X-Socket-ID` present only when `getRealtimeSocketId()` returns a non-empty string (both branches asserted).
 - [ ] `updatePresenceAvailability` performs **zero** `fetch` calls when `isBrowser()` is false, resolving to `null`.
+- [ ] `updatePresenceAvailability` resolves to `null` — never rejects — when `fetch` throws or the body is not JSON, and reports the failure through the optional `onError` callback (both paths asserted).
 - [ ] `postPresenceJson` is not modified and is not called by `updatePresenceAvailability`.
 
 **B6 — Tests and gates**
 - [ ] `resources/js/i18n/i18n.test.ts` and `resources/js/lib/presence.availability.test.ts` exist and pass under `npx vitest run`.
 - [ ] `Index.additive-props.test.tsx` contains **no** locally-declared interface duplicating a `@/types` field: `AITurnTrace`, `Conversation`, `ConversationDetail`, `ConversationsPageProps`, `PaginatedData`, `TenantSummary`, `Message`, `Contact`, `ConversationInbox` are all imported from `@/types`.
-- [ ] `Index.additive-props.test.tsx` exercises the real contract fields `locale`, `supported_locales`, `tab_counts`, `filtered_total`, `ai_turn_traces`, `unread_count`, `ai_control_state`, `open_count`, `system_event`, `system_params`, and `item_title` **without** a tautological assertion and without `any` (no `props as unknown as ConversationsPageProps` cast remains).
+- [ ] `Index.additive-props.test.tsx` **compiles** a full `000200` page payload — `locale`, `supported_locales`, `tab_counts`, `filtered_total`, `ai_turn_traces` (all 13 trace fields), `unread_count`, `ai_control_state`, `open_count`, `system_event`, `system_params`, `item_title` — through the `@/types` barrel, so a contract drift fails `tsc --noEmit`. Because `Conversations/Index.tsx` renders none of these props in Ola 1, the **runtime** assertion is limited to clean render (`console.error` not called) and the legacy `body` fallback; the field coverage is asserted at the type level, never by a tautological `expect(props.x).toBe(...)`.
 - [ ] The remaining local intersection, if any, is limited to props not declared in `ConversationsPageProps` (`inboxes`, `agents`, `contacts`, `can_simulate_inbound`).
 - [ ] All 52 pre-existing `it`/`test` cases across the 8 test files still pass; `npx vitest run` reports the total count equal to or greater than the baseline.
 - [ ] `git diff --name-only HEAD` contains **zero** `*.go` files, **zero** migration files, and **zero** changes under `database/`.
