@@ -1,12 +1,4 @@
 ## Specification: TASK006
-Add appconfig.RegisterLocale(app) in bootstrap/app.go beside RegisterMedia and RegisterAutomation, using the same registration error-handling pattern.
-
-Add locale and supported_locales to share(r) in bootstrap/app.go, changing shared PageProps from having neither field to resolving user.locale → APP_LOCALE and exposing ["es", "en"]. Read application configuration through appconfig.LocaleFrom(ctx).
-
-Keep bootstrap/app.go shared locale resolution independent of tenant reads and browser state; Login and Welcome must inherit the shared two-level resolution without page-specific changes.
-
-Page-level override is already settled — do not re-investigate it. Verified against go.laravel.com v0.4.0:
-
-- `inertia/resolve.go:136-137` merges as `all := maps.Clone(shared); maps.Copy(all, props)`. `maps.Copy` overwrites on key collision, so a page's own `locale` prop replaces the shared one.
-- `inertia/inertia.go:52-55` (doc on `Middleware.Share`) and `docs/inertia.md:426,484` state it explicitly: "A page's own prop replaces a shared prop of the same name".
-- Therefore the tenant-page locale (TASK008/TASK009) overrides the shared value with no `inertia.Merge`/`inertia.DeepMerge`, no second shared key, and no change to the merge order.
+Add resources/js/components/ui/tabs.tsx as a previously missing wrapper using React namespace imports, Tabs as TabsPrimitive from 'radix-ui', and cn from '@/lib/utils'.
+Implement the Tabs composition in resources/js/components/ui/tabs.tsx with named functions, a bottom export list, data-slot attributes, strict component prop types, and semantic active/focus styling consistent with existing primitives.
+Preserve Radix controlled and uncontrolled tab behavior in resources/js/components/ui/tabs.tsx without any, literal colors, Tailwind palette colors, browser-global access at import time, or new dependencies.

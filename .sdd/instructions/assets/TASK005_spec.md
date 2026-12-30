@@ -1,4 +1,4 @@
 ## Specification: TASK005
-Create config/locale.go with RegisterLocale(app *laravel.Registrar) error and LocaleFrom(ctx context.Context) *Locale, following the existing config/automation.go and config/media.go registration and context-resolution patterns instead of direct os.Getenv access.
-Load APP_LOCALE through app.Env() in config/locale.go, replacing absent, empty, or unsupported configuration with es.
-Add APP_LOCALE=es to .env.example as the application locale default.
+Add resources/js/components/ui/select.tsx using import * as React from 'react', Select as SelectPrimitive from 'radix-ui', cn from '@/lib/utils', and existing lucide-react icons without adding dependencies.
+Expose Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectLabel, SelectItem, SelectSeparator, SelectScrollUpButton, and SelectScrollDownButton from resources/js/components/ui/select.tsx; implement named functions, a bottom named export list, corresponding data-slot attributes, strict React.ComponentProps types, and merged semantic classes.
+Preserve Radix selection, portal, keyboard, and scrolling behavior in resources/js/components/ui/select.tsx; prohibit any, non-null ref assertions, module-scope browser access, literal colors, and Tailwind palette colors.

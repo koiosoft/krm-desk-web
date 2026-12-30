@@ -1,11 +1,3 @@
 ## Specification: TASK013
-In the identified reopening producer files, change new internal system notes from legacy-only metadata to additive system_event="reopen_human_to_bot" plus sanitized system_params, preserving the existing body, control_event, ai_pause_reason, and other metadata.
-
-Use the shared closed-catalogue and parameter sanitizer in those producer files without changing historical notes or the existing transition behavior.
-
-Ownership (verified) — this producer has TWO owning files, not one:
-
-1. `jobs/process_incoming_message.go` — `createReopenBounceSystemNote` creates the note with `Body: "Conversation reopened by inbound message and returned to AI automation."` and `ChannelMetadata: db.NewJSON(map[string]any{"automation_event": "reopen_bounce", "previous_status": previousStatus})`.
-2. `handlers/conversations/actions.go` — `createSimulatedReopenBounceSystemNote` creates the same note shape for the local/testing simulate-inbound path, with the same `automation_event`/`previous_status` keys.
-
-Both call sites must receive the identical additive `system_event`/`system_params` merge so the two reopening paths cannot drift. Preserve the existing `automation_event` and `previous_status` keys in both. Do not touch the `ConversationUpdated`/`ws.Note` transition plumbing in either file.
+Extend PageProps in resources/js/types/tenant.ts from its existing fields with locale?: string and supported_locales?: string[], mirroring the server's shared Inertia props without requiring fixture changes.
+Preserve TenantSummary.default_locale and every other existing tenant field in resources/js/types/tenant.ts; keep Membership.availability as string wherever it is currently declared and introduce no backend or production-component changes.

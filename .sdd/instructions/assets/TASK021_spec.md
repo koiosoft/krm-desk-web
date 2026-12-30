@@ -1,5 +1,0 @@
-## Specification: TASK021
-Create handlers/presence/availability.go with Availability(r *web.Request) *web.Response using the existing withTenantMember and tenant transaction patterns.
-Validate availability in handlers/presence/availability.go against exactly online, away, and offline; return sanitized 422 for unsupported values and reuse existing 401/redirect membership handling.
-Update the existing tenant_users availability and last_active_at in handlers/presence/availability.go using date.Now(ctx), without adding schema changes; return 200 JSON containing availability and last_active_at.
-Synchronize services.AgentCache for all three explicit states through post-commit handling in handlers/presence/availability.go, and publish availability.updated through the existing typed broadcaster only when the stored state changed; preserve the existing cache error-handling conventions.

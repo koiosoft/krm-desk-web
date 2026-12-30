@@ -1,5 +1,4 @@
 ## Specification: TASK007
-Create handlers/locale/update.go with Update(r *web.Request) *web.Response, changing locale preferences from read-only defaults to persistent authenticated updates accepting JSON or form locale input.
-Validate locale in handlers/locale/update.go using the supported normalized es/en values; return sanitized 422 responses for empty or unsupported input without mutating users.locale, and return web.Abort(http.StatusMethodNotAllowed) for non-POST requests.
-Persist only the authenticated user's users.locale in handlers/locale/update.go without TenantContextTx or tenant-scoped events.
-Return 200 {"locale":"..."} for JSON/XHR in handlers/locale/update.go; when r.Header.Get("X-Inertia") != "" && !r.ExpectsJSON(), return 303 SeeOther redirect back with inertia.ClearHistory, matching the repository pattern.
+Add resources/js/components/ui/tooltip.tsx using React namespace imports, Tooltip as TooltipPrimitive only from 'radix-ui', and cn from '@/lib/utils'.
+Implement the Tooltip composition in resources/js/components/ui/tooltip.tsx with named function exports, a bottom named export list, data-slot attributes, strict component props, and semantic styling while preserving Radix provider, trigger, content, and portal behavior.
+Keep resources/js/components/ui/tooltip.tsx SSR-safe and free of any, non-null ref assertions, literal colors, palette color classes, new dependencies, and production-page wiring.

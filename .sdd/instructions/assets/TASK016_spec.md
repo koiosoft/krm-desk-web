@@ -1,11 +1,6 @@
 ## Specification: TASK016
-In the identified AI fallback producer files, change new internal system notes from legacy-only metadata to additive system_event="ai_fallback_handoff" plus sanitized system_params, preserving body and all existing control and pause-reason metadata.
-
-Use the shared reason sanitization in those producer files so structured fallback diagnostics contain no secrets, disk paths, internal identifiers, or other sensitive content.
-
-Ownership (verified) — the note body is decided in one file but the note is CREATED in another, so this task spans two files:
-
-1. `services/ai_supervisor.go` — `defaultJEVFallbackHandoffSystemNote` supplies the fallback body; `AITurnLogOutcomeFallbackHandoff` is the outcome constant that selects it.
-2. `services/ai_turn_persistence.go` — `resolveSystemNoteBody` falls back to `defaultFallbackHandoffNote` when `outcome == AITurnLogOutcomeFallbackHandoff`, and `createHandoffSystemNote` (around line 1083) persists the note with `ChannelMetadata: db.NewJSON(map[string]any{"ai_handoff": true, "reason": reason})`.
-
-The additive `system_event`/`system_params` merge belongs in the single place that creates the note (`createHandoffSystemNote`). The fallback path is distinguished by the `AITurnLogOutcomeFallbackHandoff` outcome, which must map to catalogue code `ai_fallback_handoff` — do not reuse `jev_handoff`. Preserve existing `ai_handoff` and `reason` keys. The fallback `reason` can carry sanitized provider diagnostics: apply the shared 200-rune whitelist and sensitive-text filtering so no secret, disk path, or internal identifier crosses into `system_params`.
+Add LocaleUpdateError extends Error and updateUserLocale(locale: SupportedLocale): Promise<{ locale: SupportedLocale }> in resources/js/i18n/index.ts without changing the pure translation exports.
+Implement updateUserLocale in resources/js/i18n/index.ts with its own plain fetch POST to /locale, readCsrfHeaders({ 'Content-Type': 'application/json' }), Accept: application/json, CSRF headers, credentials: 'same-origin', and JSON.stringify({ locale }); do not import @inertiajs/react or send X-Inertia.
+Guard updateUserLocale in resources/js/i18n/index.ts before browser access or fetch, performing no request during SSR. Preserve the declared non-null return type for this no-op path rather than introducing a browser dependency or changing the signature.
+Return the endpoint-confirmed locale from updateUserLocale in resources/js/i18n/index.ts, and surface failures as LocaleUpdateError for non-ok responses, redirected responses, and non-JSON content types; normalize JSON parsing failures to the typed error rather than leaking SyntaxError. An expired session may return redirected HTML with status 200.
+Keep resources/js/i18n/index.ts dependency-free and introduce no locale-selector wiring, displayed-locale mutation, router.reload call, or new SSR entry.

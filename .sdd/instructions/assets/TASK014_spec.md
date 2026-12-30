@@ -1,11 +1,5 @@
 ## Specification: TASK014
-In the identified JEV handoff producer files, change new internal system notes from legacy-only metadata to additive system_event="jev_handoff" plus sanitized system_params, preserving body and all existing control and pause-reason metadata.
-
-Sanitize any reason parameter in those producer files using the shared whitelist, sensitive-text filtering, trimming, and 200-rune limit; do not expose internal identifiers or secrets.
-
-Ownership (verified) — the note body is decided in one file but the note is CREATED in another, so this task spans two files:
-
-1. `services/ai_supervisor.go` — decides the note body constants (`defaultJEVHandoffSystemNote`, `defaultJEVRetryLimitHandoffSystemNote`, `defaultJEVFallbackHandoffSystemNote`) and carries `SystemNoteBody` on the supervision result.
-2. `services/ai_turn_persistence.go` — `resolveSystemNoteBody` picks the body and `createHandoffSystemNote` (around line 1083) persists the note with `ChannelMetadata: db.NewJSON(map[string]any{"ai_handoff": true, "reason": reason})`.
-
-The additive `system_event`/`system_params` merge belongs in the single place that creates the note (`createHandoffSystemNote`), so JEV, media-policy, and AI-fallback handoffs cannot drift. Preserve the existing `ai_handoff` and `reason` keys. The `reason` already passes through `sanitizeTurnReason` before reaching the creator — do not double-sanitize, but do apply the shared 200-rune whitelist for `system_params.reason` and drop it entirely when sanitization yields empty.
+Add resources/js/i18n/es.ts as the master plain-text dictionary declared as const, and add resources/js/i18n/en.ts with satisfies Record<keyof typeof es, string> or an equivalent exact key-set constraint; make missing and extra English keys compile-time errors.
+Populate resources/js/i18n/es.ts and resources/js/i18n/en.ts with the specified namespaces: nav.*, availability.* for online/away/offline, locale.*, status.* for open/abandoned/resolved, ai.* for ai_active/ai_paused/human, and conversations.* for ribbon, tabs, filter sections, AI/resolve actions, the 24h window, reply/internal_note composer modes, information-panel headings, and the Reverb reconnection banner. Use neutral Latin American Spanish for the master and English for the second dictionary; do not introduce Pending.
+Add systemEvent.* entries in both dictionary files for exactly inactivity_abandoned, reopen_human_to_bot, human_takeover, return_to_ai, agent_assigned, jev_handoff, media_policy_handoff, and ai_fallback_handoff; use only agent_name and reason as system-event interpolation parameters.
+Keep both dictionary files dependency-free and limited to plain text with {param} placeholders, without HTML, rich text, a pluralization engine, literal color encodings, or production-component imports.

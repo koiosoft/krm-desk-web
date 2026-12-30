@@ -1,4 +1,4 @@
 ## Specification: TASK003
-Create database/migrations/2024_01_01_000200_add_locale_preferences.go and register it in database/migrations/migrations.go, advancing the migration set from 000190 to 000200.
-Add tenants.default_locale as TEXT NOT NULL DEFAULT 'es' CHECK (default_locale IN ('es','en')) and users.locale as TEXT NULL CHECK (locale IS NULL OR locale IN ('es','en')) in database/migrations/2024_01_01_000200_add_locale_preferences.go.
-Keep database/migrations/2024_01_01_000200_add_locale_preferences.go limited to the locale column additions: create no tables, foreign keys, SECURITY DEFINER functions, RLS changes, or mass UPDATE backfills; retain the existing tenant SELECT policy and leave users without RLS.
+Add resources/js/components/ui/dialog.tsx as a previously missing shadcn-style Dialog wrapper using import * as React from 'react', Dialog as DialogPrimitive from the 'radix-ui' umbrella barrel, cn from '@/lib/utils', and existing lucide-react icons where needed.
+Implement the Dialog composition in resources/js/components/ui/dialog.tsx using named function exports and a bottom named export list, strict component props, data-slot attributes on exported roots, and semantic Tailwind styling; preserve Radix dialog accessibility and portal behavior.
+Keep resources/js/components/ui/dialog.tsx free of any, non-null ref assertions, module-scope browser access, literal colors, and Tailwind palette colors; leave package.json, package-lock.json, and protected production surfaces unchanged.

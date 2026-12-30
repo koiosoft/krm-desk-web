@@ -1,11 +1,7 @@
 ## Specification: TASK015
-In the identified media-policy handoff producer files, change new internal system notes from legacy-only metadata to additive system_event="media_policy_handoff" plus sanitized system_params while preserving body and existing metadata.
-
-Apply the shared agent_name/reason whitelist and 200-rune limit in those producer files, removing sensitive reason content such as disk paths rather than projecting it into system_params.
-
-Ownership (verified) — the reason is decided in one file but the note is CREATED in another, so this task spans two files:
-
-1. `services/ai_preturn.go` — `PreTurnReasonMediaHandoffHuman = "media_policy_handoff_human"` is the pause reason, and `handoffHumanMediaResult` sets `SystemNoteBody`.
-2. `services/ai_turn_persistence.go` — `createHandoffSystemNote` (around line 1083) persists the note with `ChannelMetadata: db.NewJSON(map[string]any{"ai_handoff": true, "reason": reason})`.
-
-The additive `system_event`/`system_params` merge belongs in the single place that creates the note (`createHandoffSystemNote`). The media-policy path is distinguished from JEV handoff by the reason value; the catalogue code chosen must be `media_policy_handoff` for this producer and `ai_fallback_handoff` / `jev_handoff` for the others — do not collapse them into one code. Preserve existing `ai_handoff` and `reason` keys, and ensure no disk path, secret, or internal identifier reaches `system_params`.
+Add SUPPORTED_LOCALES = ['es', 'en'] as const, SupportedLocale = (typeof SUPPORTED_LOCALES)[number], DEFAULT_LOCALE: SupportedLocale = 'es', TranslationKey = keyof typeof es, and Translator = (key: TranslationKey, params?: Record<string, string>) => string in resources/js/i18n/index.ts.
+Implement resolveLocale(locale?: string | null): SupportedLocale in resources/js/i18n/index.ts by trimming and lowercasing strings and accepting only es/en; resolve unknown, null, undefined, and empty values to es without reading navigator.language, localStorage, or document.
+Implement t(locale, key, params?) and createTranslator(locale) in resources/js/i18n/index.ts using the typed dictionaries and plain-text {param} substitution. Substitute only supplied own properties and leave unmatched placeholders unchanged; do not add HTML or rich-text processing.
+Implement formatSystemEvent(locale, systemEvent, systemParams, fallbackBody): string in resources/js/i18n/index.ts using the exact closed catalogue of eight backend event codes. Trim recognized codes and whitelist only non-empty trimmed agent_name and reason values; the backend owns sanitization and the 200-rune parameter bound.
+Return fallbackBody verbatim, or an empty string when absent, from formatSystemEvent in resources/js/i18n/index.ts for null, empty, or unrecognized codes; never throw for those inputs or return a raw systemEvent.* key.
+Keep the pure exports in resources/js/i18n/index.ts SSR-safe and free of any and as unknown as; export no useLocale hook and wire no production pages, layouts, or components to this module.

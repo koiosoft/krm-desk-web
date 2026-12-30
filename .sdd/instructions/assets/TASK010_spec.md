@@ -1,4 +1,4 @@
 ## Specification: TASK010
-Create models/system_event.go with constants and SanitizeSystemEventCode validation for exactly inactivity_abandoned, reopen_human_to_bot, human_takeover, return_to_ai, agent_assigned, jev_handoff, media_policy_handoff, and ai_fallback_handoff.
-Add reusable system-parameter sanitization in models/system_event.go that permits only agent_name and reason, trims values, caps each value at 200 runes, and applies trace/error-style sensitive-text sanitization to reason.
-Provide additive metadata construction in models/system_event.go so system_event and sanitized system_params are merged into existing metadata without replacing body, control_event, or ai_pause_reason; exclude identifiers, encrypted values, webhook secrets, disk paths, and other sensitive data from the new parameters.
+Add resources/js/components/ui/checkbox.tsx as a thin shadcn-style wrapper using React namespace imports, Checkbox as CheckboxPrimitive from 'radix-ui', cn from '@/lib/utils', and existing lucide-react indicator icons.
+Implement Checkbox in resources/js/components/ui/checkbox.tsx as a named function with strict component props, data-slot attributes, a bottom named export list, and semantic checked/focus/disabled styling; preserve Radix indicator and checked-state behavior.
+Keep resources/js/components/ui/checkbox.tsx SSR-safe without any, non-null ref assertions, literal colors, palette color utilities, or package changes.
