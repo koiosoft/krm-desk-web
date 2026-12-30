@@ -1,194 +1,99 @@
-# REQUERIMIENTO SDD: MICRO-CICLO PRE-2B-2B — CIERRE DE MICRO-BRECHAS PASO 0 Y BASE BACKEND DE LOCALIZACIÓN (i18n) (KRM-DESK)
+# REQUERIMIENTO SDD: SPRINT 2B-2B — OLA 1 (`2B-2B.1`: CIMIENTOS FRONTEND PARA `PR-7` / `/conversations`)
 
-## 1. Objetivo y Línea Base Real (30 Dic 2026 — Post Sprint 2B-2A y Sincronización Documental)
-Cerrar los últimos micro-contratos backend detectados en el **Paso 0** del diseño congelado de `/conversations` y dejar lista la base backend de localización (**español LATAM por defecto + inglés opcional**, SSR-safe) para que **Sprint 2B-2B (`PR-7`)** se ejecute como un ciclo puramente de React/TypeScript sin sorpresas ni cambios en Go a mitad del refactor.
+## 1. Objetivo y Línea Base
+Construir la capa fundacional de tokens semánticos CSS, primitivas `shadcn/ui`, tipos TypeScript pendientes del contrato `000200`, módulo i18n nativo tipado (`es`/`en` + `POST /locale`) y cliente de disponibilidad (`POST /presence/availability`) para el rediseño modular de `/conversations` (`PR-7`), **sin modificar todavía el renderizado visual ni el DOM de `Conversations/Index.tsx`, `Inboxes/Index.tsx` ni `AppLayout.tsx`**.
 
-- **Línea base verificada (30 Dic 2026):**
-  - Última migración: `2024_01_01_000190_add_conversation_unread_count_and_automation_indexes.go` (**30 tablas**, **19/19 tablas tenant-scoped** con `ENABLE + FORCE ROW LEVEL SECURITY`, **0 FKs simples indebidas** / 28 FKs compuestas verificadas, **0 funciones `SECURITY DEFINER`**, `krm_app` con privilegios mínimos, extensión `vector 1.0.0` en `krm_desk` y `template1`).
-  - Puerto `ws.Broadcaster` con **0 llamadas `ws.Publish*` fuera de `ws/`**.
-  - Todos los gates en `exit 0`: `go build ./...`, `go vet ./...`, `make test`, `env -i ... go test -count=1 ./...`, `go test -race ./ws/... ./services/... ./jobs/... ./handlers/...`, `npm run types:check`, `npm run check` (`0 errors / 0 warnings`), `npm run build`, `npm run build:ssr`, `npx vitest run` (`6` archivos / `52` tests).
-  - Documentación sincronizada en `.sdd/core/`, `docs/` y `ARCHITECTURE.md`; `.sdd/inputs/FOLLOW_UP.md` con 0 ítems pendientes.
-
-### Alcance exacto (4 bloques cortos + `run_ui: true`)
-1. **Bloque 1 — Migración `000200` + Preferencia de Idioma SSR-safe (`locale` + `POST /locale`):**
-   - Añadir `tenants.default_locale` (`DEFAULT 'es'`) y `users.locale` (`NULL`), variable `APP_LOCALE=es` en `.env.example` / `config/`, resolución determinística `user.locale → tenant.default_locale → APP_LOCALE` en shared Inertia `PageProps`, y endpoint autenticado `POST /locale`.
-2. **Bloque 2 — Códigos estructurados `system_event` en `messages.channel_metadata`:**
-   - Persistir metadatos estructurados independientes del idioma (`system_event` + `system_params` sanitizados) en todas las notas internas generadas por el sistema (sin romper `body`), y proyectarlos de forma segura en `MessageProp` para que React traduzca las tarjetas del timeline en `es` o `en`.
-3. **Bloque 3 — Cierre de las 3 Micro-Brechas del Paso 0 (0 tablas nuevas, 0 cambios de esquema):**
-   - **`item_title`** en `ai_turn_traces[].retrieved_chunks` (lookup agrupado bajo RLS sobre `knowledge_items`).
-   - **`open_count`** en `inboxes` de `GET /conversations` (conteo agrupado bajo RLS de conversaciones `open`).
-   - **`POST /conversations/{uuid}/assign`** (reasignación manual a agente humano activo del mismo tenant) y **`POST /presence/availability`** (cambio explícito `online` / `away` / `offline` desde Navbar, protegido para que `heartbeat` no sobrescriba `away`).
-4. **Bloque 4 — Validación UI aditiva (`run_ui: true`, cero Playwright):**
-   - **0 cambios de producción bajo `resources/js/**`**; regresión exclusivamente en `npx vitest run` (`jsdom`) + `npm run check` en `exit 0` (`0 errors / 0 warnings`).
+- **Línea base verificada (post-`FEATURE-2026-12-30-120419` / migración `000200`):**
+  - Auditoría técnica: `.sdd/inputs/FRONTEND_AUDIT_PRE_2B2B.md`
+  - Contratos backend cerrados: `docs/architecture/contracts/inertia-and-http.md` y `docs/architecture/contracts/realtime-events.md`
+  - Sistema de diseño congelado: `docs/ui-specs/krm_desk_design_system.md` y `docs/ui-specs/krm_desk_design_system.flat.design.md`
+  - Vistas congeladas (referencia de primitivas requeridas; NO se implementan en Ola 1): `docs/ui-specs/conversations/01-*` a `07-*` (`ast.json`, `screen.png`)
 
 ---
 
-## 2. Guardrails e Invariantes de Arquitectura (`.sdd/core/`)
-
-- **Clean Room / AGPLv3:** Código 100% propio. Quedan estrictamente excluidos `.reversa/`, `_reversa_sdd/` y `_reversa_docs/`.
-- **Framework Truth (`go.laravel.com v0.4.0`):** Consultar `.agents/skills/` (`database-and-models`, `validation-and-input`, `writing-laravel-go-apps`, `testing-laravel-go-apps`, `inertia-frontend`) antes de planificar. Usar exclusivamente `model.Builder[T]` / `model.Query[T]()` y `*db.Query` (`db.Table(...)`) en `WhereIn`/`WhereExists`.
-- **PostgreSQL 18 + RLS + Multi-Tenant:**
-  - **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY`, **0 FKs simples indebidas**, **0 funciones `SECURITY DEFINER`**, `krm_app` con privilegios mínimos.
-  - La migración `000200` solo realiza `ALTER TABLE ... ADD COLUMN` de metadatos en `tenants` y `users` (0 tablas nuevas, 0 relajaciones de RLS, 0 `UPDATE` masivos de backfill).
-- **Disciplina Post-COMMIT, `ws.Broadcaster` y Reloj Determinístico:**
-  - Toda emisión en tiempo real (`POST /conversations/{uuid}/assign`, `POST /presence/availability`) DEBE usar **`ws.Broadcaster`** (0 llamadas directas a `ws.Publish*` fuera de `ws/`), **estrictamente post-COMMIT**, y probarse con `ws.RecordingBroadcaster`.
-  - Usar **`go.laravel.com/date` (`date.Now(ctx)`)** para todos los timestamps actualizados (`ai_paused_at`, `last_active_at`, `updated_at`).
-- **Seguridad y redacción:**
-  - Jamás exponer `id` (`BIGINT`), `agent_id`, `user_id`, `ai_profile_id`, `encrypted_config`, `encrypted_api_key`, `webhook_secret`, vectores crudos ni rutas privadas de disco en `PageProps`, respuestas HTTP, `ai_turn_traces`, `system_params` o eventos Reverb.
-- **Testing y UI (`run_ui: true`, cero Playwright):**
-  - Mantener `run_ui: true` en `.sdd/plans/FEATURE.md`; correr pruebas UI exclusivamente en **`npx vitest run` (`jsdom`)**. Prohibido Playwright, Cypress o Puppeteer.
-  - **0 cambios en archivos de producción bajo `resources/js/**`** (solo `*.test.ts(x)` si se añaden pruebas de contrato aditivo). Todo archivo TS/TSX debe mantener `npm run check` en **`exit 0` (`0 errors`, `0 warnings`)**.
-  - Tests 100% offline; prohibido `FlushDB` en Redis DB 0.
+## 2. Guardrails e Invariantes Obligatorios
+- **Solo Frontend + Normativa UI:** **0 cambios en Go** (`*.go`, migraciones, rutas backend). Todos los endpoints (`POST /locale`, `POST /presence/availability`, etc.) ya existen y están verificados.
+- **Cero regresión visual/DOM en Ola 1:** No modificar el JSX ni los `aria-label` de `Conversations/Index.tsx`, `Inboxes/Index.tsx` ni `AppLayout.tsx`. Mantener intactas las cards de prueba legadas y todos los tests Vitest existentes en verde.
+- **Stack estricto:** React + TypeScript estricto (sin `any`) + Tailwind CSS v4 + `shadcn/ui` + `lucide-react` + Inertia v3. Prohibido Vue, Pinia, `react-i18next` (u otra librería externa de i18n) y HTML/CSS copiado de `code.html`.
+- **White-Label preservado:** No sobrescribir ni interferir con `--primary`, `--primary-foreground` y `--accent` inyectados en runtime por `AppLayout.tsx` (L71–L83) + `resources/js/lib/brand.ts`.
+- **SSR-Safe sin `ssr.tsx`:** No crear `resources/js/ssr.tsx`. Todo helper o primitiva nueva debe proteger accesos a `window`, `document` o `localStorage` con `isBrowser()` (`resources/js/lib/realtime.ts`) o dentro de `useEffect`, manteniendo `npm run build:ssr` en `exit 0`.
+- **Testing (`run_ui: true`, exclusivamente `npx vitest run` en `jsdom`):** Prohibido Playwright, Cypress o Puppeteer.
+- **Gates CLI obligatorios (`exit 0`):** `npm run types:check`, `npm run check` (`vp check`: **0 errors, 0 warnings**), `npm run build`, `npm run build:ssr`, `npx vitest run`.
+- **Clean Room / AGPLv3:** Excluir estrictamente `.reversa/`, `_reversa_sdd/` y `_reversa_docs/`.
 
 ---
 
-## 3. Bloque 1 — Migración `000200` y Base Backend de Localización (i18n)
+## 3. Alcance Exacto de Ola 1
 
-### 3.1. Migración *forward-only* `database/migrations/2024_01_01_000200_add_locale_preferences.go`
-Registrar en `database/migrations/migrations.go`.
-1. **`tenants`:**
-   - `ALTER TABLE tenants ADD COLUMN default_locale TEXT NOT NULL DEFAULT 'es' CHECK (default_locale IN ('es', 'en'));`
-2. **`users`:**
-   - `ALTER TABLE users ADD COLUMN locale TEXT NULL CHECK (locale IS NULL OR locale IN ('es', 'en'));`
-3. **Modelos (`models/tenant.go`, `models/user.go`, `models/locale.go` o helper compartido en `models/`):**
-   - Definir constantes y helpers canónicos en `models/` (ej. `LocaleES = "es"`, `LocaleEN = "en"`, `SupportedLocales() []string`, `IsSupportedLocale(string) bool`, `NormalizeLocale(string) (string, bool)`).
-   - Mapear `DefaultLocale string` (`db:"default_locale,default"`, `json:"default_locale"`) en `models.Tenant` y `Locale *string` (`db:"locale"`, `json:"locale"`) en `models.User`.
+### 3.1. Tokens Semánticos (`resources/css/app.css` + `.sdd/core/specs/FRONTEND_UI.md`)
+1. En `resources/css/app.css`: conservar intactos los tokens base `shadcn/ui` (`:root`, `.dark`, `@theme inline`) y la capa White-Label (`--primary`, `--primary-foreground`, `--accent`), y añadir la **Capa 2 de tokens semánticos operativos** desde `docs/ui-specs/krm_desk_design_system.md` (con variante legible en `.dark` y mapeo `--color-*` en `@theme inline` para Tailwind v4):
+   - Superficies/bordes/texto extra: `--surface` (`#FFFFFF`), `--border-strong` (`#CBD5E1`), `--on-surface-variant` (`#475569`), `--on-surface-subtle` (`#64748B`).
+   - Agente IA (`Sofía IA`): `--ai-container` (`#EEF2FF`), `--on-ai-container` (`#4338CA`), `--ai-border` (`#C7D2FE`).
+   - Advertencia (`AI Paused`, `<4h`, banner Reverb): `--warning-container` (`#FEF3C7`), `--on-warning-container` (`#B45309`), `--warning-border` (`#FDE68A`).
+   - Expirado (`24h expired`): `--expired-container` (`#FEF2F2`), `--on-expired-container` (`#B91C1C`), `--expired-border` (`#FECACA`).
+   - Nota interna / Handoff JEV: `--note-container` (`#FEFCE8`), `--on-note-container` (`#854D0E`), `--note-border` (`#FEF08A`).
+   - No leídos y online: `--unread-badge` (`#2563EB`), `--on-unread-badge` (`#FFFFFF`), `--emerald-dot` (`#10B981`).
+   - Micro-íconos de canales: `--channel-whatsapp` (`#16A34A`), `--channel-instagram` (`#DB2777`), `--channel-mercadolibre` (`#D97706`), `--channel-livechat` (`#475569`), `--channel-email` (`#475569`).
+2. Actualizar `.sdd/core/specs/FRONTEND_UI.md` siguiendo `.sdd/templates/core/SPEC.md` (normativo breve, sin código literal ni estado `Pending` ni `@components/*.html`):
+   - Documentar las **2 capas de tokens CSS** (Capa 1 White-Label por tenant vs. Capa 2 tokens semánticos operativos fijos).
+   - Documentar la convención de **i18n nativo tipado** en `resources/js/i18n/` (`es` por defecto, `en` soportado, determinístico desde `PageProps.locale` para SSR).
+   - Documentar el protocolo de consumo de `docs/ui-specs/conversations/<vista>/{ast.json,screen.png}` (AST como plano geométrico agnóstico traducido a `shadcn/ui` + `lucide-react` + Tailwind v4, prohibiendo copiar `code.html` o `ColorARGB` literal).
 
-### 3.2. Configuración y Resolución SSR-safe en Shared `PageProps`
-1. **`.env.example` y `config/`:**
-   - Añadir `APP_LOCALE=es` en `.env.example` y cargarlo en `config/` con validación segura (si viene vacío o no soportado, fallback a `"es"`).
-2. **Resolución determinística en middleware / shared props de Inertia:**
-   - Exponer en shared `PageProps` (en todas las vistas autenticadas y públicas/login):
-     - `locale`: string resuelto con precedencia exacta:
-       1. `user.locale` (si usuario autenticado y `user.locale` es un idioma soportado).
-       2. `tenant.default_locale` (si hay tenant activo y valor soportado).
-       3. `APP_LOCALE` (default `"es"`).
-     - `supported_locales`: `["es", "en"]`.
-   - Esta resolución en el servidor garantiza que **`npm run build:ssr`** y la hidratación en navegador rendericen exactamente el mismo idioma sin *hydration mismatch*.
+### 3.2. Primitivas `shadcn/ui` Faltantes (`resources/js/components/ui/`)
+Inspeccionar `package.json` y `components.json` para instalar únicamente las dependencias Radix faltantes compatibles con el esquema actual, y crear estas **9 primitivas** (sumándose a las 7 ya existentes: `avatar`, `badge`, `button`, `card`, `dropdown-menu`, `input`, `label`) usando `cn()` (`resources/js/lib/utils.ts`), estrictamente tipadas (sin `any`), SSR-safe y limpias ante `npm run check` (`0 errors`, `0 warnings`):
+- `popover.tsx`
+- `sheet.tsx` (con soporte `side="bottom"` para Bottom Sheets móviles)
+- `select.tsx`
+- `tabs.tsx`
+- `tooltip.tsx`
+- `separator.tsx`
+- `textarea.tsx`
+- `dialog.tsx`
+- `checkbox.tsx`
 
-### 3.3. Endpoint `POST /locale`
-- Registrar `POST /locale` bajo el middleware autenticado (`Authenticate`) en `routes/web.go`.
-- Payload aceptado: `{"locale": "es" | "en"}` (JSON o form).
-- Validación estricta contra `models.IsSupportedLocale`: si es inválido o vacío → HTTP `422` sanitizado sin mutar BD.
-- Si es válido: actualizar `users.locale` del usuario autenticado (`updated_at = date.Now(ctx)`), sin requerir ni alterar políticas RLS de tablas tenant-scoped, y retornar respuesta exitosa (`200` JSON `{"locale": "..."}` para peticiones JSON/XHR o redirect back para Inertia, alineado con el patrón existente en handlers del repo).
+### 3.3. Delta de Contratos TypeScript `000200` (`resources/js/types/`)
+Mantener intactos los campos ya presentes en disco (`TenantSummary.default_locale`, `Inbox.open_count`, `ConversationInbox.open_count`, `Message.system_event`, `Message.system_params`, `AITurnTraceChunk.item_title`) y completar de forma aditiva, **re-exportando todos los nuevos tipos públicos en `resources/js/types/index.ts`**:
+1. `resources/js/types/tenant.ts`: añadir `locale?: string;` y `supported_locales?: string[];` a `PageProps`.
+2. `resources/js/types/conversation.ts`:
+   - Añadir `AIControlState = 'ai_active' | 'ai_paused' | 'human'`, `ConversationTab = 'open' | 'unassigned' | 'mine' | 'closed'`, `ConversationWindowFilter = 'expiring' | 'expired'`, `ConversationTabCounts` (`open`, `unassigned`, `mine`, `closed`), y `AITurnTrace` alineado 1 a 1 con `docs/architecture/contracts/inertia-and-http.md`.
+   - Añadir a `Conversation`: `unread_count?: number`, `ai_paused?: boolean`, `ai_pause_reason?: string | null`, `ai_control_state?: AIControlState`.
+   - Añadir a `ConversationsPageProps`: `tab_counts?: ConversationTabCounts`, `filtered_total?: number`, `ai_turn_traces?: AITurnTrace[]`.
+   - Añadir a `ConversationFilters`: `inbox_uuids?: string[]`, `channels?: string[]`, `tab?: ConversationTab | ''`, `ai_state?: AIControlState | ''`, `window?: ConversationWindowFilter | ''`, `q?: string`.
+3. Verificar `AgentAvailability = 'online' | 'away' | 'offline'` en `resources/js/types/` (definir/re-exportar en una sola fuente de verdad sin duplicación).
 
----
+### 3.4. Módulo i18n Nativo Tipado (`resources/js/i18n/`)
+- `resources/js/i18n/es.ts`: diccionario maestro (`as const`) en español neutro LATAM.
+- `resources/js/i18n/en.ts`: diccionario inglés tipado estrictamente contra `TranslationKey = keyof typeof es` (paridad verificada por `tsc --noEmit`).
+- `resources/js/i18n/index.ts`:
+  - `SUPPORTED_LOCALES = ['es', 'en'] as const`, `SupportedLocale`, `DEFAULT_LOCALE = 'es'`.
+  - `resolveLocale(locale?: string | null): SupportedLocale` (determinístico, fallback `'es'`, sin `navigator.language`).
+  - `t(locale, key, params?)` y `createTranslator(locale)` con interpolación segura `{param}` (texto plano).
+  - `formatSystemEvent(locale, systemEvent, systemParams, fallbackBody)` cubriendo los **8 códigos ASCII exactos** del backend (`inactivity_abandoned`, `reopen_human_to_bot`, `human_takeover`, `return_to_ai`, `agent_assigned`, `jev_handoff`, `media_policy_handoff`, `ai_fallback_handoff`) con parámetros de whitelist (`agent_name`, `reason`) y fallback limpio a `fallbackBody` si el código es nulo o desconocido.
+  - `updateUserLocale(locale: SupportedLocale)` contra `POST /locale` enviando `Accept: 'application/json'`, `Content-Type: 'application/json'`, `credentials: 'same-origin'`, `readCsrfHeaders()` (`resources/js/lib/realtime.ts`) y guard `isBrowser()`, retornando el locale confirmado o propagando error tipado si `!response.ok`.
+- **Cobertura inicial de claves (`es.ts` y `en.ts`):** navegación/AppLayout, disponibilidad (`online`/`away`/`offline`), selector de idioma, los 8 `system_event`, estados reales (`open`, `abandoned`, `resolved` — sin `Pending`), modos IA (`ai_active`, `ai_paused`, `human`) y etiquetas núcleo congeladas de `/conversations` (cinta, tabs, secciones de filtros, acciones de control IA/resolver, ventana 24h, compositor `reply`/`internal_note`, encabezados del panel `(i)` y banner de reconexión Reverb).
 
-## 4. Bloque 2 — Códigos Estructurados `system_event` en Notas Internas del Sistema
-
-En lugar de acoplar PostgreSQL a textos fijos en un solo idioma, aprovechar la columna existente `messages.channel_metadata` (`JSONB`) para etiquetar las notas internas generadas automáticamente (`direction = 'internal_note'`, `sender_type = 'system'`):
-
-1. **Catálogo cerrado de códigos ASCII (`models/`):**
-   - `inactivity_abandoned` *(cierre por inactividad en `services/automation_inactivity.go`)*
-   - `reopen_human_to_bot` *(rebote automático al reabrir conversación en `jobs/process_incoming_message.go` y `handlers/conversations/actions.go`)*
-   - `human_takeover` *(toma de control humano en `handlers/conversations/control.go` y traspaso en `handlers/conversations/messages.go`)*
-   - `return_to_ai` *(retorno a agente IA en `handlers/conversations/control.go`)*
-   - `agent_assigned` *(asignación manual en `POST /conversations/{uuid}/assign`)*
-   - `jev_handoff` *(derivación a humano por Supervisor JEV en `services/ai_turn_persistence.go`)*
-   - `media_policy_handoff` *(derivación por política de media a 0 tokens / fallback visión en `services/ai_turn_persistence.go`)*
-   - `ai_fallback_handoff` *(derivación por fallo de proveedor LLM en `services/ai_turn_persistence.go`)*
-2. **Estructura en `messages.channel_metadata`:**
-   - Guardar `{"system_event": "<code>", "system_params": { ... }}` con únicamente parámetros seguros y acotados (ej. `agent_name`, `reason` ya pasado por `SanitizeAITurnLogError` y truncado; **nunca** `BIGINT`, claves, rutas ni PII extra).
-   - **Retrocompatibilidad total:** Mantener el campo `body` poblado exactamente como hasta hoy para no romper tests existentes ni clientes sin diccionario.
-3. **Proyección aditiva en `MessageProp` (`handlers/conversations/` y evento `.internal_note.created` si aplica):**
-   - Exponer en `MessageProp` (solo para notas de sistema o como campos opcionales `omitempty` / `null`):
-     - `system_event *string` (`json:"system_event,omitempty"`)
-     - `system_params map[string]string` (`json:"system_params,omitempty"`)
-   - Extraídos de forma defensiva desde `messages.channel_metadata` (sin volcar el `channel_metadata` crudo entero al frontend).
-
----
-
-## 5. Bloque 3 — Cierre de las 3 Micro-Brechas del Paso 0 (0 Migraciones Extra)
-
-*(Nota de alcance: `category` permanece en **solo lectura** heredada de `inboxes.category`; NO se crea columna ni endpoint de edición de categoría por conversación.)*
-
-### 5.1. `item_title` en `ai_turn_traces[].retrieved_chunks`
-- En `handlers/conversations/ai_turn_traces.go`:
-  - Añadir `ItemTitle string \`json:"item_title"\`` a `AITurnTraceChunkProp`.
-  - Tras cargar las trazas de la conversación (máx. 50 turnos), recolectar el conjunto único de `item_uuid` presentes en sus `retrieved_chunks` y ejecutar **1 sola consulta agrupada** (`WHERE uuid IN (...)`) sobre `knowledge_items` dentro de la misma transacción tenant RLS para resolver `item_uuid → title`.
-  - Sanitizar `title` (trim, longitud acotada ej. ≤ 160 runas, sin rutas/secretos).
-  - Si un `item_uuid` ya no existe en `knowledge_items` (ítem borrado o histórico), asignar un fallback determinístico limpio: `fmt.Sprintf("Snippet #%d", chunk.ChunkIndex+1)` (o `"Snippet"` si `chunk_index < 0`), sin exponer `BIGINT` ni fallar la carga de trazas.
-
-### 5.2. `open_count` en `inboxes` de `GET /conversations`
-- En `handlers/conversations/index.go`:
-  - Añadir `OpenCount int \`json:"open_count"\`` a `ConversationInboxProp`.
-  - Calcular los conteos con **1 sola consulta agrupada** bajo tenant RLS (`SELECT inbox_id, COUNT(*) FROM conversations WHERE status = 'open' GROUP BY inbox_id`) y mapear a cada inbox devuelto en props (default `0` si el inbox no tiene conversaciones abiertas).
-  - Mantener consistencia estricta con el aislamiento RLS del tenant actual.
-
-### 5.3. Asignación manual de agente (`POST /conversations/{uuid}/assign`)
-- Registrar `POST /conversations/{uuid}/assign` en `routes/web.go` bajo `Authenticate + TenantContextTx` con `Where("uuid", routing.UUID)`.
-- Payload: `{"agent_uuid": "<uuid>"}`.
-- Validación y seguridad multi-tenant (dentro de `WithTenantTx`):
-  - Cargar conversación por `uuid` bajo RLS (404 si no existe o pertenece a otro tenant).
-  - Validar `agent_uuid` como UUID válido y consultar `agents` bajo RLS exigiendo `kind = 'human'` AND `is_active = true`. Si no existe, pertenece a otro tenant, es `kind = 'ai'` o está inactivo → retornar HTTP `422` sanitizado sin mutar estado (para pasar a IA ya existe `POST /conversations/{uuid}/return-to-ai`).
-  - Actualizar conversación con `date.Now(ctx)`:
-    - `assigned_agent_id = targetAgent.ID`
-    - `ai_paused = true`
-    - `ai_paused_at = now` (preservar valor previo si ya estaba pausada o actualizar consistentemente)
-    - `ai_pause_reason = 'human_takeover'` **solo si** estaba vacío/nulo (no pisar razones previas como `jev_handoff`).
-    - `unread_count = 0`
-  - Crear `internal_note` del sistema con `channel_metadata`: `system_event = "agent_assigned"`, `system_params = {"agent_name": targetAgent.DisplayName}`.
-- **Post-COMMIT (vía `ws.Broadcaster`):** emitir `.conversation.assigned`, `.conversation.updated` (con `unread_count` y campos actualizados) e `.internal_note.created`.
-
-### 5.4. Disponibilidad interactiva en Navbar (`POST /presence/availability`)
-- Inspeccionar `handlers/presence/presence.go` y `routes/web.go`.
-- Registrar `POST /presence/availability` bajo `Authenticate + TenantContextTx`.
-- Payload: `{"availability": "online" | "away" | "offline"}` (valores canónicos del modelo; cualquier otro valor → HTTP `422` sanitizado).
-- Dentro de `WithTenantTx`:
-  - Actualizar `tenant_memberships.availability` (y `last_active_at = date.Now(ctx)` cuando sea `"online"` o `"away"`) para el usuario autenticado en el tenant actual.
-- **Post-COMMIT (vía `ws.Broadcaster`):** emitir `.availability.updated` si el estado cambió (reutilizando exactamente el contrato de evento existente).
-- **Protección crítica en `POST /presence/heartbeat`:**
-  - Verificar y ajustar `Heartbeat` para que cuando el usuario ya eligió explícitamente `availability = 'away'`, el heartbeat periódico actualice `last_active_at = date.Now(ctx)` **sin sobrescribir `away` de vuelta a `online`** (solo promueve `offline → online` o conserva `online`/`away`). Cubrir este invariante con un test dedicado.
+### 3.5. Cliente de Disponibilidad (`resources/js/lib/presence.ts`)
+- Mantener intactos `startPresenceHeartbeat`, `stopPresenceHeartbeat`, `sendPresenceHeartbeat` y `sendPresenceDisconnect`.
+- Re-exportar `AgentAvailability` (desde `@/types`) y exportar `updatePresenceAvailability(availability: AgentAvailability)` enviando `POST /presence/availability` con JSON `{ availability }`, `Accept: 'application/json'`, `Content-Type: 'application/json'`, `credentials: 'same-origin'`, `readCsrfHeaders()`, `X-Socket-ID` (vía `getRealtimeSocketId()` si está disponible) y guard SSR `isBrowser()`.
 
 ---
 
-## 6. Bloque 4 — Validación UI Aditiva (`run_ui: true`, cero Playwright)
-
-1. **Cero cambios en producción bajo `resources/js/**`:**
-   - No modificar `AppLayout.tsx`, `Conversations/Index.tsx`, `Inboxes/Index.tsx`, `lib/realtime.ts` ni crear `resources/js/i18n/` todavía (eso pertenece a **Sprint 2B-2B**).
-2. **Pruebas UI en `vitest` + `jsdom`:**
-   - Verificar que `Conversations/Index.tsx` e `Inboxes/Index.tsx` renderizan limpiamente con los nuevos props aditivos (`locale`, `supported_locales`, `inboxes[].open_count`, `ai_turn_traces[].retrieved_chunks[].item_title`, `messages[].system_event`, `messages[].system_params`).
-   - Confirmar `npm run check` (`vp check`) en **`exit 0` (`0 errors`, `0 warnings`)** y `npx vitest run` en `exit 0` sin errores de consola.
-
----
-
-## 7. Criterios de Aceptación Binarios (Definition of Done)
-
-### 7.1. Gate Automático (Pasa / Falla)
-1. **Migración `000200` y localización backend:**
-   - [ ] `make migrate` aplica `000200` limpiamente sobre `000190` y en BD nueva; **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY`, **0 FKs simples indebidas**, **0 `SECURITY DEFINER`**.
-   - [ ] `APP_LOCALE=es` documentado en `.env.example`; shared `PageProps` expone `locale` y `supported_locales` respetando estrictamente la precedencia `user.locale → tenant.default_locale → APP_LOCALE ('es')` tanto en respuestas autenticadas como SSR.
-   - [ ] `POST /locale` persiste `'es'` o `'en'` en `users.locale` y rechaza valores inválidos con HTTP `422`.
-2. **Códigos `system_event` en notas de sistema:**
-   - [ ] Todas las notas internas del sistema (`inactivity_abandoned`, `reopen_human_to_bot`, `human_takeover`, `return_to_ai`, `agent_assigned`, `jev_handoff`, `media_policy_handoff`, `ai_fallback_handoff`) persisten `system_event` y `system_params` sanitizados en `messages.channel_metadata` preservando `body`.
-   - [ ] `GET /conversations/{uuid}` proyecta `system_event` y `system_params` de forma segura en `MessageProp` sin exponer `BIGINT`, secretos ni `channel_metadata` crudo.
-3. **Cierre de las 3 micro-brechas del Paso 0:**
-   - [ ] `ai_turn_traces[].retrieved_chunks` incluye `item_title` resuelto en una sola consulta agrupada bajo RLS (con fallback determinístico si el ítem fue eliminado) y verificado contra aislamiento `KOIOSOFT` ↔ `DEMO Tenant`.
-   - [ ] `inboxes` en `GET /conversations` incluye `open_count` exacto por inbox bajo RLS (`0` cuando no hay abiertas).
-   - [ ] `POST /conversations/{uuid}/assign` reasigna a un agente `kind = 'human'` activo del mismo tenant, pausa IA preservando `ai_pause_reason` previo, resetea `unread_count = 0`, crea nota con `system_event = "agent_assigned"`, emite post-COMMIT vía `ws.Broadcaster` y rechaza agentes de otro tenant, inactivos o `kind = 'ai'` con `422`/`404`.
-   - [ ] `POST /presence/availability` actualiza `online` / `away` / `offline`, emite `.availability.updated` vía `ws.Broadcaster` post-COMMIT, rechaza valores inválidos con `422`, y `POST /presence/heartbeat` **no** sobrescribe `away` a `online`.
-4. **Invariantes y UI (`run_ui: true`, cero Playwright):**
-   - [ ] `git grep -n 'ws.Publish' -- '*.go' ':!ws/*' ':!*_test.go'` → **0 resultados**.
-   - [ ] `git diff --name-only -- resources/js/` confirma **0 cambios en archivos de producción** bajo `resources/js/**`.
-   - [ ] `run_ui: true` en `.sdd/plans/FEATURE.md`; pruebas UI ejecutadas únicamente en **`npx vitest run` (`jsdom`)**.
-5. **Suites completas:**
-   - [ ] `go build ./...`, `go vet ./...`, `make test` → **`exit 0`**, 0 FAIL, 0 SKIP.
-   - [ ] `env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DB_TEST_URL" go test -count=1 ./...` → **`exit 0`**, 0 FAIL, 0 SKIP.
-   - [ ] `DATABASE_URL="$DB_TEST_URL" go test -race ./ws/... ./services/... ./jobs/... ./handlers/...` → **`exit 0`**.
-   - [ ] `npm run types:check`, `npm run check` (`0 errors`, `0 warnings`), `npm run build`, `npm run build:ssr`, `npx vitest run` → **`exit 0`**.
-
-### 7.2. Handoff Local al Cierre
-1. Variable `APP_LOCALE=es` añadida a `.env.example` y migración `000200` aplicada en `krm_desk` vía `make migrate`.
-2. Resumen exacto de contratos listos para **Sprint 2B-2B (`PR-7`)**:
-   - Shared `PageProps`: `locale`, `supported_locales`, `membership.availability`.
-   - Endpoints: `POST /locale`, `POST /presence/availability`, `POST /conversations/{uuid}/assign`.
-   - Props aditivos: `inboxes[].open_count`, `ai_turn_traces[].retrieved_chunks[].item_title`, `messages[].system_event`, `messages[].system_params`.
-3. Salida de los comandos de verificación del punto 7.1.5.
+## 4. Criterios de Aceptación Binarios (DoD — Ola 1)
+- [ ] `resources/css/app.css` define y expone en `@theme inline` todos los tokens semánticos de Capa 2 (con variante `.dark`) sin alterar `--primary`, `--primary-foreground` ni `--accent` de `brand.ts`.
+- [ ] `.sdd/core/specs/FRONTEND_UI.md` documenta las 2 capas de tokens, `resources/js/i18n/` y el protocolo de consumo de `docs/ui-specs/conversations/*/ast.json` siguiendo `.sdd/templates/core/SPEC.md`.
+- [ ] Existen y compilan en `resources/js/components/ui/`: `popover.tsx`, `sheet.tsx`, `select.tsx`, `tabs.tsx`, `tooltip.tsx`, `separator.tsx`, `textarea.tsx`, `dialog.tsx` y `checkbox.tsx`.
+- [ ] `resources/js/types/tenant.ts`, `resources/js/types/conversation.ts` y `resources/js/types/index.ts` completan y re-exportan el contrato `000200` sin romper campos existentes ni `npm run types:check`.
+- [ ] `resources/js/i18n/{es,en,index}.ts` garantiza paridad de claves en compilación, cubre los 8 `system_event` exactos (`agent_name`, `reason`), resuelve `locale` de forma SSR-safe y soporta `updateUserLocale` (`POST /locale` con `Accept: application/json`).
+- [ ] `resources/js/lib/presence.ts` exporta `updatePresenceAvailability` (`POST /presence/availability`) con guard SSR `isBrowser()`.
+- [ ] `git diff --name-only` confirma **0 cambios en `*.go`** y **0 cambios visuales** en `Conversations/Index.tsx`, `Inboxes/Index.tsx` y `AppLayout.tsx`.
+- [ ] Nuevos tests en Vitest (`jsdom`) cubren: `i18n` (paridad `es`/`en`, interpolación, los 8 `system_event` + fallback, `POST /locale` + guard SSR), `updatePresenceAvailability` (`POST /presence/availability` + headers CSRF/Socket + guard SSR) y `Index.additive-props.test.tsx` ampliado con los tipos reales de `@/types` (`locale`, `supported_locales`, `tab_counts`, `filtered_total`, `ai_turn_traces`, `unread_count`, `ai_control_state`, sin aserciones tautológicas ni interfaces locales duplicadas).
+- [ ] Todos los gates CLI pasan en **`exit 0`**: `npm run types:check`, `npm run check` (`0 errors`, `0 warnings`), `npm run build`, `npm run build:ssr`, `npx vitest run`.
 
 ---
 
-## 8. Fuera de Alcance (NO implementar en este Micro-Ciclo)
-- **Sprint 2B-2B (`PR-7`, siguiente ciclo):** Diccionarios `resources/js/i18n/` (`es.ts` + `en.ts` + helper `t()`), selector visual de idioma/disponibilidad en `AppLayout`, y refactor modular de `Conversations/Index.tsx` según las 7 capturas de Stitch.
-- **Categoría editable por conversación:** Descartada (se muestra en solo lectura desde `inboxes.category`).
-- **Traductor backend de validadores del framework:** Fuera de alcance v1.
-- **Playwright / Cypress / Puppeteer:** Prohibidos.
+## 5. Fuera de Alcance de Ola 1
+- Extracción *Strangler Fig* de hooks y `router.reload` ampliado → **Ola 2 (`2B-2B.2`)**.
+- Nuevo `AppLayout`, cinta de inboxes, toolbar y `ThreadList`/`ThreadRow` → **Ola 3A (`2B-2B.3A`)**.
+- Sidebar/Bottom Sheet de filtros → **Ola 3B (`2B-2B.3B`)**.
+- Nuevo `<ConversationDetail/>`, panel `(i)` y retiro del monolito/cards de prueba → **Ola 4 (`2B-2B.4`)**.
+- Actualización de `docs/architecture/frontend/` → cierre post-Ola 4.
