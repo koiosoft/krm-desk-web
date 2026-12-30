@@ -17,7 +17,7 @@ subagents:
     name: base.sdd-worker
     model_options:
       - name: "default"
-        model: "flash"
+        model: "inherit"
         harness: "agy"
         priority: 1
         thinking: "off"
@@ -31,7 +31,7 @@ subagents:
     name: base.sdd-ui-worker
     model_options:
       - name: "default"
-        model: "flash"
+        model: "inherit"
         harness: "agy"
         priority: 1
         thinking: "off"
@@ -73,7 +73,7 @@ subagents:
     name: base.test-writer
     model_options:
       - name: "default"
-        model: "flash"
+        model: "inherit"
         harness: "agy"
         priority: 1
         thinking: "off"
