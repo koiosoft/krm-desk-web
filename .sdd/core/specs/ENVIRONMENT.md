@@ -7,9 +7,10 @@
   - `DB_TEST_URL` — superuser URL used solely by `make test` / `laraveltest.RefreshDatabase` to create ephemeral test databases (`krm_desk_test_N`).
 - Runtime code **MUST NOT** rely on `DB_MIGRATE_URL` or `DB_TEST_URL`. RLS tests drop privileges (e.g., `SET LOCAL ROLE krm_app`).
 
-## 2. Backing Services
+## 2. Backing Services & Locale
 - Sessions, caching, and queues default to Redis (`SESSION_DRIVER=redis`, `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`).
 - Storage defaults to local disk (`FILESYSTEM_DISK=local`, `MEDIA_DISK=local`, `MAX_ATTACHMENT_BYTES=16777216`).
+- Application locale default: `APP_LOCALE=es` (validated against supported locales; invalid, empty, or absent values fall back safely to `es`).
 
 ## 3. Realtime, WhatsApp & Security Keys
 - Reverb variables: `BROADCAST_CONNECTION=reverb`, `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`, `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME`, and matching `VITE_REVERB_*` keys.

@@ -1,7 +1,7 @@
 # Database & RLS Readiness
 
 ## 1. Purpose
-Define the normative database role separation and Row-Level Security (RLS) invariants for KRM-Desk as implemented through migration `2024_01_01_000190_add_conversation_unread_count_and_automation_indexes`.
+Define the normative database role separation and Row-Level Security (RLS) invariants for KRM-Desk as implemented through migration `2024_01_01_000200_add_locale_preferences` (purely additive on `tenants` and `users`; **30 tables**, **19/19 tenant-scoped with `ENABLE + FORCE RLS`**, and **28 composite FKs** unchanged).
 
 ## 2. Role Separation Invariants
 - **Runtime least privilege (`krm_app`):** `rolsuper = f`, `rolcreatedb = f`, `rolcreaterole = f`, `rolbypassrls = f`, `has_schema_privilege('krm_app', 'public', 'CREATE') = f`.

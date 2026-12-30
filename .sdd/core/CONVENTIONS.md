@@ -54,3 +54,8 @@ Implementation and review tasks **MUST** consult the verified skill folders unde
 - Frontend code **MUST** pass `npm run types:check`, `npm run check` (`vp check`, 0 errors / 0 warnings), and builds.
 - **UI tests (`run_ui: true`)** run exclusively via `npx vitest run` (`jsdom`). Playwright, Cypress, and Puppeteer are forbidden.
 - **SDD Closure Discipline:** Never mark artifacts as `Completed` or approve ACKs with an empty `## Justification`. Every closure **MUST** include real CLI execution evidence (exit codes and test counts).
+
+## 10. Domain Invariants (Localization, Pause Audit & Presence)
+- **Language-agnostic backend:** System-generated internal notes persist closed ASCII event codes (`system_event`) and bounded parameters under a sanitized whitelist (`system_params`), while retaining `body` for backwards compatibility.
+- **Unified AI pause audit:** Human intervention paths (`TakeControl`, `Assign`, `StoreMessage`) preserve the original pause cause and timestamp (`ai_paused_at`, `ai_pause_reason`) when already set, avoiding overwriting the root cause of a handoff.
+- **BD ↔ Redis presence consistency:** The periodic heartbeat preserves manual `away` status across all branches (including Redis cache-miss), promoting only from `offline`.

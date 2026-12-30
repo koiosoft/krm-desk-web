@@ -1,6 +1,6 @@
-# Notas de ERD, RLS, Roles e Invariantes (migración `000190`)
+# Notas de ERD, RLS, Roles e Invariantes (migración `000200`)
 
-> **Última actualización:** 2026-12-30 (post-Sprint 2B-2A). Verificado con `psql "$DB_MIGRATE_URL"` sobre `krm_desk`.
+> **Última actualización:** 2026-12-30 (cierre `FEATURE-2026-12-30-120419`). Verificado con `psql "$DB_MIGRATE_URL"` sobre `krm_desk`.
 
 ## 1. Tablas con `ENABLE + FORCE ROW LEVEL SECURITY` (19/19)
 - **4 políticas explícitas** (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) en 18 tablas:

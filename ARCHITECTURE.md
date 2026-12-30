@@ -1,9 +1,9 @@
 # KRM-Desk — Arquitectura y Estado Actual
 
-> **Última actualización:** 2026-12-30 (post-Sprint 2B-2A)
+> **Última actualización:** 2026-12-30 (cierre `FEATURE-2026-12-30-120419` / migración `000200`)
 > **Raíz documental:** `web-platform/` (alineada con `docs/qa/`, `docs/architecture/erd/` y `.sdd/inputs/FOLLOW_UP.md`).
 > **Nota:** `docs/architecture/erd/schema/` es salida autogenerada por `tbls` (`schema.json` / `schema.svg`) y no debe editarse a mano (`tbls` no instalado en este entorno; regenerar cuando esté disponible).
-> **Fuente de verdad:** código real, migraciones Go/SQL hasta `000190`, `psql` sobre `krm_desk`, `go run . route:list` y `go list ./...`.
+> **Fuente de verdad:** código real, migraciones Go/SQL hasta `000200`, `psql` sobre `krm_desk`, `go run . route:list` y `go list ./...`.
 
 ---
 
@@ -47,9 +47,10 @@ Estados permitidos: `[IMPLEMENTED]`, `[IN_PROGRESS]`, `[PLANNED]`.
 | Multi-tenant y RLS (`middleware`, `services/tenant_context.go`) | `[IMPLEMENTED]` | `WithUserTx`, `WithTenantTx`, `WithTenantOnlyTx` |
 | Tenant switcher (`handlers/tenant_switch`) | `[IMPLEMENTED]` | Cambio de workspace activo |
 | Inboxes (`handlers/inboxes`, `inbox/config.go`) | `[IMPLEMENTED]` | CRUD, toggle, rotate secret |
-| Conversaciones y mensajes (`handlers/conversations`, `conversation/`) | `[IMPLEMENTED]` | Listado paginado, detalle, envío, cambio de estado, typing |
+| Conversaciones y mensajes (`handlers/conversations`, `conversation/`) | `[IMPLEMENTED]` | Listado paginado, detalle, envío, cambio de estado, typing, `POST /conversations/{uuid}/assign`, `system_event` / `system_params` en notas de sistema, `open_count` en inboxes, `item_title` en trazas RAG |
+| Localización SSR-safe (`config/locale.go`, `models/locale.go`, `handlers/locale`) | `[IMPLEMENTED]` | Base backend `APP_LOCALE` (default `es`), resolución 3 niveles (`user` → `tenant` → `app`), props compartidas Inertia `locale` / `supported_locales`, `POST /locale` |
 | Adjuntos (`handlers/attachment`, `services/local_media_storage.go`, `services/attachment_validation.go`) | `[IMPLEMENTED]` | Almacenamiento local; `s3` permitido por CHECK en BD pero sin driver |
-| Presencia (`handlers/presence`, `ws/presence.go`, `jobs/check_agent_offline.go`) | `[IMPLEMENTED]` | Heartbeat, disconnect y job offline |
+| Presencia (`handlers/presence`, `ws/presence.go`, `jobs/check_agent_offline.go`) | `[IMPLEMENTED]` | Heartbeat (preserva `away` en BD y Redis), `POST /presence/availability`, disconnect y job offline |
 | Webhooks (`handlers/webhook`, `routes/webhooks.go`) | `[IMPLEMENTED]` | Verificación GET y recepción POST sin sesión/CSRF |
 | Reverb / Broadcasting (`ws/authorization.go`, `ws/broadcast.go`, `ws/broadcaster.go`, `routes/channels.go`) | `[IMPLEMENTED]` | Puerto tipado `ws.Broadcaster` (`ReverbBroadcaster` / `RecordingBroadcaster`); canales privados `tenant.{tenant_uuid}.inboxes` y `tenant.{tenant_uuid}.conversation.{conversation_uuid}` |
 | Canal Email (`inbox/email.go`) | `[IMPLEMENTED]` | Driver/configuración implementada |
@@ -95,6 +96,7 @@ Ciclos registrados en `.sdd/logs/development-cycles/`:
 - `FEATURE-2026-12-24-121504` — Props de conversaciones acotadas por tenant en `handlers/conversations/index.go`, consumo en `Conversations/Index.tsx` y reubicación de tipos de eventos Reverb en sus módulos de dominio.
 - `FEATURE-2026-12-24-191247` — Mensajería externa, `attachments`, `webhook_tenants` y `webhook_endpoints`.
 - `FEATURE-2026-12-25-134150` — Integración WhatsApp Cloud API y limpieza post-cierre.
+- `FEATURE-2026-12-30-120419` — Micro-ciclo PRE-2B-2B (`23/23` tareas): localización SSR-safe (`000200`), catálogo cerrado `system_event`, `item_title` en trazas RAG, `open_count` en inboxes, asignación manual (`POST /conversations/{uuid}/assign`) y disponibilidad explícita (`POST /presence/availability`).
 
 Estado de pendientes conocidos (`.sdd/inputs/FOLLOW_UP.md`):
 - **0 ítems abiertos.** `E6` (recuperación de mensajes salientes atascados en `processing`) quedó resuelto en Sprint 2B-2A (`FEATURE-2026-12-29-200612`) junto con el scheduler de `automation` y el reconciliador post-COMMIT de `ai_turn_logs`.
