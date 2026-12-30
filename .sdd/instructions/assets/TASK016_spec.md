@@ -1,4 +1,5 @@
 ## Specification: TASK016
-Replace warning-producing unbound method references in resources/js/pages/Conversations/Index.pagination-errors.test.tsx with typed spy variables or arrow wrappers, resolving the existing typescript(unbound-method) warnings without disabling lint rules.
-Replace unsafe implicit object-to-string conversions in resources/js/pages/Conversations/Index.pagination-errors.test.tsx with explicit string narrowing, resolving typescript(no-base-to-string) warnings without weakening assertions.
-Restrict this remediation to resources/js/pages/Conversations/Index.pagination-errors.test.tsx; preserve every test and its assertion strength, and do not modify production resources/js/** files or linter configuration.
+Add AITurnTraceProp and its projection in handlers/conversations/ai_turn_traces.go instead of serializing models.AITurnLog.MarshalJSON(); query the latest 50 tenant-scoped conversation turns using LEFT JOIN messages for trigger/response UUIDs and LEFT JOIN agents for agent_name.
+Expose only uuid, trigger_message_uuid, response_message_uuid, agent_name, outcome, jev_verdict, reason, retrieval_mode, retrieved_chunks, retry_count, total_tokens, total_latency_ms, and created_at in handlers/conversations/ai_turn_traces.go.
+Project retrieved_chunks in handlers/conversations/ai_turn_traces.go to item_uuid, collection_uuid, chunk_index, source, and score; sanitize free-text/source fields and omit internal identifiers, raw vectors, private disk paths, secrets, and unsanitized errors.
+Wire ai_turn_traces into handlers/conversations/index.go only when selectedUUID != "" through the Show/renderIndex detail path; omit the key entirely from Index responses.

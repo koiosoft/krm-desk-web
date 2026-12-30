@@ -1,3 +1,3 @@
 ## Specification: TASK010
-Replace direct ws publisher calls in handlers/conversations/store.go with matching methods on the injectable conversation-handler broadcaster.
-Preserve the existing conversation creation transaction, post-COMMIT publication, HTTP/Inertia contract, and broadcast failure handling in handlers/conversations/store.go.
+Add CloseAbandonedConversationsJob, RecoverStuckOutboundMessagesJob, and ReconcileMissedAITurnsJob to var All = []any{...} in jobs/jobs.go without removing existing registrations.
+Add schedule registrations in commands/schedule.go using EveryTenMinutes() for CloseAbandonedConversationsJob and EveryMinute() for both RecoverStuckOutboundMessagesJob and ReconcileMissedAITurnsJob; follow go.laravel.com v0.4.0 scheduling conventions.

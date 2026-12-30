@@ -1,6 +1,6 @@
 ## Specification: TASK015
-Replace duplicated channel support and capability checks in handlers/inboxes/update.go with model-owned helpers, preserving existing update and safe configuration behavior.
-Keep webhook_url restricted to whatsapp in handlers/inboxes/update.go and retain the existing has_secret boolean, soft-delete deleted_at contract, and unsupported-channel behavior without exposing secrets.
-Keep handlers/inboxes/update.go dependent on models/ for canonical metadata without introducing import cycles or changing the /inboxes HTTP/Inertia contract.
-
-Precedence: Requires TASK012 (canonical channel definitions in models/inbox.go) to be completed first.
+Extend ConversationProp and conversationRow in handlers/conversations/index.go to expose unread_count, ai_paused, ai_pause_reason, and ai_control_state using snake_case and the shared human/paused/active classification.
+Replace the existing list-scope filtering in handlers/conversations/index.go with the shared combined-filter contract for both Index and Show through renderIndex, without removing existing pagination or props.
+Add tab_counts in handlers/conversations/index.go using one COUNT(*) FILTER (WHERE ...) aggregate query over the base scope containing tenant_id, inbox_uuids, channels, category, ai_state, window, and q, explicitly excluding the selected tab.
+Add filtered_total in handlers/conversations/index.go as an alias of pagination.total after all filters, including tab; preserve tab_counts keys open, unassigned, mine, and closed.
+Keep every additive prop in handlers/conversations/index.go free of BIGINT IDs, agent/user/profile identifiers, credentials, encrypted configuration, raw vectors, private disk paths, and unsanitized errors; make no production edits under resources/js/**.

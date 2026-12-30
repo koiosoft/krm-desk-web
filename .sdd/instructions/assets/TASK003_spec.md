@@ -1,3 +1,4 @@
 ## Specification: TASK003
-Add an internal injectable ws.Broadcaster resolver in jobs/broadcaster.go, replacing direct reliance on package publishers with synchronized resolution and a safe ReverbBroadcaster fallback.
-Protect override reads and writes in jobs/broadcaster.go with sync.RWMutex or atomic.Pointer; provide the internal state access needed for the existing jobs/export_test.go With* restore-closure pattern without holding synchronization locks during publisher execution.
+Add UnreadCount to the conversation model and safeConversation serialization in models/conversation.go, changing the safe JSON contract to include unread_count without exposing internal BIGINT identifiers or secrets.
+Extend the applicable message-received and conversation-updated payloads in conversation/events.go to include unread_count; require emitters to supply the persisted post-COMMIT value rather than a pre-update snapshot.
+Preserve snake_case and existing additive event compatibility in models/conversation.go and conversation/events.go; do not expose id, agent_id, user_id, default_ai_agent_id, ai_profile_id, encrypted configuration, credentials, raw vectors, private disk paths, or unsanitized last_error.

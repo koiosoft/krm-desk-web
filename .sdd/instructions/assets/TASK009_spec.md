@@ -1,4 +1,6 @@
 ## Specification: TASK009
-Replace direct ws publisher calls in handlers/conversations/actions.go and handlers/conversations/messages.go with matching methods on the injectable conversation-handler broadcaster.
-Preserve existing HTTP/Inertia responses, event channels, event names, snake_case payloads, and explicit broadcast error handling in handlers/conversations/actions.go and handlers/conversations/messages.go.
-Keep transactional emissions strictly post-COMMIT in handlers/conversations/actions.go and handlers/conversations/messages.go; retain ephemeral typing behavior wherever used.
+Add services/ai_turn_reconciler.go and jobs/reconcile_missed_ai_turns_job.go to enumerate active webhook tenants and select eligible inbound messages through WithTenantOnlyTx using date.Now(ctx), AI_RECONCILE_WINDOW_MINUTES=15, and AI_RECONCILE_GRACE_SECONDS=120.
+Use NOT EXISTS against ai_turn_logs for the same tenant_id and trigger_message_id in services/ai_turn_reconciler.go; exclude every message already witnessed by any outcome, including error, skipped_preturn, and discarded_race.
+Exclude pending attachments governed by media_policy = 'analyze_with_ai' in services/ai_turn_reconciler.go so reconciliation does not race ProcessAITurnJob's two-minute attachment wait or the existing coalescing behavior.
+Invoke DispatchAITurn strictly after a successful tenant transaction commit in jobs/reconcile_missed_ai_turns_job.go, retaining tenant context and propagating dispatch errors explicitly; implement repeated-run and concurrent-run deduplication through the confirmed existing dispatch contract rather than creating outbox_events.
+Restrict services/ai_turn_reconciler.go to recovery of missing post-COMMIT dispatches; do not retry completed or logged failed turns, create a new table, mutate the append-only witness into a retry queue, or bypass FORCE RLS.

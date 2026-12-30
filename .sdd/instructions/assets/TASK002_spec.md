@@ -1,6 +1,4 @@
 ## Specification: TASK002
-Add RecordingBroadcaster and NewRecordingBroadcaster() in ws/recording_broadcaster.go, replacing the absence of an offline test double with an implementation of all ten Broadcaster methods and var _ Broadcaster = (*RecordingBroadcaster)(nil).
-Protect recorder state in ws/recording_broadcaster.go with sync.Mutex, including event writes, Events() reads, and error-injection state, so concurrent callers and assertions are race-free.
-Expose recorded events through Events() in ws/recording_broadcaster.go with enough information to verify the exact channel, event name, and snake_case payload without a laraveltest client or live Reverb connection.
-Add optional controlled global and per-call error injection in ws/recording_broadcaster.go so callers can exercise broadcast failure handling without changing the production transport.
-Return snapshots from the recording API in ws/recording_broadcaster.go without exposing mutable internal recorder state; retain broadcasttest.Fake as the existing HTTP/integration test tool rather than replacing it.
+Add LoadAutomation() in config/automation.go and matching entries in .env.example, changing absent automation settings to AUTOMATION_ABANDONED_AFTER_HOURS=24, OUTBOUND_PROCESSING_TIMEOUT_MINUTES=5, OUTBOUND_MAX_RECOVERY_ATTEMPTS=3, AI_RECONCILE_WINDOW_MINUTES=15, and AI_RECONCILE_GRACE_SECONDS=120.
+Add fail-fast validation in config/automation.go requiring strictly positive inactivity hours, processing timeout minutes, reconciliation window minutes, and reconciliation grace seconds, and OUTBOUND_MAX_RECOVERY_ATTEMPTS >= 1.
+Define OUTBOUND_MAX_RECOVERY_ATTEMPTS in config/automation.go as the cap on total SendOutgoingMessageJob claims, not merely recovery cycles; retain the 120-second reconciliation grace aligned with aiAttachmentWaitRetryFor = 2 * time.Minute and the existing coalescing behavior.

@@ -1,4 +1,3 @@
 ## Specification: TASK005
-Replace direct ws publishing in publishMessageReceived in jobs/process_incoming_message.go, identified near line 826, with the injectable job broadcaster's PublishMessageReceived method without changing the wrapper's contract.
-Replace direct ws publishing in publishAttachmentUpdated in jobs/download_whatsapp_media.go, identified near line 557, with the injectable job broadcaster's PublishAttachmentUpdated method without changing the wrapper's contract.
-Preserve strictly post-COMMIT emission, exact event payloads, and existing failure handling in jobs/process_incoming_message.go and jobs/download_whatsapp_media.go; do not refactor the inbound transactional application flow or modify WhatsApp protocol literals.
+Change SimulateInbound in its existing defining Go file, whose path must be identified, from leaving unread_count unchanged to unread_count = unread_count + 1 atomically inside its ingest transaction.
+Change SimulateInbound's event construction in that same file to use the persisted post-COMMIT unread_count for .message.received and .conversation.updated, with all ws.Broadcaster calls occurring after a successful commit.

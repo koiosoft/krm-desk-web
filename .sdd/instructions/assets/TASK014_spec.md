@@ -1,6 +1,7 @@
 ## Specification: TASK014
-Replace duplicated supported-channel lists and capability literal checks in handlers/inboxes/index.go and handlers/inboxes/store.go with model-owned channel helpers.
-Preserve existing /inboxes HTTP/Inertia contracts in handlers/inboxes/index.go and handlers/inboxes/store.go: expose webhook_url only for whatsapp, retain has_secret as a boolean, preserve deleted_at, and never expose encrypted configuration or secrets.
-Preserve unsupported-channel validation behavior in handlers/inboxes/store.go while sourcing channel support from models/ rather than introducing a reverse dependency through inbox/.
-
-Precedence: Requires TASK012 (canonical channel definitions in models/inbox.go) to be completed first.
+Add filter parsing and reusable predicates in handlers/conversations/filters.go for inbox_uuids as a list or CSV of valid tenant inbox UUIDs, channels validated through models.IsSupportedInboxChannel, tab, ai_state, window, category, and q.
+Implement tab predicates in handlers/conversations/filters.go: open means status = 'open'; unassigned means open AND (assigned_agent_id IS NULL OR (ai_paused = true AND COALESCE(a.kind, '') <> 'human')); mine means open assigned to the current user's human agent; closed means status IN ('abandoned', 'resolved').
+Make the effective agent join in handlers/conversations/filters.go treat inactive or deleted human agents as non-human for the unassigned predicate so pending JEV handoffs remain visible.
+Implement AI-control classification in handlers/conversations/filters.go with precedence human for assigned_agent.kind = 'human', then ai_paused when paused, otherwise ai_active, including unassigned conversations; use the same classification for filtering and exposed ai_control_state.
+Add ConversationWindowExpiringThreshold = 4 * time.Hour in handlers/conversations/filters.go; define expiring as an active messaging window with at most four hours left and expired as messaging_window_expires_at <= date.Now(ctx).
+Implement category filtering and sanitized ILIKE search in handlers/conversations/filters.go over contacts.name, contacts.email, contacts.phone, and conversations.subject only; escape literal percent and underscore characters and exclude messages.body.

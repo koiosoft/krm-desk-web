@@ -1,6 +1,4 @@
 ## Specification: TASK013
-Replace duplicated supported-channel lists and declarative capability checks in inbox/channel_driver.go with models.SupportedInboxChannels, models.IsSupportedInboxChannel, and the relevant model-owned capability helpers.
-Preserve driver selection and inbox.ErrUnknownChannel behavior in inbox/channel_driver.go, including HTTP 422 semantics for unsupported channels.
-Retain the existing inbox-to-models dependency direction in inbox/channel_driver.go and leave protocol literals such as messaging_product: "whatsapp" in inbox/whatsapp.go untouched; do not implement Meta or MercadoLibre drivers.
-
-Precedence: Requires TASK012 (canonical channel definitions in models/inbox.go) to be completed first.
+Change StoreMessage in its existing defining Go file, whose path must be identified, to reset unread_count = 0 for human outbound messages while leaving internal_note behavior unchanged and preserving existing validation and authorization errors.
+Add takeover handling in that same StoreMessage file when the conversation is AI-assigned, unassigned, or paused without a human assignment: set assigned_agent_id = humanAgent.ID and ai_paused = true, using ai_pause_reason = 'human_takeover' when the reason is unset.
+Publish takeover .conversation.assigned and .conversation.updated events through ws.Broadcaster strictly after commit in that same file; use UpdatedFields exactly ["ai_paused", "ai_paused_at", "ai_pause_reason", "assigned_agent_id", "unread_count", "last_message_at"] and supply the persisted unread_count.

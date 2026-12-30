@@ -8,152 +8,177 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Introduce an injectable realtime broadcaster port, centralize inbox channel capabilities, and restore warning-free frontend checks while preserving event contracts, post-commit behavior, and existing UI behavior.
+Complete tenant-isolated inbox automation and recovery, unread tracking, human/AI control endpoints, and additive Inertia/Reverb contracts without production frontend changes.
 
 ## Key Artifacts (to focus on)
-- **Files**: ws/broadcast.go, ws/broadcaster.go, ws/recording_broadcaster.go, ws/broadcast_test.go, ws/recording_broadcaster_test.go, jobs/broadcaster.go, jobs/export_test.go, jobs/check_agent_offline.go, jobs/download_whatsapp_media.go, jobs/process_ai_turn_job.go, jobs/process_incoming_message.go, jobs/process_whatsapp_status.go, jobs/send_outgoing_message.go, jobs/broadcaster_test.go, handlers/conversations/broadcaster.go, handlers/conversations/actions.go, handlers/conversations/messages.go, handlers/conversations/store.go, handlers/conversations/broadcaster_test.go, handlers/presence/broadcaster.go, handlers/presence/presence.go, handlers/presence/broadcaster_test.go, models/inbox.go, models/inbox_channel_capabilities_test.go, inbox/channel_driver.go, inbox/channel_driver_test.go, handlers/inboxes/index.go, handlers/inboxes/store.go, handlers/inboxes/update.go, tests/feature/inboxes_test.go, tests/feature/ai_rls_test.go, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Inboxes/Index.hardening-regression.test.tsx, resources/js/lib/realtime.test.ts
-- **Classes/Interfaces**: ws.Broadcaster, ws.ReverbBroadcaster, ws.RecordingBroadcaster, services.AITurnPostCommitDispatchers
-- **Configuration**: (none)
+- **Files**: database/migrations/2024_01_01_000190_add_conversation_unread_count_and_automation_indexes.go, database/migrations/migrations.go, models/conversation.go, conversation/events.go, config/automation.go, .env.example, jobs/process_incoming_message.go, services/automation_inactivity.go, jobs/close_abandoned_conversations_job.go, services/outbound_recovery.go, jobs/recover_stuck_outbound_messages_job.go, services/ai_turn_reconciler.go, jobs/reconcile_missed_ai_turns_job.go, jobs/jobs.go, commands/schedule.go, handlers/conversations/control.go, handlers/conversations/read.go, handlers/conversations/index.go, handlers/conversations/filters.go, handlers/conversations/ai_turn_traces.go, routes/web.go, ws/recording_broadcaster_test.go, .sdd/inputs/FOLLOW_UP.md, tests/feature/inertia_hardening_regression_test.go, tests/feature/conversation_automation_test.go, tests/feature/conversation_controls_test.go, tests/feature/conversation_filters_test.go, tests/feature/ai_turn_traces_test.go, services/automation_inactivity_test.go, services/outbound_recovery_test.go, services/ai_turn_reconciler_test.go, config/automation_test.go, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Inboxes/Index.additive-contracts.test.tsx
+- **Classes/Interfaces**: LoadAutomation, ProcessIncomingMessageJob, CloseAbandonedConversationsJob, RecoverStuckOutboundMessagesJob, ReconcileMissedAITurnsJob, ConversationProp, conversationRow, safeConversation, AITurnTraceProp, ws.Broadcaster, ws.RecordingBroadcaster
+- **Configuration**: AUTOMATION_ABANDONED_AFTER_HOURS, OUTBOUND_PROCESSING_TIMEOUT_MINUTES, OUTBOUND_MAX_RECOVERY_ATTEMPTS, AI_RECONCILE_WINDOW_MINUTES, AI_RECONCILE_GRACE_SECONDS
 
 ## Task List
 
-- TASK001 [ ] Implement the broadcaster interface, default provider, and Reverb delegation in ws/broadcaster.go and ws/broadcast.go. [CONTEXT_REQUIRED: Existing publisher bodies and validation rules were not supplied; inspect them before moving their implementation.] [ASSET: ./assets/TASK001_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK002 [ ] Implement the thread-safe recording adapter in ws/recording_broadcaster.go. [ASSET: ./assets/TASK002_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK003 [ ] Add race-free job broadcaster resolution in jobs/broadcaster.go. [ASSET: ./assets/TASK003_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK004 [ ] Route message-sent job emission through the broadcaster in jobs/send_outgoing_message.go and jobs/process_whatsapp_status.go. [CONTEXT_REQUIRED: Current wrapper implementation, status emitter call sites, and error handling were not supplied.] [ASSET: ./assets/TASK004_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK005 [ ] Route received-message and attachment job wrappers through the broadcaster in jobs/process_incoming_message.go and jobs/download_whatsapp_media.go. [CONTEXT_REQUIRED: Current wrapper implementations and their error-handling behavior were not supplied.] [ASSET: ./assets/TASK005_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK006 [ ] Inject broadcaster calls into AI-turn post-commit dispatchers in jobs/process_ai_turn_job.go. [CONTEXT_REQUIRED: The callback bodies and surrounding retry behavior were not supplied.] [ASSET: ./assets/TASK006_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK007 [ ] Route offline-agent job events through the broadcaster in jobs/check_agent_offline.go. [CONTEXT_REQUIRED: Existing publisher call sites and transaction boundaries were not supplied.] [ASSET: ./assets/TASK007_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, queues-and-workflows]
-- TASK008 [ ] Add synchronized broadcaster resolvers for conversation and presence handlers in handlers/conversations/broadcaster.go and handlers/presence/broadcaster.go. [ASSET: ./assets/TASK008_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK009 [ ] Route conversation action and message events through handler broadcaster resolution in handlers/conversations/actions.go and handlers/conversations/messages.go. [CONTEXT_REQUIRED: Existing emitter implementations, validation, and error-handling paths were not supplied.] [ASSET: ./assets/TASK009_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK010 [ ] Route conversation creation events through the broadcaster in handlers/conversations/store.go. [CONTEXT_REQUIRED: Existing creation publisher calls and transaction boundaries were not supplied.] [ASSET: ./assets/TASK010_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK011 [ ] Route presence events through the broadcaster in handlers/presence/presence.go. [CONTEXT_REQUIRED: Existing presence publisher calls and error-handling paths were not supplied.] [ASSET: ./assets/TASK011_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK012 [ ] Centralize supported channels and declarative capabilities in models/inbox.go. [CONTEXT_REQUIRED: Existing channel constants, configuration projection logic, and external-configuration capability values were not supplied.] [ASSET: ./assets/TASK012_spec.md]
+- TASK001 [ ] Add and register the forward-only unread counter and operational indexes. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK013 [ ] Consume model-owned channel definitions in inbox/channel_driver.go. [CONTEXT_REQUIRED: Existing driver registry, capability declarations, and unknown-channel handling were not supplied.] [ASSET: ./assets/TASK013_spec.md]
+- TASK002 [ ] Implement validated automation configuration and environment defaults. [CONTEXT_REQUIRED: Existing configuration bootstrap and LoadAutomation registration convention were not supplied; identify the supported loading mechanism without expanding this task beyond config/automation.go and .env.example.] [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK014 [ ] Use canonical channel capabilities in inbox listing and creation handlers in handlers/inboxes/index.go and handlers/inboxes/store.go. [CONTEXT_REQUIRED: Existing validation and safe configuration projection implementations were not supplied.] [ASSET: ./assets/TASK014_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, validation-and-input]
-- TASK015 [ ] Use canonical channel capabilities in handlers/inboxes/update.go. [CONTEXT_REQUIRED: Existing update validation and configuration projection implementations were not supplied.] [ASSET: ./assets/TASK015_spec.md]
-## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, validation-and-input]
-- TASK016 [ ] Refactor warning-producing expressions in resources/js/pages/Conversations/Index.pagination-errors.test.tsx without changing test coverage. [CONTEXT_REQUIRED: The eight warning locations and current assertions were not supplied.] [ASSET: ./assets/TASK016_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
+- TASK003 [ ] Expose unread counters in safe model serialization and realtime event contracts. [CONTEXT_REQUIRED: The contents of conversation/events.go and current event constructors were not supplied; confirm the event types carrying conversation snapshots.] [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK004 [ ] Implement transactional inbound unread tracking and the coordinated terminal-conversation reopen bounce in jobs/process_incoming_message.go. [ASSET: ./assets/TASK004_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK005 [ ] Apply unread tracking to simulated inbound messages. [CONTEXT_REQUIRED: The source file defining SimulateInbound and its current transaction/event implementation were not supplied.] [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK006 [ ] Implement smart-silence unread transitions during AI turn persistence. [CONTEXT_REQUIRED: The source file defining PersistAITurn and its existing post-commit event path were not supplied.] [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK007 [ ] Implement tenant-isolated inactivity closure and its periodic job. [CONTEXT_REQUIRED: Confirm the existing ListActiveWebhookTenants helper location and the project's bounded-batch convention; no batch-size constant was supplied.] [ASSET: ./assets/TASK007_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK008 [ ] Implement stuck-outbound recovery and its periodic job. [CONTEXT_REQUIRED: Confirm existing outbound dispatch APIs, bounded-batch conventions, and the current total-claim cap implementation; the SendOutgoingMessageJob source was not supplied.] [ASSET: ./assets/TASK008_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK009 [ ] Implement the missed-AI-turn reconciler and its periodic job. [CONTEXT_REQUIRED: Supply DispatchAITurn's existing uniqueness/claim semantics and ai_turn_logs insertion timing. An append-only witness alone does not establish exactly-once dispatch before a queued turn writes its log; resolve how repeated and concurrent scans are deduplicated without adding a table or premature witness.] [ASSET: ./assets/TASK009_spec.md]
+## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK010 [ ] Register the periodic automation and resilience jobs with their required schedules. [ASSET: ./assets/TASK010_spec.md]
+## SKILLS_REQUIRED: [queues-and-workflows, writing-laravel-go-apps]
+- TASK011 [ ] Implement human takeover and return-to-AI handlers in the new handlers/conversations/control.go file. [CONTEXT_REQUIRED: Confirm the existing handler receiver, dependency injection, and system-note helpers before defining the new handlers.] [ASSET: ./assets/TASK011_spec.md]
+## SKILLS_REQUIRED: [auth-and-authorization, database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK012 [ ] Implement idempotent mark-read handling and register the three control routes. [CONTEXT_REQUIRED: Confirm the existing handler receiver and UpdateStatus response conventions.] [ASSET: ./assets/TASK012_spec.md]
+## SKILLS_REQUIRED: [auth-and-authorization, database-and-models, inertia-frontend, queues-and-workflows, writing-laravel-go-apps]
+- TASK013 [ ] Implement automatic human takeover when StoreMessage sends an outbound reply. [CONTEXT_REQUIRED: The source file defining StoreMessage and its current agent-resolution/event logic were not supplied.] [ASSET: ./assets/TASK013_spec.md]
+## SKILLS_REQUIRED: [auth-and-authorization, database-and-models, queues-and-workflows, writing-laravel-go-apps]
+- TASK014 [ ] Implement combined inbox filter parsing and shared query predicates in a new handlers/conversations/filters.go file. [CONTEXT_REQUIRED: Confirm current query-builder signatures and agent-join behavior, especially exclusion of inactive or deleted human agents.] [ASSET: ./assets/TASK014_spec.md]
+## SKILLS_REQUIRED: [validation-and-input, database-and-models, writing-laravel-go-apps]
+- TASK015 [ ] Wire additive conversation props, shared filters, and aggregate counts into handlers/conversations/index.go. [ASSET: ./assets/TASK015_spec.md]
+## SKILLS_REQUIRED: [database-and-models, inertia-frontend, writing-laravel-go-apps]
+- TASK016 [ ] Implement sanitized AI trace projection and attach it only to conversation detail responses. [ASSET: ./assets/TASK016_spec.md]
+## SKILLS_REQUIRED: [database-and-models, inertia-frontend, writing-laravel-go-apps]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] Expand ws/broadcast_test.go to cover unit-level assertions for all ten methods through ReverbBroadcaster and the compatibility package functions, preserving existing tests and checking exact event names, channel templates, snake_case payloads, and absence of internal identifiers, secrets, raw embeddings, and private disk paths.
-- UNIT002 [ ] In ws/broadcast_test.go, verify transactional publishers retain ws.ErrUncommittedTransaction when db.InTransaction(ctx) is true and PublishTyping retains BroadcastNow() == true.
-- UNIT003 [ ] Add ws/recording_broadcaster_test.go for all ten recorded event types, Events() snapshot isolation, global error injection, individual-call error injection, and concurrent recording, inspection, and error configuration without external transport.
-- UNIT004 [ ] Extend jobs/export_test.go with the synchronized WithBroadcaster override returning func() and add jobs/broadcaster_test.go to verify default fallback, override restoration, and concurrent resolver access without unsynchronized global writes.
-- UNIT005 [ ] Add offline cases in jobs/broadcaster_test.go using RecordingBroadcaster for the message-sent, message-received, and attachment-updated wrappers, WhatsApp status reuse, offline-agent emission, and AI-turn dispatcher callbacks; assert exact channels, event names, payloads, and existing handling of injected broadcast errors.
-- UNIT006 [ ] Add handlers/conversations/broadcaster_test.go and handlers/presence/broadcaster_test.go with synchronized restore-closure helpers; verify resolver fallback, override restoration, offline recording of each handler emitter, controlled broadcast errors, and unchanged typing behavior in handlers/conversations/ (presence has no Typing emitter). Do not add package-level tests under handlers/inboxes/.
-- UNIT007 [ ] Add models/inbox_channel_capabilities_test.go to assert the exact ordered supported-channel list, positive and unsupported-channel membership cases, webhook support only for WhatsApp, and coherence between canonical external-configuration metadata and existing safe projection behavior.
-- UNIT008 [ ] Extend or add inbox/channel_driver_test.go to compare model and driver support and capability flags one-to-one across email, livechat, whatsapp, meta, and mercadolibre, and verify unsupported values retain inbox.ErrUnknownChannel.
-- UNIT009 [ ] Run go test -race ./ws/... ./inbox/... ./models/... ./jobs/... ./handlers/... to validate recorder synchronization, resolver access, test override restoration, and existing package behavior under the race detector.
+- UNIT001 [ ] Add config/automation_test.go coverage for all five defaults, valid overrides, malformed values, zero and negative values, and the minimum recovery-attempt cap.
+- UNIT002 [ ] Add services/automation_inactivity_test.go coverage for deterministic cutoff calculation using date.Now(ctx), null last_message_at fallback, and immunity to unrelated recent updated_at changes.
+- UNIT003 [ ] Add services/outbound_recovery_test.go coverage for below-cap recovery versus at-cap failure and the exact fixed error literal; verify original last_error content is never reused.
+- UNIT004 [ ] Add services/ai_turn_reconciler_test.go coverage for reconciliation window/grace boundaries, all witnessed outcomes, attachment-policy exclusions, and any existing dispatch deduplication adapter identified during context resolution.
+- UNIT005 [ ] Add handlers/conversations/filters_test.go coverage for list/CSV inbox parsing, supported-channel validation, combined predicates, AI-control precedence, literal percent/underscore escaping, and deterministic four-hour window boundaries.
+- UNIT006 [ ] Add handlers/conversations/ai_turn_traces_test.go coverage for public-field projection and sanitization of reasons, retrieval sources, internal identifiers, private paths, vectors, and secret-bearing values.
+- UNIT007 [ ] Extend the existing model and event serialization tests, locating their paths from the repository, to verify safeConversation unread_count, snake_case compatibility, persisted-count payload construction, and exclusion of prohibited identifiers and secrets.
+- UNIT008 [ ] Update TestRecordingBroadcasterSnapshotIsolation in ws/recording_broadcaster_test.go to mutate nested updated_fields using []any after JSON round-trip and assert that recorded snapshots and subsequent snapshots remain deeply isolated.
+- UNIT009 [ ] Add jobs/automation_registration_test.go coverage for registry membership and the ten-minute inactivity versus one-minute recovery/reconciliation schedules using the framework's established inspection facilities.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] Preserve and extend only the framework-backed integration cases in ws/broadcast_test.go requiring broadcasttest.Fake and tests.New(t) (outside UNIT001's unit assertions); confirm the Reverb adapter and compatibility wrappers dispatch the existing transport contracts without a live Reverb service.
-- INT002 [ ] Exercise actual transaction boundaries for job and conversation-handler emission using focused cases in jobs/broadcaster_test.go and handlers/conversations/broadcaster_test.go: verify successful commit precedes publication and rollback or failed persistence does not emit transactional events.
-- INT003 [ ] Exercise AI-turn post-commit dispatch through jobs/broadcaster_test.go and existing persistence integration coverage; verify injected internal-note and conversation-update publication while retaining retry pointer reuse, KnowledgeRetriever behavior, RAG telemetry, and the absence of open transactions during external HTTP calls, without modifying services/.
-- INT004 [ ] Use tests/feature/inboxes_test.go as the database-backed regression safety net for listing, creation, and update across the five channel definitions; verify backend webhook_url is exposed only for WhatsApp, has_secret remains boolean, deleted_at behavior is preserved, unsupported channels retain HTTP 422 semantics, and secrets remain absent.
-- INT005 [ ] Run tests/feature/ai_rls_test.go to confirm all nineteen tenant-scoped tables retain ENABLE and FORCE ROW LEVEL SECURITY; verify no migrations, RLS changes, or seeders were added and the latest migration remains 2024_01_01_000180_add_ai_models_timeout_ms_check.go.
-- INT006 [ ] Execute the backend CLI handoff gates and require zero exit status: go build ./..., go vet ./..., make test, and env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./....
-- INT007 [ ] Execute npm run types:check, npm run check, npm run build, and npm run build:ssr with zero exit status; require npm run check to report zero errors and zero warnings. Inspect git diff --name-only -- resources/js/ and require every changed frontend path to end in .test.ts or .test.tsx, with no production frontend or linter configuration changes.
+- INT001 [ ] Verify migration application from the preceding schema and from a fresh database, including unread default/check constraints, all three index predicates, 19 tenant-scoped tables with ENABLE and FORCE RLS, unchanged composite tenant foreign keys, zero SECURITY DEFINER functions, and least-privilege krm_app behavior.
+- INT002 [ ] Add tests/feature/conversation_automation_test.go coverage for real inbound ingestion and SimulateInbound increments, AI sent/ask_text resets, positive and zero-count handoffs, human action resets, transaction rollback, and committed unread_count values in .message.received and .conversation.updated.
+- INT003 [ ] In tests/feature/conversation_automation_test.go, use client.TravelTo(t) to exercise inactivity closure, null last_message_at, recent updated_at, tenant isolation, active-tenant enumeration, atomic system notes, post-commit events with UpdatedFields ["status"], and continued processing after an independent tenant fails.
+- INT004 [ ] In tests/feature/conversation_automation_test.go, cover abandoned and resolved reopen cases for both pause states plus all three protected open-state cases; assert same UUID, no new conversation, most-recent-match precedence, external-thread fallback, a window at least 24 hours ahead, default-AI eligibility, system notes, exact bounce UpdatedFields, and post-commit AI dispatch.
+- INT005 [ ] Add services/outbound_recovery_concurrency_test.go using a real disposable migrated database following the existing pool_concurrency_test.go pattern, not RefreshDatabase or synchronous queue behavior; race recovery workers and verify SKIP LOCKED prevents duplicate claims and dispatches.
+- INT006 [ ] Exercise E6 with recent processing messages, stale processing messages below/at/above the total claim cap, non-outbound messages, transaction rollback, post-commit dispatch failures, exact failed error text, safe .message.sent payloads, and isolation across active tenants. Record the verified E6 resolution in .sdd/inputs/FOLLOW_UP.md as a release follow-up, not a source implementation task.
+- INT007 [ ] Add services/automation_inactivity_concurrency_test.go against a disposable migrated database to verify bounded SKIP LOCKED workers cannot duplicate closure notes or events and that all broadcasts observe committed state.
+- INT008 [ ] Add services/ai_turn_reconciler_integration_test.go with real tenant RLS and controllable asynchronous dispatch: an eligible orphan dispatches once, repeated and concurrent scans do not redispatch even before worker completion, and successful execution appends the ai_turn_logs witness. Block acceptance until the existing dispatch uniqueness semantics support this contract without an added table.
+- INT009 [ ] In services/ai_turn_reconciler_integration_test.go, verify no reconciliation before the 120-second grace, outside the 15-minute window, for any existing witness including error/skipped_preturn/discarded_race, or for pending analyze_with_ai attachments; verify rollback causes no dispatch and post-commit dispatch failures are observable.
+- INT010 [ ] Add tests/feature/conversation_controls_test.go for authentication, tenant isolation, sanitized 403 without an active human agent, take-control persistence, return-to-AI sanitized 422 conditions, missing-conversation 404, atomic notes, exact UpdatedFields, and no events on rollback.
+- INT011 [ ] In tests/feature/conversation_controls_test.go, verify mark-read JSON and Inertia redirect responses, positive-to-zero publication, already-zero timestamp/event idempotence, and StoreMessage automatic takeover for AI, unassigned, and paused non-human assignments without changing internal-note behavior or existing validation failures.
+- INT012 [ ] Add tests/feature/conversation_filters_test.go for combined inbox/channel/tab/AI/window/category/search filters, inactive or deleted human-agent handoffs in unassigned, current-user mine scoping, no message-body search, tab-independent counts from one aggregate query, filtered_total = pagination.total, and Index/Show parity.
+- INT013 [ ] Add tests/feature/ai_turn_traces_test.go with real trigger and response messages, missing joins, more than 50 turns, and malicious/private trace content; assert joined public UUIDs, bounded ordering, allowlisted sanitized fields, tenant isolation, and ai_turn_traces presence on Show only.
+- INT014 [ ] Audit production Go code outside ws/ while excluding *_test.go and require zero direct ws.Publish calls; preserve excluded calls in tests/feature/inertia_hardening_regression_test.go. If a production violation exists, identify its exact source path before assigning a bounded implementation correction.
+- INT015 [ ] Run the required backend gates: go build ./..., go vet ./..., make test, env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./..., and DATABASE_URL=$DB_TEST_URL go test -race ./ws/... ./services/... ./jobs/... ./handlers/...; require every command to exit successfully.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] Verify or extend resources/js/pages/Inboxes/Index.hardening-regression.test.tsx under Vitest with jsdom. Render backend-shaped inbox props for all five channels and assert webhook_url is supplied only for WhatsApp rather than validating only the client-side getInboxWebhookUrl fallback.
-- UIT002 [ ] Run and, where coverage is missing, extend resources/js/pages/Conversations/Index.pagination-errors.test.tsx and resources/js/pages/Conversations/Index.hardening-regression.test.tsx under Vitest with jsdom; verify pagination-error and existing hardening behavior remains unchanged after the typed-spy and string-narrowing remediation.
-- UIT003 [ ] Add resources/js/lib/realtime.test.ts (new file) under Vitest with jsdom; assert unchanged realtime channel subscriptions, event names, and snake_case payload handling for the preserved backend contracts without editing resources/js/lib/realtime.ts.
-- UIT004 [ ] Execute all UI regression validation exclusively with npx vitest run using jsdom and require zero exit status; do not introduce Playwright, Cypress, Puppeteer, or other headless browser tooling, and limit frontend edits to test files.
+- UIT001 [ ] Extend resources/js/pages/Conversations/Index.hardening-regression.test.tsx under Vitest/jsdom to render legacy props and the new unread_count, pause/control state, tab_counts, filtered_total, and detail-only sanitized ai_turn_traces; assert clean rendering without production component changes.
+- UIT002 [ ] Extend resources/js/pages/Conversations/Index.pagination-errors.test.tsx under Vitest/jsdom to verify existing pagination/error behavior remains compatible with combined-filter response props and filtered_total equal to pagination.total.
+- UIT003 [ ] Add resources/js/pages/Inboxes/Index.additive-contracts.test.tsx using existing frontend test conventions to confirm Inboxes/Index.tsx remains compatible with the additive backend and realtime contracts without implementing the deferred inbox or realtime refactor.
+- UIT004 [ ] Run npx vitest run using jsdom only; do not introduce or invoke Playwright, Cypress, or Puppeteer. Require all compatibility tests to pass.
+- UIT005 [ ] Require npm run types:check, npm run check, npm run build, and npm run build:ssr to succeed, with zero check errors or warnings; verify the production resources/js/** diff is empty after excluding *.test.ts and *.test.tsx.
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] Both existing package functions and ReverbBroadcaster expose all ten publishers with identical typed inputs and error behavior.
-    - ACK002 [ ] ReverbBroadcaster satisfies Broadcaster at compile time and owns publisher validation and transport dispatch.
-    - ACK003 [ ] Default resolution is race-free and always supplies a usable ReverbBroadcaster fallback.
-    - ACK004 [ ] Existing event names, channels, payloads, transaction guards, and typing behavior remain unchanged.
+    - ACK001 [ ] The migration applies to a database at the preceding migration and to a fresh database.
+    - ACK002 [ ] Existing conversations receive unread_count = 0, and negative values are rejected.
+    - ACK003 [ ] All three indexes have the specified columns and predicates.
+    - ACK004 [ ] Tenant isolation and least-privilege krm_app access remain unchanged.
 - TASK002:
-    - ACK005 [ ] RecordingBroadcaster satisfies the complete interface at compile time and operates without external transport or a framework test client.
-    - ACK006 [ ] Concurrent recording, event inspection, and error configuration produce no data races.
-    - ACK007 [ ] Tests can inspect channel, event name, and payload and can inject global or individual-call failures.
-    - ACK008 [ ] Modifying an event snapshot cannot mutate recorder-owned state.
+    - ACK005 [ ] Unset variables produce all five specified defaults.
+    - ACK006 [ ] Malformed and out-of-range values fail during configuration loading rather than silently falling back.
+    - ACK007 [ ] Configuration is available to the periodic services through the project's established configuration mechanism.
 - TASK003:
-    - ACK009 [ ] Job code can resolve a usable broadcaster without configuring a test override.
-    - ACK010 [ ] Override installation, resolution, and restoration access shared state through synchronization.
-    - ACK011 [ ] Publisher calls occur outside resolver synchronization locks.
+    - ACK008 [ ] Safe conversation JSON includes unread_count with its persisted integer value.
+    - ACK009 [ ] Both relevant realtime contracts support the committed unread count.
+    - ACK010 [ ] Existing public fields remain compatible and prohibited fields remain absent.
 - TASK004:
-    - ACK012 [ ] Both outgoing-message and WhatsApp-status paths publish message-sent events through the injected broadcaster.
-    - ACK013 [ ] The existing internal wrapper remains compatible with its callers.
-    - ACK014 [ ] Transaction boundaries and existing failure-handling behavior are unchanged.
+    - ACK011 [ ] Each newly ingested inbound message increments unread_count once within its transaction.
+    - ACK012 [ ] Abandoned and resolved conversations reopen with the same UUID, no additional conversation, and a window at least 24 hours beyond the deterministic current time.
+    - ACK013 [ ] Both terminal pause states bounce, while all three open-state cases retain their protected behavior.
+    - ACK014 [ ] No broadcast or AI dispatch occurs before commit or after a rolled-back ingestion.
+    - ACK015 [ ] Most-recent matching conversation precedence remains unchanged.
 - TASK005:
-    - ACK015 [ ] An injected RecordingBroadcaster observes received-message and attachment-updated events through the existing wrappers.
-    - ACK016 [ ] Neither wrapper publishes before its transaction commits.
-    - ACK017 [ ] Inbound processing and media download behavior remain unchanged apart from broadcaster resolution.
+    - ACK016 [ ] A successful simulated inbound increments the counter once and emits the committed value.
+    - ACK017 [ ] A rolled-back simulated ingestion changes neither unread_count nor realtime state.
 - TASK006:
-    - ACK018 [ ] Both AI-turn callbacks use the injected broadcaster and retain their existing error propagation.
-    - ACK019 [ ] AI-turn persistence, retry pointer reuse, retrieval, and telemetry behavior remain unchanged.
-    - ACK020 [ ] No services/ files are modified and no broadcast is moved before commit.
+    - ACK018 [ ] Sent and ask_text outcomes clear unread messages.
+    - ACK019 [ ] Both handoff outcomes retain positive counts and change zero to at least one.
+    - ACK020 [ ] Concurrent ingestion and AI persistence cannot produce a negative counter or an event containing a stale pre-update count.
 - TASK007:
-    - ACK021 [ ] Every domain publish in the offline-agent job resolves the injectable broadcaster.
-    - ACK022 [ ] Offline-agent behavior, event contents, and transaction discipline remain unchanged.
+    - ACK021 [ ] Idle open conversations close even when last_message_at is null or updated_at was recently changed.
+    - ACK022 [ ] Recent and non-open conversations remain unchanged.
+    - ACK023 [ ] Concurrent workers do not close or announce the same claimed conversation twice.
+    - ACK024 [ ] A failed tenant does not prevent another active tenant from being processed.
+    - ACK025 [ ] System notes and state changes commit together, and events occur only afterward.
 - TASK008:
-    - ACK023 [ ] Each handler package resolves a production broadcaster without an override.
-    - ACK024 [ ] Concurrent override access and resolution are race-free.
-    - ACK025 [ ] Resolver locks are not held while executing broadcaster methods.
+    - ACK026 [ ] Only stale processing outbound messages are selected.
+    - ACK027 [ ] Messages below the cap become pending and receive one post-commit redispatch per successful recovery claim.
+    - ACK028 [ ] Messages at or above the cap become failed with the exact fixed error and a post-commit .message.sent event.
+    - ACK029 [ ] Concurrent recovery workers do not double-dispatch the same claim.
+    - ACK030 [ ] No recovery event exposes an original delivery error or tenant data from another transaction.
 - TASK009:
-    - ACK026 [ ] All domain emissions in both files are observable through an injected RecordingBroadcaster.
-    - ACK027 [ ] Response contracts and event payloads are unchanged.
-    - ACK028 [ ] Transactional events occur only after commit and typing remains ephemeral.
+    - ACK031 [ ] An eligible unwitnessed inbound message produces exactly one AI-job dispatch, including repeated and concurrent scans under the confirmed dispatch contract.
+    - ACK032 [ ] Messages younger than the grace period, outside the reconciliation window, or already witnessed produce no dispatch.
+    - ACK033 [ ] Pending analyze_with_ai attachments produce no dispatch.
+    - ACK034 [ ] Dispatch occurs after commit, never on rollback, and a dispatch failure remains observable.
+    - ACK035 [ ] The implementation adds no table and preserves append-only ai_turn_logs semantics.
 - TASK010:
-    - ACK029 [ ] Conversation creation emits through the configured broadcaster after commit.
-    - ACK030 [ ] Existing response and failure behavior are unchanged.
-    - ACK031 [ ] Published payloads retain the existing public identifiers and exclude internal data.
+    - ACK036 [ ] All three jobs are resolvable through the existing queue registry.
+    - ACK037 [ ] Schedule inspection shows the exact required frequencies with no duplicate registrations.
+    - ACK038 [ ] Existing scheduled work remains registered.
 - TASK011:
-    - ACK032 [ ] Presence events use the injected broadcaster with a safe production fallback.
-    - ACK033 [ ] Presence responses and event contents remain unchanged.
-    - ACK034 [ ] Availability updates remain strictly post-COMMIT (PublishTyping does not exist in handlers/presence/presence.go and is covered by TASK009/ACK028).
+    - ACK039 [ ] Take-control assigns only an active human agent belonging to the current user and tenant.
+    - ACK040 [ ] Return-to-AI rejects terminal conversations and missing, inactive, or non-AI defaults.
+    - ACK041 [ ] Each successful operation persists a system note atomically with the state change.
+    - ACK042 [ ] Events have exactly the required UpdatedFields and never precede commit.
+    - ACK043 [ ] Errors and payloads reveal no internal identifiers or secrets.
 - TASK012:
-    - ACK035 [ ] The canonical supported list contains exactly the five specified channels in the specified order.
-    - ACK036 [ ] Channel support, webhook capability, and external-configuration projection use one model-owned definition.
-    - ACK037 [ ] Only WhatsApp supports webhook_url and existing safe configuration behavior remains unchanged.
-    - ACK038 [ ] No import cycle or database change is introduced.
+    - ACK044 [ ] All routes require authentication and active tenant context.
+    - ACK045 [ ] Read returns the specified JSON or redirect according to request expectations.
+    - ACK046 [ ] Repeated reads do not change updated_at or produce duplicate events.
+    - ACK047 [ ] Cross-tenant conversation UUIDs behave as not found.
 - TASK013:
-    - ACK039 [ ] Driver support and capability reporting agree with model definitions for all five channels.
-    - ACK040 [ ] Unsupported channels retain the existing error identity and HTTP semantics.
-    - ACK041 [ ] No import cycle, new channel driver, or WhatsApp protocol change is introduced.
+    - ACK048 [ ] Human outbound messages clear unread_count.
+    - ACK049 [ ] AI-assigned, unassigned, and paused non-human conversations transfer to the sending human under the stated conditions.
+    - ACK050 [ ] An existing human assignment is not unnecessarily reassigned.
+    - ACK051 [ ] Internal notes do not trigger outbound takeover.
+    - ACK052 [ ] Existing error responses remain compatible and takeover events are post-commit.
 - TASK014:
-    - ACK042 [ ] Listing and creation consume canonical model-owned channel support and capabilities.
-    - ACK043 [ ] WhatsApp alone receives webhook_url in backend props.
-    - ACK044 [ ] Existing validation, safe configuration projection, and response shapes remain unchanged.
+    - ACK053 [ ] All supported filters compose on one tenant-scoped query.
+    - ACK054 [ ] The unassigned tab includes paused handoffs with missing, inactive, deleted, or non-human effective assignments.
+    - ACK055 [ ] Human classification takes precedence over the pause flag.
+    - ACK056 [ ] Expiring and expired boundaries use deterministic time and the exact four-hour threshold.
+    - ACK057 [ ] Search input cannot introduce wildcard expansion or SQL injection and never searches message bodies.
 - TASK015:
-    - ACK045 [ ] Update validation and projection use the canonical channel definitions.
-    - ACK046 [ ] Webhook visibility, secret indicators, and soft-delete behavior remain unchanged.
-    - ACK047 [ ] The handler continues to reject unsupported channels using existing semantics.
+    - ACK058 [ ] Index and Show return consistent filtered lists and additive conversation fields.
+    - ACK059 [ ] Tab counts respect every base filter but remain independent of the selected tab.
+    - ACK060 [ ] The four tab counts are calculated by one aggregate query.
+    - ACK061 [ ] filtered_total always equals pagination.total.
+    - ACK062 [ ] Existing frontend consumers remain compatible without production frontend changes.
 - TASK016:
-    - ACK048 [ ] All eight pre-existing warnings are eliminated and npm run check reports zero errors and zero warnings.
-    - ACK049 [ ] The same pagination-error scenarios and assertion strength are retained.
-    - ACK050 [ ] No lint suppression, removed test, production frontend edit, or linter configuration change is introduced.
+    - ACK063 [ ] Show returns no more than the latest 50 turns with real joined message UUIDs where available.
+    - ACK064 [ ] Missing joined messages or agents do not remove the trace row.
+    - ACK065 [ ] Index responses omit ai_turn_traces rather than returning an empty placeholder.
+    - ACK066 [ ] Trace JSON contains only the allowlisted public fields and sanitized values.
 
 ## End Reviewer List

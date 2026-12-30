@@ -1,4 +1,4 @@
 ## Specification: TASK006
-Replace direct ws calls in the PublishInternalNote and PublishConversationUpdated callbacks passed to services.AITurnPostCommitDispatchers in jobs/process_ai_turn_job.go, identified near lines 337-359, with calls through the injectable ws.Broadcaster.
-Preserve post-COMMIT execution, KnowledgeRetriever behavior, pointer reuse across JEV retries, and ai_turn_logs RAG telemetry in jobs/process_ai_turn_job.go; leave services/ai_turn_persistence.go and all other services/ files untouched.
-Preserve the invariant that external HTTP calls occur without open database transactions in jobs/process_ai_turn_job.go; do not introduce automation, recovery, or reconciliation features.
+Change PersistAITurn in its existing defining Go file, whose path must be identified, to reset unread_count to 0 for outcome = 'sent' or 'ask_text' within the AI-turn persistence transaction.
+Change PersistAITurn in that same file to preserve unread_count for 'handoff_human' and 'fallback_handoff', raising a zero value to at least 1 so a human operator is alerted.
+Change PersistAITurn's applicable conversation event construction in that same file to publish the persisted post-COMMIT unread_count through ws.Broadcaster without emitting on rollback.

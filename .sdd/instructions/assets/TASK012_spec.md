@@ -1,7 +1,5 @@
 ## Specification: TASK012
-Add SupportedInboxChannels() []string in models/inbox.go, replacing duplicated supported-channel knowledge with the canonical ordered list email, livechat, whatsapp, meta, mercadolibre.
-Add IsSupportedInboxChannel(channel string) bool in models/inbox.go and make existing model-level supported-channel checks consume the canonical definitions rather than independent literal lists.
-Add InboxChannelSupportsWebhookURL(channel string) bool in models/inbox.go, returning true only for InboxChannelWhatsApp and false for the other supported channels and unsupported values.
-Add InboxChannelHasExternalConfig(channel string) bool or equivalent declarative metadata in models/inbox.go and route existing safe configuration projection through it; preserve current external-configuration behavior rather than inventing capability values not supplied in the requirements.
-Keep models/inbox.go a leaf dependency for inbox/ and handlers/inboxes/ without introducing imports back into those packages; preserve has_secret, WhatsApp-only webhook_url, and deleted_at projection behavior.
-Limit this change to models/inbox.go without migrations, schema changes, RLS changes, seeders, or edits to protocol literals in inbox/whatsapp.go.
+Add mark-read handling in handlers/conversations/read.go using WithTenantTx: change unread_count > 0 to unread_count = 0 and updated_at = date.Now(ctx), leave an already-read conversation unchanged, and return RLS-safe 404 when absent.
+Return {"uuid": ..., "unread_count": 0} from handlers/conversations/read.go when r.ExpectsJSON(); otherwise use the Inertia redirect convention established by UpdateStatus.
+Publish .conversation.updated through ws.Broadcaster after commit in handlers/conversations/read.go only when unread_count changed from positive to zero, with UpdatedFields exactly ["unread_count"].
+Add POST /conversations/{uuid}/take-control, POST /conversations/{uuid}/return-to-ai, and POST /conversations/{uuid}/read in routes/web.go under both auth.Authenticate{} and middleware.TenantContextTx{}.

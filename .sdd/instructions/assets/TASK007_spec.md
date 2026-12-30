@@ -1,3 +1,5 @@
 ## Specification: TASK007
-Replace direct ws publisher calls in jobs/check_agent_offline.go with corresponding methods on the injectable job broadcaster, completing broadcaster coverage across all six emitter jobs.
-Preserve the current event types, payloads, post-COMMIT placement where applicable, and explicit error handling in jobs/check_agent_offline.go.
+Add services/automation_inactivity.go and jobs/close_abandoned_conversations_job.go to enumerate tenant_id and tenant_uuid from webhook_tenants WHERE is_active = true, processing each tenant independently with services.WithTenantOnlyTx.
+Implement inactivity selection in services/automation_inactivity.go using status = 'open' and COALESCE(last_message_at, created_at) beyond AUTOMATION_ABANDONED_AFTER_HOURS; use date.Now(ctx), not updated_at or a wall-clock call.
+Claim bounded batches using FOR UPDATE SKIP LOCKED in services/automation_inactivity.go, transition selected conversations from open to abandoned, and insert a system internal_note in the same tenant transaction.
+Publish the committed inactivity events through ws.Broadcaster in jobs/close_abandoned_conversations_job.go with UpdatedFields exactly ["status"]; continue independent tenant processing after errors and return the first encountered processing or publication error explicitly.
