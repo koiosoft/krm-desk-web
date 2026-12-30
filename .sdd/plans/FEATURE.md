@@ -45,6 +45,7 @@ Ola 1 builds the **foundations** that the modular redesign of `/conversations` (
 **B6 — Tests (`run_ui: true`, exclusively `npx vitest run` in `jsdom`)**
 - New: `resources/js/i18n/i18n.test.ts` (parity, interpolation, the 8 system events + fallback, `POST /locale` + SSR guard).
 - New: `resources/js/lib/presence.availability.test.ts` (`POST /presence/availability` + CSRF/`X-Socket-ID` headers + SSR guard + no `socket_id` in the body).
+- New: `resources/js/components/ui/primitives.test.tsx` (render coverage for the 9 primitives: `Sheet` default/side variants, `Dialog` accessibility, `Select`/`Tabs`/`Checkbox`/`Textarea`/`Separator`/`Popover`/`Tooltip` behavior, `data-slot` and `className` merging). Kept out of `Index.additive-props.test.tsx`, which stays a conversations contract test.
 - Rewritten: `resources/js/pages/Conversations/Index.additive-props.test.tsx` — drop every duplicated local interface and consume the `000200` fields straight from `@/types`.
 - All 52 existing `it`/`test` cases across the 8 test files must stay green.
 
@@ -139,7 +140,7 @@ Block placement: 24 declarations appended at the end of the existing `:root { �
 
 | Endpoint | Request | Response | Error | Owner |
 |---|---|---|---|---|
-| `POST /locale` | `headers`: `Accept: application/json` (via `readCsrfHeaders()`), `Content-Type: application/json`, CSRF meta/`XSRF-TOKEN`; `credentials: 'same-origin'`; body `{"locale": "es" \| "en"}` | `200 {"locale": "es"}` → returns the confirmed locale | `422` on invalid/empty locale (never mutates DB); non-`ok` → typed error thrown; SSR → no-op | `i18n/index.ts :: updateUserLocale` |
+| `POST /locale` | `headers`: `Accept: application/json` (via `readCsrfHeaders()`), `Content-Type: application/json`, CSRF meta/`XSRF-TOKEN`; `credentials: 'same-origin'`; body `{"locale": "es" \| "en"}` | `200 {"locale": "es"}` → returns the confirmed locale | `422` on invalid/empty locale (never mutates DB); non-`ok` → typed error thrown; SSR → resolves `null` | `i18n/index.ts :: updateUserLocale` |
 | `POST /presence/availability` | `headers`: `Accept: application/json` (via `readCsrfHeaders()`), `Content-Type: application/json`, CSRF headers, **`X-Socket-ID` only when `getRealtimeSocketId()` is non-empty**; `credentials: 'same-origin'`; body `{"availability": "online" \| "away" \| "offline"}` — **no `socket_id` key** | `200 {"availability": "online", "last_active_at": "…"}` | `422` on invalid availability; `403`/`401` on missing auth; SSR → returns `null` without calling `fetch` | `lib/presence.ts :: updatePresenceAvailability` |
 
 > `postPresenceJson` is **not** reusable for availability: it is private, hard-codes `body: JSON.stringify({ socket_id })`, and returns `null` when `socketId` normalizes to empty. Availability updates must still work for an agent who has no live socket. `updatePresenceAvailability` therefore carries its own `fetch` call.
@@ -184,7 +185,7 @@ export function formatSystemEvent(
   fallbackBody: string | null | undefined,
 ): string;
 export class LocaleUpdateError extends Error {}
-export function updateUserLocale(locale: SupportedLocale): Promise<{ locale: SupportedLocale }>;
+export function updateUserLocale(locale: SupportedLocale): Promise<{ locale: SupportedLocale } | null>;
 ```
 
 ### 3.3 i18n dictionary contract
@@ -290,6 +291,8 @@ flowchart LR
 | D16 | `updateUserLocale` hardens against `response.redirected` and a non-JSON `content-type`, not just `!response.ok` | An expired session can answer `200` with an HTML login page; `!response.ok` is false there and `response.json()` would throw a raw `SyntaxError` instead of the typed `LocaleUpdateError`. |
 | D17 | `updatePresenceAvailability` wraps its `fetch` in `try/catch` with an optional `onError`, matching `postPresenceJson` | Without it a network failure or an invalid JSON body rejects the promise, contradicting the documented convention of resolving to `null` and reporting through a callback. |
 | D18 | The 24 `.dark` values in §2.1 are **approved** and are the contract for `app.css`; `--note-container` is `#3F2E00` (not `#422006`) and `--note-border` is `#854D0E`, so the note pill stays distinguishable from the warning pill in dark mode | Reviewer sign-off 2026-12-30. Without the deviation, `--note-container` and `--warning-container` would share `#422006` and the two states would differ only by border. |
+| D19 | `updateUserLocale` returns `Promise<{ locale: SupportedLocale } \| null>` and resolves `null` on the SSR path | The earlier `Promise<{ locale: SupportedLocale }>` signature forced the executor either to echo the requested locale as a fabricated "confirmation" — contradicting ACK054 — or to throw on SSR, contradicting the "zero fetch calls" AC. Resolving `null` mirrors `updatePresenceAvailability` and makes `null` mean "not confirmed by the server". |
+| D20 | Primitive render coverage lives in a dedicated `resources/js/components/ui/primitives.test.tsx`, not inside `Index.additive-props.test.tsx` | `Index.additive-props.test.tsx` is a conversations contract test; hosting nine unrelated primitive suites there makes it unreadable and couples primitive coverage to one page. |
 
 ### Code patterns to follow
 
@@ -579,7 +582,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 - [ ] `formatSystemEvent` returns `fallbackBody` verbatim for a `null`, empty, or unrecognized code, interpolates `agent_name`/`reason` for a recognized code, and never returns a raw `systemEvent.*` key.
 - [ ] `resolveLocale` returns `'es'` for `null`, `undefined`, `''`, `'fr'`, `'ES'` (case-insensitive accept), and never reads `navigator`, `localStorage`, or `document` (asserted by a test that stubs `navigator.language = 'en-US'` and still resolves `'es'`).
 - [ ] `updateUserLocale` issues exactly one `POST /locale` with `Accept: application/json`, `Content-Type: application/json`, `credentials: 'same-origin'`, and CSRF headers — asserted by a spy on `fetch` — and throws `LocaleUpdateError` when `!response.ok`, when `response.redirected` is true (an expired session returning an HTML login page with `200`), or when `content-type` is not `application/json`.
-- [ ] `updateUserLocale` performs **zero** `fetch` calls when `isBrowser()` is false (SSR guard asserted).
+- [ ] `updateUserLocale` performs **zero** `fetch` calls when `isBrowser()` is false, resolving to `null` (SSR guard asserted) — mirroring `updatePresenceAvailability`'s SSR contract, and never echoing a fabricated "confirmed" locale.
 - [ ] No production component under `resources/js/pages/` or `resources/js/layouts/` or `resources/js/components/` imports `@/i18n`.
 
 **B5 — Presence**
@@ -591,7 +594,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 - [ ] `postPresenceJson` is not modified and is not called by `updatePresenceAvailability`.
 
 **B6 — Tests and gates**
-- [ ] `resources/js/i18n/i18n.test.ts` and `resources/js/lib/presence.availability.test.ts` exist and pass under `npx vitest run`.
+- [ ] `resources/js/i18n/i18n.test.ts`, `resources/js/lib/presence.availability.test.ts`, and `resources/js/components/ui/primitives.test.tsx` exist and pass under `npx vitest run`.
 - [ ] `Index.additive-props.test.tsx` contains **no** locally-declared interface duplicating a `@/types` field: `AITurnTrace`, `Conversation`, `ConversationDetail`, `ConversationsPageProps`, `PaginatedData`, `TenantSummary`, `Message`, `Contact`, `ConversationInbox` are all imported from `@/types`.
 - [ ] `Index.additive-props.test.tsx` **compiles** a full `000200` page payload — `locale`, `supported_locales`, `tab_counts`, `filtered_total`, `ai_turn_traces` (all 13 trace fields), `unread_count`, `ai_control_state`, `open_count`, `system_event`, `system_params`, `item_title` — through the `@/types` barrel, so a contract drift fails `tsc --noEmit`. Because `Conversations/Index.tsx` renders none of these props in Ola 1, the **runtime** assertion is limited to clean render (`console.error` not called) and the legacy `body` fallback; the field coverage is asserted at the type level, never by a tautological `expect(props.x).toBe(...)`.
 - [ ] The remaining local intersection, if any, is limited to props not declared in `ConversationsPageProps` (`inboxes`, `agents`, `contacts`, `can_simulate_inbound`).
@@ -611,7 +614,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 3. **Primitives.** Nine files, one pass. `sheet.tsx`, `select.tsx`, and `dialog.tsx` are the only ones with real logic; `separator.tsx`, `textarea.tsx`, and `checkbox.tsx` are thin. Gate: `npm run check` with `denyWarnings: true` — the strictest signal in the repo, and it is unforgiving.
 4. **i18n.** Dictionary keys before wiring, `es.ts` then `en.ts` then `index.ts`. The parity guarantee is a compile error, so it is verified by `types:check`, not by reading. Gate: `npm run types:check` + the new `i18n.test.ts`.
 5. **Presence.** The smallest change in the wave — one exported function plus one constant, appended to a file that already has all the imports it needs (`isBrowser`, `readCsrfHeaders`, `getRealtimeSocketId` are all already imported at the top of `presence.ts`). Verify the diff is additive-only against the four protected functions.
-6. **Tests.** Rewrite `Index.additive-props.test.tsx` last so it can consume the finished `@/types` barrel in one edit. Then the two new test files. Then run the full suite and confirm the baseline count.
-7. **Final sweep.** `git diff --name-only HEAD` is the zero-regression proof: it must show exactly the 9 new primitive files, 3 new i18n files, 2 new test files, and modifications to only `resources/css/app.css`, `resources/js/types/{agent,conversation,tenant,index}.ts`, `resources/js/lib/presence.ts`, `resources/js/pages/Conversations/Index.additive-props.test.tsx`, and `.sdd/core/specs/FRONTEND_UI.md`. Anything else is out of scope by definition.
+6. **Tests.** Rewrite `Index.additive-props.test.tsx` last so it can consume the finished `@/types` barrel in one edit. Then the three new test files. Then run the full suite and confirm the baseline count.
+7. **Final sweep.** `git diff --name-only HEAD` is the zero-regression proof: it must show exactly the 9 new primitive files, 3 new i18n files, 3 new test files (`i18n.test.ts`, `presence.availability.test.ts`, `components/ui/primitives.test.tsx`), and modifications to only `resources/css/app.css`, `resources/js/types/{agent,conversation,tenant,index}.ts`, `resources/js/lib/presence.ts`, `resources/js/pages/Conversations/Index.additive-props.test.tsx`, and `.sdd/core/specs/FRONTEND_UI.md`. Anything else is out of scope by definition.
 
 **Slicing hint.** If the wave needs to be split for review, the natural cut is B1+B3 (tokens + types — zero executable surface, cheapest to revert) followed by B2 (primitives), then B4+B5 (two independent clients), then B6. B2 does not depend on B1, B4, or B5; it depends only on `resources/js/lib/utils.ts`.
