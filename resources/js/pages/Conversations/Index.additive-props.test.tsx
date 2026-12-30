@@ -3,9 +3,11 @@
  *
  * Renders resources/js/pages/Conversations/Index.tsx with additive backend
  * props: locale, supported_locales, inbox open_count (including 0), retrieved
- * chunk item_title, system_event/system_params, and historical notes that
- * retain a body fallback. Asserts clean rendering without console errors using
- * local test types and narrow casts without `any`.
+ * chunk item_title (on ai_turn_traces), system_event/system_params, and
+ * historical notes that retain a body fallback. Note: Conversations/Index.tsx
+ * does not yet render the additive fields, so this test validates clean
+ * rendering and body fallback without console errors using backend-aligned
+ * fixtures and local types without `any`.
  */
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -80,16 +82,23 @@ type AdditiveInbox = ConversationInbox & {
 };
 
 type AdditiveRetrievedChunk = {
-    chunk_uuid: string;
-    item_title?: string;
-    score?: number;
-    excerpt?: string;
+    item_uuid: string;
+    collection_uuid: string;
+    chunk_index: number;
+    source: string;
+    score: number;
+    item_title: string;
+};
+
+type AdditiveAITurnTrace = {
+    uuid: string;
+    outcome: string;
+    retrieved_chunks: AdditiveRetrievedChunk[];
 };
 
 type AdditiveMessage = Message & {
-    system_event?: string | null;
-    system_params?: Record<string, string | number | boolean | null> | null;
-    retrieved_chunks?: AdditiveRetrievedChunk[];
+    system_event?: string;
+    system_params?: Record<string, string>;
 };
 
 type AdditiveConversationDetail = Omit<ConversationDetail, 'inbox' | 'messages'> & {
@@ -102,6 +111,7 @@ type AdditiveConversationsPageProps = Omit<ConversationsPageProps, 'inboxes' | '
     supported_locales?: string[];
     inboxes?: AdditiveInbox[];
     selected_conversation?: AdditiveConversationDetail | null;
+    ai_turn_traces?: AdditiveAITurnTrace[];
 };
 
 // ---------------------------------------------------------------------------
@@ -182,23 +192,7 @@ const MESSAGES: AdditiveMessage[] = [
         body: 'Your order is in transit according to our Shipping Policy.',
         delivery_status: 'sent',
         external_message_id: null,
-        channel_metadata: {
-            retrieved_chunks: [
-                {
-                    chunk_uuid: 'chunk-1',
-                    item_title: 'Shipping Policy FAQ',
-                    score: 0.91,
-                },
-            ],
-        },
-        retrieved_chunks: [
-            {
-                chunk_uuid: 'chunk-1',
-                item_title: 'Shipping Policy FAQ',
-                score: 0.91,
-                excerpt: 'Orders typically arrive within 3–5 business days.',
-            },
-        ],
+        channel_metadata: {},
         attempts: 0,
         last_error: null,
         created_at: '2026-12-30T11:02:00Z',
@@ -210,10 +204,9 @@ const MESSAGES: AdditiveMessage[] = [
         sender_type: 'system',
         sender_agent: null,
         body: 'Conversation assigned to Support Team.',
-        system_event: 'conversation.assigned',
+        system_event: 'agent_assigned',
         system_params: {
-            assignee_name: 'Support Team',
-            count: 1,
+            agent_name: 'Support Team',
         },
         delivery_status: 'sent',
         external_message_id: null,
@@ -272,10 +265,26 @@ function makeProps(overrides: Partial<AdditiveConversationsPageProps> = {}): Add
         membership: { role: 'agent', availability: 'online', last_active_at: null },
         status: null,
         locale: 'en',
-        supported_locales: ['en', 'es'],
+        supported_locales: ['es', 'en'],
         inboxes: [INBOX_ZERO, INBOX_OPEN],
         conversations: makePaginated([CONVERSATION]),
         selected_conversation: selected,
+        ai_turn_traces: [
+            {
+                uuid: '01950000-0000-7000-8000-000000000201',
+                outcome: 'replied',
+                retrieved_chunks: [
+                    {
+                        item_uuid: '01950000-0000-7000-8000-000000000301',
+                        collection_uuid: '01950000-0000-7000-8000-000000000401',
+                        chunk_index: 0,
+                        source: 'hybrid',
+                        score: 0.91,
+                        item_title: 'Shipping Policy FAQ',
+                    },
+                ],
+            },
+        ],
         filters: {
             category: '',
             status: 'open',

@@ -29,6 +29,7 @@ export interface Inbox {
     reply_to_address: string | null;
     is_active: boolean;
     has_secret: boolean;
+    open_count?: number;
     readonly webhook_url: string;
     whatsapp_config?: WhatsAppConfig | null;
     created_at: string;

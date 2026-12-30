@@ -58,6 +58,7 @@ export interface ConversationInbox {
     category: string;
     is_active: boolean;
     deleted_at: string | null;
+    open_count?: number;
 }
 
 /**
@@ -102,11 +103,25 @@ export interface Message {
     delivery_status: MessageDeliveryStatus;
     external_message_id: string | null;
     channel_metadata: Record<string, unknown>;
+    system_event?: string;
+    system_params?: Record<string, string>;
     attempts: number;
     last_error: string | null;
     attachments?: Attachment[];
     created_at: string;
     updated_at: string;
+}
+
+/**
+ * Projected retrieved knowledge chunk attached to an AI turn trace.
+ */
+export interface AITurnTraceChunk {
+    item_uuid: string;
+    collection_uuid: string;
+    chunk_index: number;
+    source: string;
+    score: number;
+    item_title: string;
 }
 
 /**

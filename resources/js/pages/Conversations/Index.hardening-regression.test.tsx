@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
     Agent,
+    AITurnTraceChunk,
     Contact,
     Conversation,
     ConversationDetail,
@@ -307,14 +308,6 @@ interface ConversationTabCounts {
     closed: number;
 }
 
-interface AITurnTraceChunk {
-    item_uuid: string;
-    collection_uuid: string;
-    chunk_index: number;
-    source: string;
-    score: number;
-}
-
 interface AITurnTrace {
     uuid: string;
     trigger_message_uuid: string | null;
@@ -421,6 +414,7 @@ const SANITIZED_AI_TURN_TRACES: AITurnTrace[] = [
                 chunk_index: 0,
                 source: 'Refund Policy',
                 score: 0.91,
+                item_title: 'Refund Policy',
             },
         ],
         retry_count: 0,

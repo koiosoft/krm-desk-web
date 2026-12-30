@@ -2,9 +2,10 @@
  * UIT002 — Inboxes/Index additive locale and inbox-count props tests.
  *
  * Renders resources/js/pages/Inboxes/Index.tsx with additive locale,
- * supported_locales, and inbox count props (open_count, unread_count,
- * open_conversations_count, including 0). Asserts clean rendering without
- * console errors using local test types and narrow casts without `any`.
+ * supported_locales, and inbox open_count props (including 0). Note:
+ * Inboxes/Index.tsx does not yet render these additive fields, so this test
+ * validates clean rendering without console errors using backend-aligned
+ * fixtures and local types without `any`.
  */
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -73,8 +74,6 @@ import InboxesIndex from '@/pages/Inboxes/Index';
 
 type AdditiveInbox = Inbox & {
     open_count?: number;
-    unread_count?: number;
-    open_conversations_count?: number;
 };
 
 interface AdditiveInboxesPageProps extends PageProps {
@@ -108,8 +107,6 @@ const INBOX_WITH_ZERO_COUNT: AdditiveInbox = {
     has_secret: false,
     webhook_url: `/webhooks/email/${TENANT.uuid}/01950000-0000-7000-8000-000000000110`,
     open_count: 0,
-    unread_count: 0,
-    open_conversations_count: 0,
     created_at: '2026-12-30T10:00:00Z',
     updated_at: '2026-12-30T10:00:00Z',
 };
@@ -134,8 +131,6 @@ const INBOX_WITH_COUNTS: AdditiveInbox = {
         has_app_secret: true,
     },
     open_count: 7,
-    unread_count: 2,
-    open_conversations_count: 7,
     created_at: '2026-12-30T10:00:00Z',
     updated_at: '2026-12-30T10:00:00Z',
 };
@@ -166,7 +161,7 @@ describe('Inboxes/Index additive props', () => {
             membership: { role: 'owner', availability: 'online', last_active_at: null },
             status: null,
             locale: 'es',
-            supported_locales: ['en', 'es'],
+            supported_locales: ['es', 'en'],
             inboxes: [INBOX_WITH_ZERO_COUNT, INBOX_WITH_COUNTS],
         };
 

@@ -8,6 +8,7 @@ export {
     MESSAGE_SENDER_TYPES,
 } from './conversation';
 export type {
+    AITurnTraceChunk,
     Attachment,
     AttachmentStatus,
     AttachmentUpdatedEvent,
