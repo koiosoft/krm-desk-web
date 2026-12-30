@@ -1,29 +1,33 @@
 # Database & RLS Readiness
 
 ## 1. Purpose
-Define the normative database role separation and Row-Level Security (RLS) readiness invariants for KRM-Desk so tenant isolation can be enforced reliably from day one.
+Define the normative database role separation and Row-Level Security (RLS) invariants for KRM-Desk as implemented through migration `2024_01_01_000190_add_conversation_unread_count_and_automation_indexes`.
 
 ## 2. Role Separation Invariants
-- **Runtime least privilege:** The application runtime **MUST** connect using a dedicated least-privilege role that is neither a superuser, nor a role/database creator, nor capable of bypassing RLS.
-- **No runtime ownership:** The runtime role **MUST NOT** own schema tables or hold DDL privileges in the application schema.
-- **Migration ownership:** Schema migrations **MUST** execute under a separate dedicated owner role with schema-modification privileges, distinct from the runtime role.
-- **Default privileges:** The runtime role **MUST** automatically receive only schema usage, data-manipulation permissions on tables, and usage permissions on sequences created by the migration owner role, with a safe fallback for managed PostgreSQL providers where the owner role may differ.
+- **Runtime least privilege (`krm_app`):** `rolsuper = f`, `rolcreatedb = f`, `rolcreaterole = f`, `rolbypassrls = f`, `has_schema_privilege('krm_app', 'public', 'CREATE') = f`.
+- **No runtime ownership:** `krm_app` **MUST NOT** own schema tables or hold DDL privileges in `public`.
+- **Migration ownership (`krm_migrator`):** Schema migrations execute under `DB_MIGRATE_URL`, distinct from `krm_app`.
+- **Zero `SECURITY DEFINER`:** There are **0** `SECURITY DEFINER` functions in non-system schemas.
 
-## 3. Initialization Contract
-- Database initialization **MUST** be idempotent so repeated executions succeed safely without failing on existing roles, extensions, or grants.
-- Database initialization **MUST** remain cloud-portable and **MUST NOT** assume or hardcode the default superuser role name of a single hosting environment.
-- Required cryptographic and UUID database extensions **SHOULD** be enabled during initialization rather than ad hoc inside application code.
+## 3. Tenant-Scoped Tables with `ENABLE + FORCE ROW LEVEL SECURITY` (19/19)
+All 19 tenant-scoped tables enforce `relrowsecurity = true AND relforcerowsecurity = true`:
+- **4 explicit policies** (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) — 18 tables:
+  `agent_ai_configs`, `agents`, `ai_models`, `ai_profile_knowledge_collections`, `ai_profiles`, `ai_providers`, `ai_turn_logs`, `attachments`, `contact_notes`, `contacts`, `conversations`, `inboxes`, `knowledge_chunks`, `knowledge_collections`, `knowledge_items`, `messages`, `tenant_users`, `visitors`.
+- **1 explicit policy** (`SELECT` only) — 1 table:
+  `tenants`.
 
-## 4. Migration Contract
-- Schema changes **MUST** be applied through forward-only migrations executed with the migration owner credentials.
-- Runtime application startup **MUST NOT** require DDL privileges.
+## 4. Composite Foreign Keys & `ON DELETE` Rules
+- **Tenant-scoped FK invariant:** References between tenant-scoped tables use composite foreign keys `(tenant_id, <col>)` — currently **28 composite FKs** verified in `krm_desk`.
+- **Nullable columns:** Use `ON DELETE SET NULL (<col>)` (PostgreSQL 15+ column-list syntax) so `tenant_id` is never nulled on parent deletion.
+- **Tenant cascades:** Preserve `ON DELETE NO ACTION` on references where tenant deletion cascades or history must not be silently orphaned.
+- **Single-column exception:** `webhook_endpoints_inbox_id_foreign` (`webhook_endpoints.inbox_id -> inboxes.id`) lives on the non-RLS webhook lookup table; all tenant-scoped-to-tenant-scoped references remain composite.
 
-## 5. Verification Invariants
-- The runtime role lacks superuser, bypass-RLS, and table-ownership privileges.
-- Runtime data-manipulation operations succeed on tables and sequences created by the migration owner role.
-- **Inspecting RLS-guarded tables:** The `tenants` table enforces `FORCE ROW LEVEL SECURITY`
-  and carries only a `SELECT` policy, so the migration owner role (`DB_MIGRATE_URL`,
-  `krm_migrator`) returns **zero rows** when queried directly even though the data is present.
-  For ad-hoc inspection use the superuser test connection (`DB_TEST_URL`), not the migration
-  connection. Seeders work around this by temporarily running
-  `ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY` inside their transaction and restoring it.
+## 5. `pgvector` Extension Privilege Model
+- `vector` (v1.0.0) is installed by superuser in `docker/postgres/init.sql` in both **`krm_desk`** and **`template1`** so ephemeral test databases (`krm_desk_test_N`) inherit it automatically.
+- Migrations include a non-superuser `DO $$` guard so `krm_migrator` does not require superuser privileges when `vector` is already present.
+
+## 6. Periodic Scheduler & RLS Pattern
+- Background tasks in `commands/schedule.go` enumerate active tenants from `webhook_tenants WHERE is_active = true`, then open `WithTenantOnlyTx` per tenant and claim rows using `FOR UPDATE SKIP LOCKED` to remain RLS-safe and horizontally safe.
+
+## 7. Verification Invariants
+- Inspecting RLS-guarded tables directly with `krm_migrator` returns **zero rows**; use `DB_TEST_URL` (superuser) for ad-hoc inspection or `SET LOCAL ROLE krm_app` inside RLS tests.

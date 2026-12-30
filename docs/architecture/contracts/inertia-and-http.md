@@ -1,37 +1,42 @@
-# Contratos Inertia y HTTP
+# Contratos Inertia y HTTP — KRM-Desk
 
-> **Fuente:** salida real de `go run . route:list` y `routes/{web,webhooks,api,channels}.go`.
+> **Última actualización:** 2026-12-30 (post-Sprint 2B-2A). Verificado contra `go run . route:list` y `handlers/conversations/`.
 
-| Método | Ruta | Tipo | Handler Go | Página React | Props / Payload | Estado |
-| --- | --- | --- | --- | --- | --- | --- |
-| `GET\|HEAD` | `/up` | JSON/Health | health check | — | `200 OK` | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/` | Inertia | `welcome.Show` | `Welcome.tsx` | `PageProps` | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/login` | Inertia | `auth.Login` | `Auth/Login.tsx` | `PageProps` | `[IMPLEMENTED]` |
-| `POST` | `/login` | Auth | `auth.Login` | — | credenciales de sesión | `[IMPLEMENTED]` |
-| `POST` | `/logout` | Auth | `auth.Logout` | — | invalida sesión | `[IMPLEMENTED]` |
-| `POST` | `/tenant/switch` | Auth/Inertia | `tenant_switch.Switch` | — | `tenant_uuid` | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/dashboard` | Inertia | `dashboard.Show` | `Dashboard.tsx` | `PageProps` | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/attachments/{uuid}` | Storage | `attachment.Show` | — | stream del adjunto bajo RLS | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/conversations` | Inertia | `conversations.Index` | `Conversations/Index.tsx` | `ConversationsPageProps` | `[IMPLEMENTED]` |
-| `POST` | `/conversations` | Inertia | `conversations.Store` | — | crear conversación | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/conversations/{uuid}` | Inertia | `conversations.Show` | `Conversations/Index.tsx` | `ConversationsPageProps` + `selected_conversation` | `[IMPLEMENTED]` |
-| `POST` | `/conversations/{uuid}/messages` | Inertia/JSON | `conversations.StoreMessage` | — | `body`, dirección/tipo, adjuntos | `[IMPLEMENTED]` |
-| `POST` | `/conversations/{uuid}/status` | Inertia/JSON | `conversations.UpdateStatus` | — | `status` (`open`/`abandoned`/`resolved`) | `[IMPLEMENTED]` |
-| `POST` | `/conversations/{uuid}/simulate-inbound` | JSON (dev/test) | `conversations.SimulateInbound` | — | solo si `APP_ENV` es `local` o `testing` | `[IMPLEMENTED]` |
-| `POST` | `/conversations/{uuid}/typing` | JSON | `conversations.Typing` | — | indicador de escritura | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/inboxes` | Inertia | `inboxes.Index` | `Inboxes/Index.tsx` | `Inbox[]` + `InboxFlashData` | `[IMPLEMENTED]` |
-| `POST` | `/inboxes` | Inertia | `inboxes.Store` | — | config inbox; flash `revealed_webhook_secret` | `[IMPLEMENTED]` |
-| `PUT` | `/inboxes/{uuid}` | Inertia | `inboxes.Update` | — | actualización parcial de inbox | `[IMPLEMENTED]` |
-| `POST` | `/inboxes/{uuid}/toggle` | Inertia | `inboxes.Toggle` | — | alterna `is_active` | `[IMPLEMENTED]` |
-| `DELETE` | `/inboxes/{uuid}` | Inertia | `inboxes.Destroy` | — | soft delete (`deleted_at`) | `[IMPLEMENTED]` |
-| `POST` | `/inboxes/{uuid}/rotate-secret` | Inertia | `inboxes.RotateSecret` | — | rota `webhook_secret`; flash one-time | `[IMPLEMENTED]` |
-| `POST` | `/presence/heartbeat` | JSON | `presence.Heartbeat` | — | mantiene agente `online` | `[IMPLEMENTED]` |
-| `POST` | `/presence/disconnect` | JSON | `presence.Disconnect` | — | marca agente desconectado | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/api/version` | JSON | `routes.version` | — | versión de app | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/webhooks/{channel}/{tenant_uuid}/{inbox_uuid}` | Webhook | `webhook.Verify` | — | verificación challenge sin sesión/CSRF | `[IMPLEMENTED]` |
-| `POST` | `/webhooks/{channel}/{tenant_uuid}/{inbox_uuid}` | Webhook | `webhook.Receive` | — | evento entrante sin sesión/CSRF | `[IMPLEMENTED]` |
-| `POST` | `/broadcasting/auth` | Auth/WS | `routing.(*Channels).Authorize` | — | autoriza canales privados Reverb | `[IMPLEMENTED]` |
-| `GET\|HEAD\|PUT` | `/storage/private/local/{path...}` | Storage | `mountedDisk.serve` | — | disco privado local | `[IMPLEMENTED]` |
-| `GET\|HEAD\|PUT` | `/storage/{path...}` | Storage | `mountedDisk.serve` | — | disco público | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/{fallback...}` | Inertia | Closure (`404`) | `Error.tsx` | error HTTP | `[IMPLEMENTED]` |
-| `GET\|HEAD` | `/api/{fallback...}` | JSON | `notFound` | — | `404` JSON | `[IMPLEMENTED]` |
+## 1. Rutas principales (`conversations`)
+| Método | URI | Nombre | Handler |
+| --- | --- | --- | --- |
+| `GET\|HEAD` | `/conversations` | `conversations.index` | `conversations.Index` |
+| `POST` | `/conversations` | `conversations.store` | `conversations.Store` |
+| `GET\|HEAD` | `/conversations/{uuid}` | `conversations.show` | `conversations.Show` |
+| `POST` | `/conversations/{uuid}/messages` | `conversations.messages.store` | `conversations.StoreMessage` |
+| `POST` | `/conversations/{uuid}/status` | `conversations.status` | `conversations.UpdateStatus` |
+| `POST` | `/conversations/{uuid}/typing` | `conversations.typing` | `conversations.Typing` |
+| `POST` | `/conversations/{uuid}/take-control` | `conversations.take_control` | `conversations.TakeControl` |
+| `POST` | `/conversations/{uuid}/return-to-ai` | `conversations.return_to_ai` | `conversations.ReturnToAI` |
+| `POST` | `/conversations/{uuid}/read` | `conversations.read` | `conversations.MarkRead` |
+| `POST` | `/conversations/{uuid}/simulate-inbound` | `conversations.simulate_inbound` | `conversations.SimulateInbound` *(solo `local`/`testing`)* |
+
+### Acciones de control y lectura
+- `POST /conversations/{uuid}/take-control`: asigna el agente humano activo del usuario actual, pausa IA (`ai_paused = true`, `ai_pause_reason = 'human_takeover'`), limpia `unread_count`, inserta nota interna del sistema y emite eventos post-COMMIT.
+- `POST /conversations/{uuid}/return-to-ai`: reactiva la automatización IA de la conversación, inserta nota interna del sistema y emite eventos post-COMMIT.
+- `POST /conversations/{uuid}/read`: reinicia `unread_count` de la conversación.
+
+## 2. Filtros combinados de `GET /conversations`
+Definidos en `handlers/conversations/filters.go` (`ConversationFilters`):
+- `inbox_uuids`: lista o CSV de UUIDs válidos.
+- `channels`: lista o CSV de canales soportados (`models.IsSupportedInboxChannel`).
+- `tab`: `open` | `unassigned` | `mine` | `closed`.
+  - `unassigned` incluye conversaciones `open` con `assigned_agent_id IS NULL` o `(ai_paused = TRUE AND effectiveAgentKind <> 'human')` (si el agente asignado está inactivo, se evalúa como cadena vacía `''` — regla **`F2`**).
+- `ai_state`: `human` | `ai_paused` | `ai_active`.
+- `window`: `expiring` (<= 4h) | `expired`.
+- `category`: string recortado (<= 100 chars).
+- `q`: búsqueda textual incluyendo `messages.body` (**`F3`**).
+- `status`: filtro de estado (`open` / `abandoned` / `resolved`).
+- `assigned_agent_uuid`: filtro por UUID de agente asignado.
+
+## 3. Props aditivos en `Conversations/Index`
+- En cada `ConversationProp`: `unread_count`, `ai_paused`, `ai_pause_reason`, `ai_control_state`.
+- A nivel de página: `tab_counts` (`open`, `unassigned`, `mine`, `closed`), `filtered_total`.
+- Cuando hay `selected_conversation`: `ai_turn_traces` (acotado a los últimos **50** turnos, proyectado y sanitizado sin IDs internos, rutas de disco ni vectores crudos).
+  - Cada chunk en `retrieved_chunks`: `{ item_uuid, collection_uuid, chunk_index, source, score }`.
+- En `MessageProp`: `attempts` representa el **total de claims** (**`F4`**).

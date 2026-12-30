@@ -1,7 +1,9 @@
 # Frontend & UI Base Contract
 
-## 1. Stack Invariants
-- The frontend **MUST** use the installed React, TypeScript, Tailwind CSS v4, Inertia, and Vite tooling.
+## 1. Stack & Tooling Invariants
+- The frontend **MUST** use the installed React, TypeScript, Tailwind CSS v4, Inertia v3, and Vite (`vp`) tooling.
+- Code formatting and linting run via `npm run check` (`vp check`), expecting **0 errors, 0 warnings**.
+- Unit and UI component tests run exclusively via **`npx vitest run`** (`jsdom` environment). Browser E2E harnesses (Playwright, Cypress, Puppeteer) **MUST NOT** be introduced.
 - Vue.js and Pinia **MUST NOT** be introduced.
 - Tailwind v3 configuration patterns incompatible with Tailwind CSS v4 **MUST NOT** be introduced.
 

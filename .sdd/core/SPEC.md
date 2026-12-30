@@ -1,9 +1,10 @@
 # KRM-Desk Core Specification
 
 ## 1. Architecture Overview
-KRM-Desk is built on **Laravel for Go** with an **Inertia + React + TypeScript + Tailwind CSS v4** frontend. The repository **MUST** preserve the native Laravel for Go root layout, including:
+KRM-Desk is a multi-tenant omnichannel customer support platform built on **Laravel for Go** with an **Inertia v3 + React + TypeScript + Tailwind CSS v4** frontend, PostgreSQL 18 (`pgvector/pgvector:pg18`), Redis 7, and Reverb WebSockets. The repository **MUST** preserve the native Laravel for Go root layout, including:
 
 - `bootstrap/`, `routes/`, `handlers/`, `models/`, `services/`, `commands/`, `jobs/`, `events/`, `listeners/`, `database/`, `resources/`, `public/`, `storage/`, and `tests/`.
+- Domain packages at root: `conversation/`, `inbox/`, `llm/`, `middleware/`, `validators/`, and `ws/`.
 - Framework and agent metadata at root (`.agents/`, `AGENTS.md`, `CLAUDE.md`, `go.mod`, `package.json`).
 
 The application **MUST NOT** be moved into a subdirectory.
@@ -11,17 +12,25 @@ The application **MUST NOT** be moved into a subdirectory.
 ## 2. Global Guardrails
 - **Framework truth:** Agents **MUST** consult the installed Laravel for Go documentation via the repository skills under `.agents/skills/` before using framework APIs. Laravel PHP APIs **MUST NOT** be assumed or imitated.
 - **Frontend stack guardrail:** The frontend **MUST** use React, TypeScript, Tailwind CSS v4, and shadcn/ui exclusively. Vue.js and Pinia **MUST NOT** be introduced.
-- **Clean Room / License guardrail:** Development **MUST** remain clean-room and AGPLv3-compliant. Source code from LibreDesk **MUST NOT** be copied into this repository.
-- **Least-privilege & RLS readiness:** Database access **MUST** separate runtime least-privilege credentials from schema migration ownership from day one.
+- **Clean Room / License guardrail:** Development **MUST** remain clean-room and AGPLv3-compliant. Source code from LibreDesk (or `.reversa/`, `_reversa_sdd/`, `_reversa_docs/`) **MUST NOT** be copied into or referenced from this repository.
+- **Least-privilege & RLS enforcement:** Database access **MUST** separate runtime least-privilege credentials (`krm_app`) from schema migration ownership (`krm_migrator`). All 19 tenant-scoped tables enforce `ENABLE + FORCE ROW LEVEL SECURITY`.
 
-## 3. Sub-Spec Registry
+## 3. Core Subsystems Implemented (through migration `000190`)
+- **Multi-Tenant RLS & Auth:** `WithUserTx`, `WithTenantTx`, `WithTenantOnlyTx`, Redis-backed sessions (`services/session_index.go`), workspace switching (`handlers/tenant_switch`), and presence tracking (`handlers/presence`, `ws/presence.go`, `jobs/check_agent_offline.go`).
+- **Core Messaging & Channels:** `inboxes`, `conversations`, `messages`, `contacts`, `visitors`, `contact_notes`, `attachments` (`services/local_media_storage.go`), `inbox/email.go`, and `inbox/whatsapp.go` (WhatsApp Cloud API webhook, media download, and delivery status processing).
+- **Realtime Broadcasting:** Typed `ws.Broadcaster` port (`ws/broadcaster.go`) with `ReverbBroadcaster` and `RecordingBroadcaster` (for tests). Private channels `tenant.{tenant_uuid}.inboxes` and `tenant.{tenant_uuid}.conversation.{conversation_uuid}`.
+- **AI Engine & JEV Supervisor (`llm/`, `services/`, `jobs/`):** `LLMDriver` (`openai_compatible` + `Embed`), `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs`, message coalescence, and JEV supervision.
+- **Knowledge Base Phase 1 & Hybrid RAG:** `knowledge_collections`, `knowledge_items`, `knowledge_chunks` (`pgvector` `vector`), `ai_profile_knowledge_collections`, `business_snippets`, and RRF hybrid search with `lexical_fallback`.
+- **Automation & Recovery (`commands/schedule.go`):** Periodic tenant-iterated tasks (`webhook_tenants WHERE is_active = true` + `WithTenantOnlyTx` + `FOR UPDATE SKIP LOCKED`) covering abandoned conversation transitions, outbound `processing` recovery (`E6`), and post-COMMIT AI turn reconciliation over `ai_turn_logs` (without an `outbox_events` table).
+
+## 4. Sub-Spec Registry
 | Sub-Spec | Path | Responsibility |
 |---|---|---|
-| Conventions | [CONVENTIONS.md](CONVENTIONS.md) | Programming style agreements, layering, naming, error handling, and verified skills |
-| Database & RLS | [specs/DATABASE_RLS.md](specs/DATABASE_RLS.md) | Least-privilege runtime role, migration ownership, idempotent/cloud-portable init |
-| Infra & Docker | [specs/INFRA_DOCKER.md](specs/INFRA_DOCKER.md) | Hybrid dev topology, single multi-stage non-root image, asset separation, task runner |
-| Environment | [specs/ENVIRONMENT.md](specs/ENVIRONMENT.md) | Credential separation, backing service drivers, realtime/encryption keys, secret hygiene |
-| Frontend & UI | [specs/FRONTEND_UI.md](specs/FRONTEND_UI.md) | React/Tailwind v4/shadcn/ui invariants and white-label semantic CSS token rules |
+| Conventions | [CONVENTIONS.md](CONVENTIONS.md) | Programming style, layering, naming, `ws.Broadcaster`, external-HTTP/tx rules, and SDD closure discipline |
+| Database & RLS | [specs/DATABASE_RLS.md](specs/DATABASE_RLS.md) | 19/19 RLS-forced tables, 28 composite FKs, `pgvector` privilege model, and scheduler rules |
+| Infra & Docker | [specs/INFRA_DOCKER.md](specs/INFRA_DOCKER.md) | Hybrid dev topology, `pgvector/pgvector:pg18`, `template1`, non-root image, task runner |
+| Environment | [specs/ENVIRONMENT.md](specs/ENVIRONMENT.md) | Credential separation, `AI_*`, `AUTOMATION_*`, `OUTBOUND_*`, and `AI_RECONCILE_*` env contracts |
+| Frontend & UI | [specs/FRONTEND_UI.md](specs/FRONTEND_UI.md) | React/Tailwind v4/shadcn/ui invariants, `vp check`, `vitest` (`jsdom`), and white-label tokens |
 
-## 4. Scope Boundaries
-This Layer 0 corpus governs infrastructure invariants, packaging, environment contracts, and programming conventions. Domain entities (`tenants`, `inboxes`, `conversations`, `messages`), table-specific RLS policies, multi-tenant authentication flows, and external integrations (WhatsApp, OpenRouter/JEV, Meta, MercadoLibre) are deferred to Sprint 1 specifications.
+## 5. Canonical Status Vocabulary
+Queue states are `Pending` / `In Progress` / `Completed` / `Failed` (worker execution state only). Acceptance is recorded orthogonally per ACK as `approved` / `correction` during Review, with real CLI verification evidence required before closure.

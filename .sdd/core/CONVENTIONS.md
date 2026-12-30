@@ -2,7 +2,6 @@
 
 ## 1. Skills & Framework Alignment
 Implementation and review tasks **MUST** consult the verified skill folders under `.agents/skills/`:
-
 - `writing-laravel-go-apps`
 - `database-and-models`
 - `validation-and-input`
@@ -15,6 +14,7 @@ Implementation and review tasks **MUST** consult the verified skill folders unde
 ## 2. Layering & Dependencies
 - Handlers **MUST** stay lean and resource-oriented, delegating reusable business logic to services and persistence concerns to models or DB helpers.
 - Models **MUST NOT** depend on HTTP handlers or Inertia responses.
+- **Channel capabilities:** Centralize supported channel helpers in `models/inbox.go` to avoid import cycles between `models` and `inbox`.
 - Avoid speculative repositories or abstract wrapper layers; prefer direct, cohesive domain functions and shallow structure.
 
 ## 3. Naming Conventions
@@ -24,21 +24,33 @@ Implementation and review tasks **MUST** consult the verified skill folders unde
 - Database objects (tables, columns, indexes, roles) **MUST** use consistent `snake_case`.
 - API and Inertia JSON payload keys **MUST** use `snake_case` (matching database columns), while local TypeScript variables, hooks, and utilities **MUST** use `camelCase`.
 
-## 4. Error Handling & Responses
+## 4. Realtime Broadcasting (`ws.Broadcaster`)
+- All realtime emissions **MUST** go through the typed `ws.Broadcaster` port (`ws/broadcaster.go`). Direct calls to `ws.Publish*` outside `ws/` are forbidden.
+- Transactional broadcasts **MUST** execute strictly **post-COMMIT**.
+- Tests **MUST** inject `ws.RecordingBroadcaster` instead of hitting a live Reverb server.
+
+## 5. External HTTP, Transactions & Clock
+- **Never** hold an open PostgreSQL transaction during external HTTP calls (LLM, Embeddings, WhatsApp Cloud API). Read/claim state in a short transaction, perform I/O outside, then commit results in a second short transaction.
+- Use `date.Now(ctx)` instead of `time.Now()` for deterministic clock behavior in tests and domain logic.
+
+## 6. Error Handling & Responses
 - Errors **MUST** be handled explicitly and **MUST NOT** be silently swallowed.
 - Distinguish domain/validation errors from infrastructure errors so HTTP and Inertia responses return consistent, user-safe errors without leaking internal details.
 
-## 5. Context, Concurrency & State
+## 7. Context, Concurrency & State
 - Request or task context **MUST** be passed explicitly across layers.
 - Avoid global mutable state.
 - Cache keys **SHOULD** be designed to support tenant scoping from day one.
 
-## 6. Frontend Coding Style
+## 8. Frontend Coding Style
 - TypeScript **MUST** remain strict without `any`.
 - Server-derived data **SHOULD** flow through Inertia props rather than duplicated global client state; local component state **SHOULD** stay scoped to UI interactions.
 - Reusable UI **MUST** compose shadcn/ui primitives and use semantic CSS variables instead of hardcoded colors.
 
-## 7. Testing & Change Hygiene
+## 9. Testing, Verification & SDD Closure Discipline
 - Tests **MUST** focus on application behavior rather than framework internals.
 - Changes **MUST** use minimal, scoped diffs matching sibling files and avoid unrelated refactoring.
-- Backend code **MUST** stay formatted and vetted; frontend code **MUST** pass typecheck and lint/format checks before closing a task.
+- Backend code **MUST** stay formatted (`gofmt`), vetted (`go vet ./...`), and race-checked on critical packages.
+- Frontend code **MUST** pass `npm run types:check`, `npm run check` (`vp check`, 0 errors / 0 warnings), and builds.
+- **UI tests (`run_ui: true`)** run exclusively via `npx vitest run` (`jsdom`). Playwright, Cypress, and Puppeteer are forbidden.
+- **SDD Closure Discipline:** Never mark artifacts as `Completed` or approve ACKs with an empty `## Justification`. Every closure **MUST** include real CLI execution evidence (exit codes and test counts).

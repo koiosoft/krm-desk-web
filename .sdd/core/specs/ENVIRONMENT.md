@@ -1,15 +1,39 @@
 # Environment Configuration Contract
 
 ## 1. Credential Separation
-- Environment configuration **MUST** maintain distinct connection variables for runtime database access (least-privilege role) and schema migration execution (owner role).
-- Runtime code **MUST NOT** rely on migration or administrative database credentials.
-- Test database creation **MUST** use a dedicated `DB_TEST_URL` variable (invoked by `make test` for `laraveltest.RefreshDatabase`) so the runtime role (`krm_app`) remains strictly `NOCREATEDB` and `NOBYPASSRLS`. Sprint 1 RLS tests **MUST** drop privileges (e.g., `SET LOCAL ROLE krm_app`) so RLS policies are enforced.
+- Environment configuration **MUST** maintain distinct connection variables:
+  - `DATABASE_URL` — runtime least-privilege role (`krm_app`).
+  - `DB_MIGRATE_URL` — schema migration owner role (`krm_migrator`).
+  - `DB_TEST_URL` — superuser URL used solely by `make test` / `laraveltest.RefreshDatabase` to create ephemeral test databases (`krm_desk_test_N`).
+- Runtime code **MUST NOT** rely on `DB_MIGRATE_URL` or `DB_TEST_URL`. RLS tests drop privileges (e.g., `SET LOCAL ROLE krm_app`).
 
 ## 2. Backing Services
-- Sessions, caching, and queues **MUST** be configured to use the in-memory data store service rather than relational database tables once local infrastructure is active.
+- Sessions, caching, and queues default to Redis (`SESSION_DRIVER=redis`, `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`).
+- Storage defaults to local disk (`FILESYSTEM_DISK=local`, `MEDIA_DISK=local`, `MAX_ATTACHMENT_BYTES=16777216`).
 
-## 3. Realtime & Security Keys
-- Environment templates **MUST** document baseline realtime broadcasting (Reverb) variables and the application encryption key using safe, non-sensitive placeholders.
+## 3. Realtime, WhatsApp & Security Keys
+- Reverb variables: `BROADCAST_CONNECTION=reverb`, `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`, `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME`, and matching `VITE_REVERB_*` keys.
+- WhatsApp Cloud API: `WHATSAPP_API_VERSION=v21.0`, `WHATSAPP_MEDIA_ALLOWED_HOSTS`.
+- Application encryption key: `APP_KEY` (placeholder in `.env.example`).
 
-## 4. Secret Hygiene
-- Real environment files containing credentials or keys **MUST** remain untracked and **MUST NOT** be committed to version control or copied into container images.
+## 4. AI Provider & Knowledge Seeders (`AI_*`)
+Optional configuration consumed by `make seed SEEDER=koiosoft-ai` and `make seed SEEDER=koiosoft-knowledge`:
+- `AI_PROVIDER_NAME`
+- `AI_PROVIDER_BASE_URL`
+- `AI_PROVIDER_API_KEY`
+- `AI_PRIMARY_MODEL_SLUG`
+- `AI_DECISION_MODEL_SLUG`
+- `AI_EMBEDDING_MODEL_SLUG=openai/text-embedding-3-small`
+- `AI_HTTP_REFERER`
+- `AI_APP_TITLE`
+
+## 5. Automation, Outbound Recovery & AI Reconciliation
+Defaults in `.env.example`:
+- `AUTOMATION_ABANDONED_AFTER_HOURS=24`
+- `OUTBOUND_PROCESSING_TIMEOUT_MINUTES=5`
+- `OUTBOUND_MAX_RECOVERY_ATTEMPTS=3`
+- `AI_RECONCILE_WINDOW_MINUTES=15`
+- `AI_RECONCILE_GRACE_SECONDS=120` *(coupled with `aiTurnUniqueFor = 300s`: grace must remain below the uniqueness window to avoid premature duplicate re-enqueueing)*
+
+## 6. Secret Hygiene
+- Real `.env` files containing credentials or keys **MUST** remain untracked and **MUST NOT** be committed to version control or copied into container images.

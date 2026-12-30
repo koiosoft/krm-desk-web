@@ -1,9 +1,9 @@
 # KRM-Desk — Arquitectura y Estado Actual
 
-> **Última actualización:** 2026-12-26 (pre-Sprint 2B)
-> **Raíz documental:** `web-platform/` (alineada con `docs/qa/`, `docs/architecture/erd/schema/` y `.sdd/inputs/FOLLOW_UP.md`).
-> **Nota:** `docs/architecture/erd/schema/` es salida autogenerada por `tbls` (`schema.json` / `schema.svg`) y no debe editarse a mano.
-> **Fuente de verdad:** código real, migraciones Go/SQL, `docs/architecture/erd/schema/schema.json`, `go run . route:list` y `go list ./...`.
+> **Última actualización:** 2026-12-30 (post-Sprint 2B-2A)
+> **Raíz documental:** `web-platform/` (alineada con `docs/qa/`, `docs/architecture/erd/` y `.sdd/inputs/FOLLOW_UP.md`).
+> **Nota:** `docs/architecture/erd/schema/` es salida autogenerada por `tbls` (`schema.json` / `schema.svg`) y no debe editarse a mano (`tbls` no instalado en este entorno; regenerar cuando esté disponible).
+> **Fuente de verdad:** código real, migraciones Go/SQL hasta `000190`, `psql` sobre `krm_desk`, `go run . route:list` y `go list ./...`.
 
 ---
 
@@ -51,20 +51,23 @@ Estados permitidos: `[IMPLEMENTED]`, `[IN_PROGRESS]`, `[PLANNED]`.
 | Adjuntos (`handlers/attachment`, `services/local_media_storage.go`, `services/attachment_validation.go`) | `[IMPLEMENTED]` | Almacenamiento local; `s3` permitido por CHECK en BD pero sin driver |
 | Presencia (`handlers/presence`, `ws/presence.go`, `jobs/check_agent_offline.go`) | `[IMPLEMENTED]` | Heartbeat, disconnect y job offline |
 | Webhooks (`handlers/webhook`, `routes/webhooks.go`) | `[IMPLEMENTED]` | Verificación GET y recepción POST sin sesión/CSRF |
-| Reverb / Broadcasting (`ws/authorization.go`, `ws/broadcast.go`, `routes/channels.go`) | `[IMPLEMENTED]` | Canales privados `tenant.{tenant_uuid}.inboxes` y `tenant.{tenant_uuid}.conversation.{conversation_uuid}` |
+| Reverb / Broadcasting (`ws/authorization.go`, `ws/broadcast.go`, `ws/broadcaster.go`, `routes/channels.go`) | `[IMPLEMENTED]` | Puerto tipado `ws.Broadcaster` (`ReverbBroadcaster` / `RecordingBroadcaster`); canales privados `tenant.{tenant_uuid}.inboxes` y `tenant.{tenant_uuid}.conversation.{conversation_uuid}` |
 | Canal Email (`inbox/email.go`) | `[IMPLEMENTED]` | Driver/configuración implementada |
 | Canal WhatsApp Cloud API (`inbox/whatsapp.go`, `jobs/download_whatsapp_media.go`, `jobs/process_whatsapp_status.go`) | `[IMPLEMENTED]` | Webhook, descarga de media y estados de entrega |
 | Canal Livechat | `[IN_PROGRESS]` | Valor en `inboxes_channel_check` y `interaction_type`; sin driver en `inbox/` |
 | Canales Meta (Instagram/Facebook) | `[PLANNED]` | Valor `meta` en `inboxes_channel_check`; sin driver ni rutas propias |
 | Canal MercadoLibre | `[PLANNED]` | Valor `mercadolibre` en `inboxes_channel_check`; sin driver ni rutas propias |
-| Capa de agentes IA / LLM y `supports_vision` | `[PLANNED]` | `agents.kind = 'ai'` ya está soportado en esquema, pero no existe runtime LLM ni flag `supports_vision` conectado en código |
-| Scheduler / `automation` (`E6`) | `[PLANNED]` | Recuperación de mensajes atascados en `processing` diferida a Sprint 2B |
+| Capa de agentes IA / LLM y Supervisor JEV (`llm/`, `services/`, `jobs/`) | `[IMPLEMENTED]` | `LLMDriver` (`openai_compatible` + `Embed`), coalescencia, JEV, `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs` |
+| Base de conocimiento Fase 1 y RAG híbrido (`pgvector`) | `[IMPLEMENTED]` | `knowledge_collections`, `knowledge_items`, `knowledge_chunks` (`vector` 1.0.0), `ai_profile_knowledge_collections`, RRF híbrido con `lexical_fallback` |
+| Scheduler / `automation` (`commands/schedule.go`, `E6`) | `[IMPLEMENTED]` | Transición a `abandoned`, recuperación de salientes `processing` (`E6`), reconciliador post-COMMIT sobre `ai_turn_logs` (sin tabla `outbox_events`) |
 
-### Tablas de base de datos (21)
+### Tablas de base de datos (30)
 
 | Grupo | Tablas | Estado |
 | --- | --- | --- |
 | Dominio / Canales (13) | `tenants`, `tenant_users`, `users`, `agents`, `contacts`, `visitors`, `contact_notes`, `inboxes`, `conversations`, `messages`, `attachments`, `webhook_tenants`, `webhook_endpoints` | `[IMPLEMENTED]` |
+| Motor IA (5) | `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs` | `[IMPLEMENTED]` |
+| Base de Conocimiento / RAG (4) | `knowledge_collections`, `knowledge_items`, `knowledge_chunks`, `ai_profile_knowledge_collections` | `[IMPLEMENTED]` |
 | Infraestructura (8) | `migrations`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `job_batch_jobs`, `failed_jobs` | `[IMPLEMENTED]` |
 
 > **Nota de runtime:** las 7 tablas de infraestructura (`sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `job_batch_jobs`, `failed_jobs`) existen en PostgreSQL por el esquema base de Laravel for Go, pero el runtime por defecto en `.env.example` usa **Redis** (`SESSION_DRIVER=redis`, `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`).
@@ -94,7 +97,7 @@ Ciclos registrados en `.sdd/logs/development-cycles/`:
 - `FEATURE-2026-12-25-134150` — Integración WhatsApp Cloud API y limpieza post-cierre.
 
 Estado de pendientes conocidos (`.sdd/inputs/FOLLOW_UP.md`):
-- **Abierto — `E6`:** Recuperación de mensajes salientes atascados en `processing` (diferido al scheduler de `automation` en Sprint 2B).
+- **0 ítems abiertos.** `E6` (recuperación de mensajes salientes atascados en `processing`) quedó resuelto en Sprint 2B-2A (`FEATURE-2026-12-29-200612`) junto con el scheduler de `automation` y el reconciliador post-COMMIT de `ai_turn_logs`.
 - **Resuelto en código actual:**
   - Override de `APP_ENV` en `make seed`: implementado en `Makefile` (`APP_ENV_SET` / `ORIG_APP_ENV`).
   - Tokens `:root`: definidos en `resources/css/app.css` con variables CSS Tailwind v4 (`oklch`).

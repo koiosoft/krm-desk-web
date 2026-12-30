@@ -1,63 +1,36 @@
-# Notas de Esquema (lo que `tbls` no refleja)
+# Notas de ERD, RLS, Roles e Invariantes (migración `000190`)
 
-## 1. Políticas RLS (Row-Level Security)
+> **Última actualización:** 2026-12-30 (post-Sprint 2B-2A). Verificado con `psql "$DB_MIGRATE_URL"` sobre `krm_desk`.
 
-Las migraciones habilitan `ENABLE ROW LEVEL SECURITY` y `FORCE ROW LEVEL SECURITY` en:
-`tenants`, `tenant_users`, `contacts`, `visitors`, `contact_notes`, `agents`, `inboxes`, `conversations`, `messages`, `attachments`.
+## 1. Tablas con `ENABLE + FORCE ROW LEVEL SECURITY` (19/19)
+- **4 políticas explícitas** (`SELECT`, `INSERT`, `UPDATE`, `DELETE`) en 18 tablas:
+  `agent_ai_configs`, `agents`, `ai_models`, `ai_profile_knowledge_collections`, `ai_profiles`, `ai_providers`, `ai_turn_logs`, `attachments`, `contact_notes`, `contacts`, `conversations`, `inboxes`, `knowledge_chunks`, `knowledge_collections`, `knowledge_items`, `messages`, `tenant_users`, `visitors`.
+- **1 política explícita** (`SELECT`) en 1 tabla:
+  `tenants`.
 
-Variables de sesión locales a transacción (`set_config(key, val, true)` en `services/tenant_context.go`):
-- `app.current_tenant_id`
-- `app.current_user_id`
+## 2. Rol runtime `krm_app` y funciones `SECURITY DEFINER`
+- `krm_app`: `rolsuper = f`, `rolcreatedb = f`, `rolcreaterole = f`, `rolbypassrls = f`, `has_schema_privilege('krm_app','public','CREATE') = f`.
+- Funciones `SECURITY DEFINER` en esquemas no-sistema: **0**.
 
-Políticas clave:
-- `tenants`: `SELECT` solo si existe membresía en `tenant_users` para `app.current_user_id`.
-- `tenant_users`: `SELECT` dual (`tenant_id = current_tenant_id OR user_id = current_user_id`). `INSERT/UPDATE/DELETE` por `tenant_id`.
-- Resto de tablas de dominio: `SELECT/INSERT/UPDATE/DELETE` estrictamente acotados a `tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::bigint`.
+## 3. Extensión `pgvector`
+- `vector` versión `1.0.0` presente tanto en `krm_desk` como en `template1`.
 
-## 2. Contextos transaccionales (`services/tenant_context.go`)
+## 4. Foreign Keys compuestas `(tenant_id, <col>)` (28)
+Todas las referencias entre tablas tenant-scoped usan FKs compuestas `(tenant_id, <col>)`. Las columnas anulables emplean `ON DELETE SET NULL (<col>)` para no anular `tenant_id`:
+- `agent_ai_configs`: `(tenant_id, agent_id)`, `(tenant_id, ai_profile_id)`
+- `agents`: `(tenant_id, user_id)` (`ON DELETE CASCADE`)
+- `ai_models`: `(tenant_id, ai_provider_id)` (`ON DELETE CASCADE`)
+- `ai_profile_knowledge_collections`: `(tenant_id, collection_id)`, `(tenant_id, ai_profile_id)` (`ON DELETE CASCADE`)
+- `ai_profiles`: `(tenant_id, decision_model_id)`, `(tenant_id, primary_model_id)`
+- `ai_turn_logs`: `(tenant_id, agent_id)`, `(tenant_id, conversation_id)`, `(tenant_id, decision_model_id)`, `(tenant_id, primary_model_id)`, `(tenant_id, ai_profile_id)`, `(tenant_id, response_message_id)`, `(tenant_id, trigger_message_id)`
+- `attachments`: `(tenant_id, conversation_id)`, `(tenant_id, message_id)` (`ON DELETE CASCADE`)
+- `contact_notes`: `(tenant_id, contact_id)` (`ON DELETE CASCADE`)
+- `conversations`: `(tenant_id, assigned_agent_id)` (`ON DELETE SET NULL (assigned_agent_id)`), `(tenant_id, contact_id)`, `(tenant_id, inbox_id)`
+- `inboxes`: `(tenant_id, default_ai_agent_id)` (`ON DELETE SET NULL (default_ai_agent_id)`)
+- `knowledge_chunks`: `(tenant_id, item_id)` (`ON DELETE CASCADE`)
+- `knowledge_collections`: `(tenant_id, embedding_model_id)`
+- `knowledge_items`: `(tenant_id, collection_id)` (`ON DELETE CASCADE`)
+- `messages`: `(tenant_id, conversation_id)` (`ON DELETE CASCADE`), `(tenant_id, sender_agent_id)`
+- `visitors`: `(tenant_id, contact_id)` (`ON DELETE SET NULL (contact_id)`)
 
-- `WithUserTx(ctx, userID, fn)`: fija solo `app.current_user_id` (para resolver membresías y autorizar canales Reverb antes de fijar tenant).
-- `WithTenantTx(ctx, tenantID, userID, fn)`: fija ambos settings (middleware `TenantContextTx` en rutas autenticadas).
-- `WithTenantOnlyTx(ctx, tenantID, fn)`: fija solo `app.current_tenant_id` (jobs y procesamiento de webhooks sin `user_id`).
-
-## 3. Roles de PostgreSQL
-
-- `krm_app`: rol de runtime de la aplicación; sujeto a `FORCE ROW LEVEL SECURITY` y con grants explícitos `SELECT, INSERT, UPDATE, DELETE` (y `USAGE` en secuencias como `attachments_id_seq`).
-- `krm_migrator`: rol usado por `DB_MIGRATE_URL` en `Makefile` para migraciones, DDL y backfills (donde se suspende `FORCE ROW LEVEL SECURITY` temporalmente dentro de una transacción).
-
-## 4. Rol de `webhook_tenants` y `webhook_endpoints` (resolución pre-RLS)
-
-Los webhooks públicos (`GET|POST /webhooks/{channel}/{tenant_uuid}/{inbox_uuid}`) son stateless y llegan **sin sesión, sin `user_id` y sin `tenant_id` numérico**. Dado que `tenants` e `inboxes` tienen `FORCE ROW LEVEL SECURITY`, no pueden consultarse antes de conocer `tenant_id`.
-
-Por ello existen dos tablas espejo **sin RLS**:
-- `webhook_tenants`: mapea `tenant_uuid` → `tenant_id` e `is_active`.
-- `webhook_endpoints`: mapea `inbox_uuid` → `(inbox_id, tenant_id, channel, is_active, deleted_at)`.
-
-Triggers de sincronización automática (`create_webhook_routing_indexes.go`):
-- `tenants_sync_webhook_tenant` (`AFTER INSERT OR UPDATE ON tenants` → `sync_webhook_tenant()`).
-- `inboxes_sync_webhook_endpoint` (`AFTER INSERT OR UPDATE ON inboxes` → `sync_webhook_endpoint()`).
-
-Flujo: el handler resuelve `tenant_id` e `inbox_id` vía estas tablas sin RLS, verifica `is_active`, `deleted_at IS NULL` y coincidencia de `channel`, y luego abre `WithTenantOnlyTx(ctx, tenantID, ...)` para leer `inboxes.encrypted_config` / `webhook_secret` y persistir mensajes/adjuntos bajo RLS.
-
-## 5. FKs compuestas y políticas `ON DELETE`
-
-- `agents_tenant_user_foreign`: FK compuesta `(tenant_id, user_id) -> tenant_users(tenant_id, user_id) MATCH SIMPLE ON DELETE CASCADE` (`database/migrations/2024_01_01_000070_create_agents_table.go`). *(Nota: la migración real usa `CASCADE`, no `NO ACTION`.)*
-- **Efecto combinado actual:** borrar un registro en `tenant_users` sin mensajes elimina su fila en `agents` (`ON DELETE CASCADE`), mientras que si existen mensajes asociados el `ON DELETE NO ACTION` en `messages.sender_agent_id` frena el borrado (pendiente decidir en Sprint 2B si se usa desactivación lógica o migración a `ON DELETE NO ACTION`).
-- `ON DELETE NO ACTION` (preserva historial):
-  - `conversations.inbox_id -> inboxes(id)`
-  - `conversations.contact_id -> contacts(id)`
-  - `messages.sender_agent_id -> agents(id)`
-  - `contact_notes.author_user_id -> users(id)`
-- `ON DELETE SET NULL`:
-  - `conversations.assigned_agent_id -> agents(id)`
-  - `visitors.contact_id -> contacts(id)`
-
-## 6. Índices parciales e invariantes no obvios
-
-- `agents_tenant_id_user_id_unique`: `UNIQUE (tenant_id, user_id) WHERE user_id IS NOT NULL` (múltiples agentes `ai` permitidos por tenant).
-- `inboxes_tenant_id_category_index` y `inboxes_tenant_id_channel_index`: `WHERE deleted_at IS NULL`.
-- `conversations_tenant_id_assigned_agent_id_index`: `WHERE assigned_agent_id IS NOT NULL`.
-- `conversations_tenant_id_inbox_id_external_thread_id_index`: `WHERE external_thread_id IS NOT NULL`.
-- `messages_tenant_id_conversation_id_external_message_id_unique`: `WHERE external_message_id IS NOT NULL` (idempotencia por conversación).
-- `messages_tenant_id_external_message_id_index`: `WHERE external_message_id IS NOT NULL`.
-- `attachments_tenant_id_external_media_id_unique`: `WHERE external_media_id IS NOT NULL` (idempotencia de descarga de media).
+Excepción de una sola columna fuera de RLS: `webhook_endpoints_inbox_id_foreign` (`webhook_endpoints.inbox_id -> inboxes.id`).
