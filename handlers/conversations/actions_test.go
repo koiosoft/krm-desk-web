@@ -881,5 +881,386 @@ func TestSimulateInboundRejectsSoftDeletedInboxAndRollsBackOnDatabaseError(t *te
 		if updatedConv.LastMessageAt != nil {
 			t.Fatalf("expected conversation last_message_at to remain nil after rollback, got %v", *updatedConv.LastMessageAt)
 		}
+		if updatedConv.UnreadCount != 0 {
+			t.Fatalf("expected conversation unread_count to remain 0 after rollback, got %d", updatedConv.UnreadCount)
+		}
 	})
+}
+
+func TestSimulateInboundTracksUnreadCountAtomicallyAndDeduplicates(t *testing.T) {
+	for _, channel := range []string{models.InboxChannelWhatsApp, models.InboxChannelEmail} {
+		t.Run(channel, func(t *testing.T) {
+			client := tests.New(t)
+			ctx := client.Context()
+
+			fix := seedActionsFixture(t, client, "act-sim-unread-"+channel, "sim-unread-"+channel+"@example.test", true, true)
+			if channel != models.InboxChannelWhatsApp {
+				if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+					if err := model.Update(txCtx, &fix.inbox, db.Values{
+						"channel":          channel,
+						"encrypted_config": "",
+					}); err != nil {
+						return err
+					}
+					return model.Update(txCtx, &fix.conv, db.Values{
+						"interaction_type": models.ConversationInteractionTypeEmail,
+					})
+				}); err != nil {
+					t.Fatalf("switch fixture to %s: %v", channel, err)
+				}
+			}
+			grantActionPrivileges(t, ctx)
+
+			dispatched := eventtest.New(client)
+			recorder := useRecordingBroadcaster(t)
+
+			authed := client.WithoutRedirects().
+				ActingAs(&fix.user).
+				WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID})
+
+			ext1 := "sim-unread-1-" + channel
+			authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body":                "First",
+				"external_message_id": ext1,
+			}).AssertStatus(http.StatusAccepted)
+
+			if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+				return model.Update(txCtx, &fix.conv, db.Values{"unread_count": 2})
+			}); err != nil {
+				t.Fatalf("seed unread_count=2: %v", err)
+			}
+
+			ext2 := "sim-unread-2-" + channel
+			authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body":                "Second",
+				"external_message_id": ext2,
+			}).AssertStatus(http.StatusAccepted)
+
+			// Duplicate external_message_id must not increment unread_count again.
+			authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+				"body":                "Second duplicate",
+				"external_message_id": ext2,
+			}).AssertStatus(http.StatusAccepted)
+
+			var reloaded models.Conversation
+			if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+				var err error
+				reloaded, err = model.Query[models.Conversation]().WhereEq("id", fix.conv.ID).First(txCtx)
+				return err
+			}); err != nil {
+				t.Fatalf("reload conversation: %v", err)
+			}
+			if reloaded.UnreadCount != 3 {
+				t.Fatalf("unread_count = %d, want 3", reloaded.UnreadCount)
+			}
+
+			dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
+			dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+				return ev.ExternalMessageID != nil && *ev.ExternalMessageID == ext1 && ev.UnreadCount == 1
+			})
+			dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+				return ev.ExternalMessageID != nil && *ev.ExternalMessageID == ext2 && ev.UnreadCount == 3
+			})
+
+			recordedMsgs := assertRecordedTimes(t, recorder, ws.EventMessageReceived, 2)
+			if got, ok := recordedMsgs[1].Payload["unread_count"].(float64); !ok || int(got) != 3 {
+				t.Fatalf("recorded message.received[1] unread_count = %v, want 3", recordedMsgs[1].Payload["unread_count"])
+			}
+		})
+	}
+}
+
+func TestSimulateInboundReopenBounceDecisionMatrix(t *testing.T) {
+	wantBounceFields := []string{"status", "ai_paused", "ai_paused_at", "ai_pause_reason", "assigned_agent_id"}
+
+	assertBounceUpdatedFields := func(t *testing.T, got []string) {
+		t.Helper()
+		if len(got) != len(wantBounceFields) {
+			t.Fatalf("updated_fields = %v, want %v", got, wantBounceFields)
+		}
+		for i := range wantBounceFields {
+			if got[i] != wantBounceFields[i] {
+				t.Fatalf("updated_fields[%d] = %q, want %q (all=%v)", i, got[i], wantBounceFields[i], got)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name            string
+		channel         string
+		initialStatus   string
+		initialPaused   bool
+		initialHuman    bool
+		defaultAIActive bool
+		expectBounce    bool
+		expectAITurn    bool
+		expectAssigned  bool
+	}{
+		{
+			name:            "abandoned_unpaused_bounces_human_to_bot",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusAbandoned,
+			initialPaused:   false,
+			initialHuman:    true,
+			defaultAIActive: true,
+			expectBounce:    true,
+			expectAITurn:    true,
+			expectAssigned:  true,
+		},
+		{
+			name:            "abandoned_paused_bounces_and_clears_stale_pause",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusAbandoned,
+			initialPaused:   true,
+			initialHuman:    true,
+			defaultAIActive: true,
+			expectBounce:    true,
+			expectAITurn:    true,
+			expectAssigned:  true,
+		},
+		{
+			name:            "resolved_paused_bounces_and_clears_stale_pause",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusResolved,
+			initialPaused:   true,
+			initialHuman:    true,
+			defaultAIActive: true,
+			expectBounce:    true,
+			expectAITurn:    true,
+			expectAssigned:  true,
+		},
+		{
+			name:            "resolved_non_whatsapp_reopens_and_bounces",
+			channel:         models.InboxChannelEmail,
+			initialStatus:   models.ConversationStatusResolved,
+			initialPaused:   true,
+			initialHuman:    true,
+			defaultAIActive: true,
+			expectBounce:    true,
+			expectAITurn:    true,
+			expectAssigned:  true,
+		},
+		{
+			name:            "abandoned_non_whatsapp_reopens_and_bounces",
+			channel:         models.InboxChannelLivechat,
+			initialStatus:   models.ConversationStatusAbandoned,
+			initialPaused:   false,
+			initialHuman:    false,
+			defaultAIActive: true,
+			expectBounce:    true,
+			expectAITurn:    true,
+			expectAssigned:  false,
+		},
+		{
+			name:            "open_paused_protected_no_bounce",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusOpen,
+			initialPaused:   true,
+			initialHuman:    true,
+			defaultAIActive: true,
+			expectBounce:    false,
+			expectAITurn:    false,
+			expectAssigned:  false,
+		},
+		{
+			name:            "open_unpaused_human_protected_no_bounce",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusOpen,
+			initialPaused:   false,
+			initialHuman:    true,
+			defaultAIActive: true,
+			expectBounce:    false,
+			expectAITurn:    false,
+			expectAssigned:  false,
+		},
+		{
+			name:            "open_unpaused_ai_retains_normal_ai_flow",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusOpen,
+			initialPaused:   false,
+			initialHuman:    false,
+			defaultAIActive: true,
+			expectBounce:    false,
+			expectAITurn:    true,
+			expectAssigned:  false,
+		},
+		{
+			name:            "resolved_inactive_default_ai_clears_human_without_ai_turn",
+			channel:         models.InboxChannelWhatsApp,
+			initialStatus:   models.ConversationStatusResolved,
+			initialPaused:   true,
+			initialHuman:    true,
+			defaultAIActive: false,
+			expectBounce:    true,
+			expectAITurn:    false,
+			expectAssigned:  true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := tests.New(t)
+			ctx := client.Context()
+
+			fix := seedActionsFixture(t, client, "act-b3-"+tc.name, "b3-"+tc.name+"@example.test", true, true)
+			aiAgent := seedSimulateInboundAIRuntime(t, ctx, fix, 2500, true, false)
+
+			now := time.Date(2026, 12, 29, 14, 0, 0, 0, time.UTC)
+			pausedAt := now.Add(-1 * time.Hour)
+			pauseReason := "human_takeover"
+			client.TravelTo(now)
+
+			if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+				if tc.channel != models.InboxChannelWhatsApp {
+					if err := model.Update(txCtx, &fix.inbox, db.Values{
+						"channel":          tc.channel,
+						"encrypted_config": "",
+					}); err != nil {
+						return err
+					}
+				}
+				if !tc.defaultAIActive {
+					if err := model.Update(txCtx, &aiAgent, db.Values{"is_active": false}); err != nil {
+						return err
+					}
+				}
+				updates := db.Values{
+					"status":       tc.initialStatus,
+					"unread_count": 1,
+					"ai_paused":    tc.initialPaused,
+				}
+				if tc.channel == models.InboxChannelEmail {
+					updates["interaction_type"] = models.ConversationInteractionTypeEmail
+				} else if tc.channel == models.InboxChannelLivechat {
+					updates["interaction_type"] = models.ConversationInteractionTypeLivechat
+				}
+				if tc.initialPaused {
+					updates["ai_paused_at"] = &pausedAt
+					updates["ai_pause_reason"] = pauseReason
+				}
+				if tc.initialHuman {
+					updates["assigned_agent_id"] = fix.humanAgent.ID
+				} else {
+					updates["assigned_agent_id"] = aiAgent.ID
+				}
+				return model.Update(txCtx, &fix.conv, updates)
+			}); err != nil {
+				t.Fatalf("configure conversation: %v", err)
+			}
+			grantActionAIPrivileges(t, ctx)
+
+			queued := queuetest.New(client)
+			dispatched := eventtest.New(client)
+			recorder := useRecordingBroadcaster(t)
+
+			client.WithoutRedirects().
+				ActingAs(&fix.user).
+				WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+				PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+					"body": "Customer message",
+				}).
+				AssertStatus(http.StatusAccepted)
+
+			var (
+				reloaded models.Conversation
+				notes    []models.Message
+			)
+			if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+				var err error
+				reloaded, err = model.Query[models.Conversation]().WhereEq("id", fix.conv.ID).First(txCtx)
+				if err != nil {
+					return err
+				}
+				notes, err = model.Query[models.Message]().
+					WhereEq("conversation_id", fix.conv.ID).
+					WhereEq("direction", models.MessageDirectionInternalNote).
+					Get(txCtx)
+				return err
+			}); err != nil {
+				t.Fatalf("inspect result: %v", err)
+			}
+
+			if reloaded.UnreadCount != 2 {
+				t.Fatalf("unread_count = %d, want 2", reloaded.UnreadCount)
+			}
+			dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+			dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+				return ev.UnreadCount == 2
+			})
+			assertRecordedTimes(t, recorder, ws.EventMessageReceived, 1)
+
+			if tc.expectBounce {
+				if reloaded.Status != models.ConversationStatusOpen {
+					t.Fatalf("status = %q, want open", reloaded.Status)
+				}
+				if reloaded.AIPaused || reloaded.AIPausedAt != nil || reloaded.AIPauseReason != nil {
+					t.Fatalf("expected ai_paused cleared, got paused=%t at=%v reason=%v", reloaded.AIPaused, reloaded.AIPausedAt, reloaded.AIPauseReason)
+				}
+				if tc.defaultAIActive {
+					if reloaded.AssignedAgentID == nil || *reloaded.AssignedAgentID != aiAgent.ID {
+						t.Fatalf("assigned_agent_id = %v, want %d", reloaded.AssignedAgentID, aiAgent.ID)
+					}
+				} else if reloaded.AssignedAgentID != nil {
+					t.Fatalf("assigned_agent_id = %v, want nil", reloaded.AssignedAgentID)
+				}
+				if len(notes) != 1 || notes[0].SenderType != models.MessageSenderTypeSystem || notes[0].SenderAgentID != nil {
+					t.Fatalf("expected 1 system internal_note, got %+v", notes)
+				}
+
+				dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
+				dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
+				dispatched.AssertDispatched(func(ev conversation.ConversationUpdated) bool {
+					assertBounceUpdatedFields(t, ev.UpdatedFields)
+					wantAgentUUID := ""
+					wantAgentKind := ""
+					if tc.defaultAIActive {
+						wantAgentUUID = aiAgent.UUID
+						wantAgentKind = models.AgentKindAI
+					}
+					return ev.ConversationUUID == fix.conv.UUID &&
+						ev.Status == models.ConversationStatusOpen &&
+						ev.PreviousStatus == tc.initialStatus &&
+						ev.UnreadCount == 2 &&
+						ev.AgentUUID == wantAgentUUID &&
+						ev.AgentKind == wantAgentKind
+				})
+
+				assertRecordedTimes(t, recorder, ws.EventInternalNoteCreated, 1)
+				recordedUpdated := assertRecordedTimes(t, recorder, ws.EventConversationUpdated, 1)
+				if got, ok := recordedUpdated[0].Payload["unread_count"].(float64); !ok || int(got) != 2 {
+					t.Fatalf("recorded conversation.updated unread_count = %v, want 2", recordedUpdated[0].Payload["unread_count"])
+				}
+				if tc.expectAssigned {
+					dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](1)
+					assertRecordedTimes(t, recorder, ws.EventConversationAssigned, 1)
+				} else {
+					dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](0)
+					assertRecordedTimes(t, recorder, ws.EventConversationAssigned, 0)
+				}
+			} else {
+				if reloaded.Status != models.ConversationStatusOpen {
+					t.Fatalf("status = %q, want open", reloaded.Status)
+				}
+				if reloaded.AIPaused != tc.initialPaused {
+					t.Fatalf("ai_paused = %t, want %t", reloaded.AIPaused, tc.initialPaused)
+				}
+				if tc.initialHuman && (reloaded.AssignedAgentID == nil || *reloaded.AssignedAgentID != fix.humanAgent.ID) {
+					t.Fatalf("human assignment changed unexpectedly: %v", reloaded.AssignedAgentID)
+				}
+				if len(notes) != 0 {
+					t.Fatalf("expected no system internal_note, got %+v", notes)
+				}
+				dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](0)
+				dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](0)
+				dispatched.AssertDispatchedTimes[conversation.MessageSent](0)
+				assertRecordedTimes(t, recorder, ws.EventConversationUpdated, 0)
+				assertRecordedTimes(t, recorder, ws.EventInternalNoteCreated, 0)
+				assertRecordedTimes(t, recorder, ws.EventConversationAssigned, 0)
+			}
+
+			if tc.expectAITurn {
+				queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+			} else {
+				queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
+			}
+		})
+	}
 }

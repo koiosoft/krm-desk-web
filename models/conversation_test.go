@@ -29,6 +29,7 @@ func TestConversationAIAnchorsStayInternalInJSONSerialization(t *testing.T) {
 		Status:          models.ConversationStatusOpen,
 		InteractionType: models.ConversationInteractionTypeDirectMessage,
 		ChannelMetadata: db.NewJSON(map[string]any{"source": "whatsapp"}),
+		UnreadCount:     3,
 		AIPaused:        true,
 		AIPausedAt:      &pausedAt,
 		AIPauseReason:   &pauseReason,
@@ -113,5 +114,22 @@ func TestConversationAIAnchorsStayInternalInJSONSerialization(t *testing.T) {
 		if _, exists := agentMap[forbidden]; exists {
 			t.Fatalf("forbidden/internal field %q exposed in nested Conversation.AssignedAgent: %s", forbidden, raw)
 		}
+	}
+
+	if got, ok := decoded["unread_count"].(float64); !ok || int(got) != 3 {
+		t.Fatalf("decoded[unread_count] = %v, want 3 (raw: %s)", decoded["unread_count"], raw)
+	}
+
+	conv.UnreadCount = 0
+	zeroRaw, err := jsonv2.Marshal(conv)
+	if err != nil {
+		t.Fatalf("jsonv2.Marshal(zero unread Conversation) error = %v", err)
+	}
+	var zeroDecoded map[string]any
+	if err := json.Unmarshal(zeroRaw, &zeroDecoded); err != nil {
+		t.Fatalf("json.Unmarshal zeroRaw error = %v", err)
+	}
+	if got, ok := zeroDecoded["unread_count"].(float64); !ok || int(got) != 0 {
+		t.Fatalf("zeroDecoded[unread_count] = %v, want 0 (raw: %s)", zeroDecoded["unread_count"], zeroRaw)
 	}
 }

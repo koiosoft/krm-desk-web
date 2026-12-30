@@ -77,6 +77,7 @@ func TestConversationEventsExposeOnlyUUIDsAndAgentKindInPublicPayloads(t *testin
 			ExternalMessageID:        &extMsgID,
 			InteractionType:          models.ConversationInteractionTypeDirectMessage,
 			MessagingWindowExpiresAt: &windowExpiresAt,
+			UnreadCount:              2,
 			Attachments:              safeAttachments,
 			CreatedAt:                now,
 		},
@@ -111,6 +112,7 @@ func TestConversationEventsExposeOnlyUUIDsAndAgentKindInPublicPayloads(t *testin
 			Subject:                  &subject,
 			AgentUUID:                "55555555-5555-4555-8555-555555555555",
 			AgentKind:                AgentKindAI,
+			UnreadCount:              0,
 			UpdatedFields:            []string{"status"},
 			UpdatedAt:                now,
 		},
@@ -167,6 +169,16 @@ func TestConversationEventsExposeOnlyUUIDsAndAgentKindInPublicPayloads(t *testin
 		}
 		if _, ok := decoded["conversation_uuid"]; !ok {
 			t.Fatalf("%s JSON payload missing conversation_uuid: %s", typ.Name(), rawStr)
+		}
+		switch ev.(type) {
+		case MessageReceived:
+			if got, ok := decoded["unread_count"].(float64); !ok || int(got) != 2 {
+				t.Fatalf("MessageReceived unread_count = %v, want 2: %s", decoded["unread_count"], rawStr)
+			}
+		case ConversationUpdated:
+			if got, ok := decoded["unread_count"].(float64); !ok || int(got) != 0 {
+				t.Fatalf("ConversationUpdated unread_count = %v, want 0: %s", decoded["unread_count"], rawStr)
+			}
 		}
 
 		assertNoForbiddenEventKeys(t, typ.Name(), decoded, forbiddenKeys)

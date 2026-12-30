@@ -119,7 +119,8 @@ type ConversationAssigned struct {
 }
 
 // MessageReceived is dispatched when an inbound message is recorded on a
-// conversation.
+// conversation. Emitters must supply UnreadCount from the persisted
+// post-COMMIT conversation row rather than a pre-update snapshot.
 type MessageReceived struct {
 	TenantUUID               string       `json:"tenant_uuid"`
 	ConversationUUID         string       `json:"conversation_uuid"`
@@ -133,6 +134,7 @@ type MessageReceived struct {
 	ExternalMessageID        *string      `json:"external_message_id,omitempty"`
 	InteractionType          string       `json:"interaction_type,omitempty"`
 	MessagingWindowExpiresAt *time.Time   `json:"messaging_window_expires_at,omitempty"`
+	UnreadCount              int          `json:"unread_count"`
 	Attachments              []Attachment `json:"attachments,omitempty"`
 	CreatedAt                time.Time    `json:"created_at"`
 }
@@ -160,7 +162,8 @@ type MessageSent struct {
 }
 
 // ConversationUpdated is dispatched when a conversation's state or attributes
-// change.
+// change. Emitters must supply UnreadCount from the persisted post-COMMIT
+// conversation row rather than a pre-update snapshot.
 type ConversationUpdated struct {
 	TenantUUID               string     `json:"tenant_uuid"`
 	ConversationUUID         string     `json:"conversation_uuid"`
@@ -173,6 +176,7 @@ type ConversationUpdated struct {
 	Subject                  *string    `json:"subject,omitempty"`
 	AgentUUID                string     `json:"agent_uuid,omitempty"`
 	AgentKind                string     `json:"agent_kind,omitempty"`
+	UnreadCount              int        `json:"unread_count"`
 	UpdatedFields            []string   `json:"updated_fields,omitempty"`
 	UpdatedAt                time.Time  `json:"updated_at"`
 }

@@ -192,7 +192,7 @@ func (j DownloadWhatsAppMediaJob) Handle(ctx context.Context) error {
 
 		if callerInTx {
 			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-				return dispatchDownloadPostCommit(afterCtx, updatedEv, aiTurnPlan)
+				return dispatchDownloadPostCommit(afterCtx, j.AttachmentID, updatedEv, aiTurnPlan)
 			})
 		}
 
@@ -206,7 +206,7 @@ func (j DownloadWhatsAppMediaJob) Handle(ctx context.Context) error {
 	}
 
 	if committed && !callerInTx {
-		if dispatchErr := dispatchDownloadPostCommit(persistCtx, updatedEv, aiTurnPlan); dispatchErr != nil {
+		if dispatchErr := dispatchDownloadPostCommit(persistCtx, j.AttachmentID, updatedEv, aiTurnPlan); dispatchErr != nil {
 			return dispatchErr
 		}
 	}
@@ -301,6 +301,7 @@ func resolveCurrentTurnTriggerMessageID(
 
 func dispatchDownloadPostCommit(
 	ctx context.Context,
+	attachmentID int64,
 	updated *conversation.AttachmentUpdated,
 	aiTurnPlan *aiTurnDispatchPlan,
 ) error {
@@ -311,12 +312,26 @@ func dispatchDownloadPostCommit(
 	}
 
 	if aiTurnPlan != nil {
-		if _, err := services.DispatchAITurn(ctx, aiTurnPlan.input, aiTurnPlan.cfg, buildProcessAITurnJob); err != nil {
+		if _, err := services.DispatchAITurn(ctx, aiTurnPlan.input, aiTurnPlan.cfg, buildMediaReenqueueProcessAITurnJob(attachmentID)); err != nil {
 			return err
 		}
 	}
 
 	return nil
+}
+
+func buildMediaReenqueueProcessAITurnJob(attachmentID int64) services.AITurnJobBuilder {
+	return func(payload services.AITurnJobPayload) any {
+		return ProcessAITurnJob{
+			TenantID:          payload.TenantID,
+			TenantUUID:        payload.TenantUUID,
+			ConversationID:    payload.ConversationID,
+			ConversationUUID:  payload.ConversationUUID,
+			TriggerMessageID:  payload.TriggerMessageID,
+			EnqueuedAt:        payload.EnqueuedAt,
+			MediaAttachmentID: attachmentID,
+		}
+	}
 }
 
 type downloadTarget struct {

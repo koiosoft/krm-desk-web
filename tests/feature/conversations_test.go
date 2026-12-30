@@ -1828,3 +1828,977 @@ func TestConversationsShowIncludesMessagingWindowInteractionTypeAndMessageAttach
 		t.Fatalf("expected empty non-null attachments array on second message, got %#v", msg2["attachments"])
 	}
 }
+
+func TestConversationsIndexAndShowExposeAdditiveAIAndUnreadProps(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Control State Agent", "conv-ai-state@example.test")
+	inactiveUser := seedDashboardUser(t, client, "Inactive Control Agent", "conv-ai-state-inactive@example.test")
+	tenant := seedDashboardTenant(t, ctx, "KOIOSOFT AI Props", "conv-ai-props", "#0f172a", "#38bdf8", nil, true)
+	seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, tenant.ID, inactiveUser.ID, "agent", "offline", nil)
+
+	baseTime := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	pauseTakeover := "human_takeover"
+	pauseEscalated := "low_confidence"
+
+	var (
+		convHumanUUID         string
+		convInactiveHumanUUID string
+		convAIPausedUUID      string
+		convAIActiveUUID      string
+		convUnassignedUUID    string
+		tc                    services.TenantContext
+	)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		humanActive := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000005101",
+			Kind:        models.AgentKindHuman,
+			UserID:      &user.ID,
+			DisplayName: "Active Human",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &humanActive); err != nil {
+			return err
+		}
+
+		humanInactive := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000005102",
+			Kind:        models.AgentKindHuman,
+			UserID:      &inactiveUser.ID,
+			DisplayName: "Inactive Human",
+		}
+		if err := model.Create(txCtx, &humanInactive); err != nil {
+			return err
+		}
+		if err := model.Update(txCtx, &humanInactive, db.Values{"is_active": false}); err != nil {
+			return err
+		}
+
+		aiAgent := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000005103",
+			Kind:        models.AgentKindAI,
+			DisplayName: "JEV AI",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &aiAgent); err != nil {
+			return err
+		}
+
+		inb := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000005201",
+			Name:     "Support Chat",
+			Channel:  models.InboxChannelLivechat,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &inb, inbox.Config{"widget_secret": "secret-ai-props-widget"}); err != nil {
+			return err
+		}
+
+		contact := models.Contact{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000005301",
+			Name:     "Ada Contact",
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+
+		seedConv := func(uuid string, agentID *int64, unread int, aiPaused bool, reason *string, offset time.Duration) error {
+			lastMsg := baseTime.Add(offset)
+			conv := models.Conversation{
+				TenantID:        tenant.ID,
+				UUID:            uuid,
+				InboxID:         inb.ID,
+				ContactID:       contact.ID,
+				AssignedAgentID: agentID,
+				Status:          models.ConversationStatusOpen,
+				LastMessageAt:   &lastMsg,
+				UnreadCount:     unread,
+				AIPaused:        aiPaused,
+				AIPauseReason:   reason,
+			}
+			return model.Create(txCtx, &conv)
+		}
+
+		convHumanUUID = "00000000-0000-4000-8000-000000005401"
+		if err := seedConv(convHumanUUID, &humanActive.ID, 4, true, &pauseTakeover, 5*time.Minute); err != nil {
+			return err
+		}
+
+		convInactiveHumanUUID = "00000000-0000-4000-8000-000000005402"
+		if err := seedConv(convInactiveHumanUUID, &humanInactive.ID, 2, true, &pauseEscalated, 4*time.Minute); err != nil {
+			return err
+		}
+
+		convAIPausedUUID = "00000000-0000-4000-8000-000000005403"
+		if err := seedConv(convAIPausedUUID, &aiAgent.ID, 1, true, &pauseEscalated, 3*time.Minute); err != nil {
+			return err
+		}
+
+		convAIActiveUUID = "00000000-0000-4000-8000-000000005404"
+		if err := seedConv(convAIActiveUUID, &aiAgent.ID, 0, false, nil, 2*time.Minute); err != nil {
+			return err
+		}
+
+		convUnassignedUUID = "00000000-0000-4000-8000-000000005405"
+		return seedConv(convUnassignedUUID, nil, 7, false, nil, 1*time.Minute)
+	}); err != nil {
+		t.Fatalf("seed additive props fixtures: %v", err)
+	}
+
+	grantConversationRuntimePrivileges(t, ctx)
+
+	authed := client.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	assertAdditiveFields := func(t *testing.T, item map[string]any, wantUnread int, wantPaused bool, wantReason any, wantState string) {
+		t.Helper()
+		if got, ok := item["unread_count"].(float64); !ok || int(got) != wantUnread {
+			t.Fatalf("uuid=%v unread_count = %v, want %d", item["uuid"], item["unread_count"], wantUnread)
+		}
+		if got, ok := item["ai_paused"].(bool); !ok || got != wantPaused {
+			t.Fatalf("uuid=%v ai_paused = %v, want %v", item["uuid"], item["ai_paused"], wantPaused)
+		}
+		if item["ai_pause_reason"] != wantReason {
+			t.Fatalf("uuid=%v ai_pause_reason = %v, want %v", item["uuid"], item["ai_pause_reason"], wantReason)
+		}
+		if item["ai_control_state"] != wantState {
+			t.Fatalf("uuid=%v ai_control_state = %v, want %q", item["uuid"], item["ai_control_state"], wantState)
+		}
+	}
+
+	indexRes := authed.Get("/conversations").AssertOK()
+	if strings.Contains(indexRes.Body, "secret-ai-props-widget") {
+		t.Fatalf("response leaked inbox secret")
+	}
+
+	var indexPayload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(indexRes.Body), &indexPayload); err != nil {
+		t.Fatalf("unmarshal index payload: %v", err)
+	}
+
+	convs := indexPayload.Props["conversations"].(map[string]any)
+	rows := convs["data"].([]any)
+	if len(rows) != 5 {
+		t.Fatalf("expected 5 conversations, got %d", len(rows))
+	}
+	assertNoForbiddenSerializationKeys(t, rows, "conversations.data")
+
+	byUUID := make(map[string]map[string]any, len(rows))
+	for _, rawRow := range rows {
+		row := rawRow.(map[string]any)
+		byUUID[row["uuid"].(string)] = row
+	}
+
+	assertAdditiveFields(t, byUUID[convHumanUUID], 4, true, pauseTakeover, "human")
+	assertAdditiveFields(t, byUUID[convInactiveHumanUUID], 2, true, pauseEscalated, "ai_paused")
+	assertAdditiveFields(t, byUUID[convAIPausedUUID], 1, true, pauseEscalated, "ai_paused")
+	assertAdditiveFields(t, byUUID[convAIActiveUUID], 0, false, nil, "ai_active")
+	assertAdditiveFields(t, byUUID[convUnassignedUUID], 7, false, nil, "ai_active")
+
+	// Verify Show also exposes the same additive fields on selected_conversation.
+	showRes := authed.Get("/conversations/" + convAIPausedUUID).AssertOK()
+	var showPayload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(showRes.Body), &showPayload); err != nil {
+		t.Fatalf("unmarshal show payload: %v", err)
+	}
+	selected := showPayload.Props["selected_conversation"].(map[string]any)
+	assertNoForbiddenSerializationKeys(t, selected, "selected_conversation")
+	assertAdditiveFields(t, selected, 1, true, pauseEscalated, "ai_paused")
+}
+
+func TestConversationsIndexAndShowCombinedFiltersTabCountsAndFilteredTotal(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Filter User", "conv-filters-main@example.test")
+	colleague := seedDashboardUser(t, client, "Colleague User", "conv-filters-colleague@example.test")
+	inactiveUser := seedDashboardUser(t, client, "Inactive Filter User", "conv-filters-inactive@example.test")
+	tenant := seedDashboardTenant(t, ctx, "KOIOSOFT Filters", "conv-filters-t1", "#0f172a", "#38bdf8", nil, true)
+	seedDashboardMembership(t, ctx, tenant.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, tenant.ID, colleague.ID, "agent", "online", nil)
+	seedDashboardMembership(t, ctx, tenant.ID, inactiveUser.ID, "agent", "offline", nil)
+
+	now := time.Now().UTC().Truncate(time.Second)
+	client.TravelTo(now)
+
+	var (
+		inboxWASupportUUID     string
+		inboxEmailBillingUUID  string
+		inboxLiveSupportUUID   string
+		inactiveHumanAgentUUID string
+		convMineOpenUUID       string
+		convColleagueOpenUUID  string
+		convUnassignedUUID     string
+		convInactivePauseUUID  string
+		convAIActiveUUID       string
+		convClosedUUID         string
+		tc                     services.TenantContext
+	)
+
+	if err := tc.WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
+		myHuman := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000006101",
+			Kind:        models.AgentKindHuman,
+			UserID:      &user.ID,
+			DisplayName: "Me",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &myHuman); err != nil {
+			return err
+		}
+
+		colleagueHuman := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000006102",
+			Kind:        models.AgentKindHuman,
+			UserID:      &colleague.ID,
+			DisplayName: "Colleague",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &colleagueHuman); err != nil {
+			return err
+		}
+
+		inactiveHuman := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000006103",
+			Kind:        models.AgentKindHuman,
+			UserID:      &inactiveUser.ID,
+			DisplayName: "Old Inactive Me",
+		}
+		if err := model.Create(txCtx, &inactiveHuman); err != nil {
+			return err
+		}
+		if err := model.Update(txCtx, &inactiveHuman, db.Values{"is_active": false}); err != nil {
+			return err
+		}
+		inactiveHumanAgentUUID = inactiveHuman.UUID
+
+		aiAgent := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        "00000000-0000-4000-8000-000000006104",
+			Kind:        models.AgentKindAI,
+			DisplayName: "JEV",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &aiAgent); err != nil {
+			return err
+		}
+
+		waInbox := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000006201",
+			Name:     "WA Support",
+			Channel:  models.InboxChannelWhatsApp,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &waInbox, inbox.Config{}); err != nil {
+			return err
+		}
+		inboxWASupportUUID = waInbox.UUID
+
+		emailInbox := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000006202",
+			Name:     "Email Billing",
+			Channel:  models.InboxChannelEmail,
+			Category: "billing",
+		}
+		if _, err := inbox.Create(txCtx, &emailInbox, inbox.Config{}); err != nil {
+			return err
+		}
+		inboxEmailBillingUUID = emailInbox.UUID
+
+		liveInbox := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000006203",
+			Name:     "Live Support",
+			Channel:  models.InboxChannelLivechat,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &liveInbox, inbox.Config{}); err != nil {
+			return err
+		}
+		inboxLiveSupportUUID = liveInbox.UUID
+
+		c1Email := "100%_real@example.test"
+		c1Phone := "+5215551112222"
+		c1 := models.Contact{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000006301",
+			Name:     "VIP_Customer 50%",
+			Email:    &c1Email,
+			Phone:    &c1Phone,
+		}
+		if err := model.Create(txCtx, &c1); err != nil {
+			return err
+		}
+
+		c2Email := "other@example.test"
+		c2 := models.Contact{
+			TenantID: tenant.ID,
+			UUID:     "00000000-0000-4000-8000-000000006302",
+			Name:     "Regular Customer",
+			Email:    &c2Email,
+		}
+		if err := model.Create(txCtx, &c2); err != nil {
+			return err
+		}
+
+		expiringWindow := now.Add(2 * time.Hour)
+		expiredWindow := now.Add(-1 * time.Hour)
+		healthyWindow := now.Add(10 * time.Hour)
+
+		// 1. Mine + open + WA support + human + expiring window + literal % in subject/contact
+		subj1 := "Refund 50% request"
+		t1 := now.Add(-1 * time.Minute)
+		conv1 := models.Conversation{
+			TenantID:                 tenant.ID,
+			UUID:                     "00000000-0000-4000-8000-000000006401",
+			InboxID:                  waInbox.ID,
+			ContactID:                c1.ID,
+			AssignedAgentID:          &myHuman.ID,
+			Status:                   models.ConversationStatusOpen,
+			Subject:                  &subj1,
+			MessagingWindowExpiresAt: &expiringWindow,
+			LastMessageAt:            &t1,
+		}
+		if err := model.Create(txCtx, &conv1); err != nil {
+			return err
+		}
+		convMineOpenUUID = conv1.UUID
+
+		// 2. Open assigned to colleague (open, NOT mine, NOT unassigned) + WA support + healthy window
+		subj2 := "Colleague ticket"
+		t2 := now.Add(-2 * time.Minute)
+		conv2 := models.Conversation{
+			TenantID:                 tenant.ID,
+			UUID:                     "00000000-0000-4000-8000-000000006402",
+			InboxID:                  waInbox.ID,
+			ContactID:                c2.ID,
+			AssignedAgentID:          &colleagueHuman.ID,
+			Status:                   models.ConversationStatusOpen,
+			Subject:                  &subj2,
+			MessagingWindowExpiresAt: &healthyWindow,
+			LastMessageAt:            &t2,
+		}
+		if err := model.Create(txCtx, &conv2); err != nil {
+			return err
+		}
+		convColleagueOpenUUID = conv2.UUID
+
+		// 3. Unassigned (null agent) + open + Livechat support + expired window
+		subj3 := "Expired chat"
+		t3 := now.Add(-3 * time.Minute)
+		conv3 := models.Conversation{
+			TenantID:                 tenant.ID,
+			UUID:                     "00000000-0000-4000-8000-000000006403",
+			InboxID:                  liveInbox.ID,
+			ContactID:                c2.ID,
+			Status:                   models.ConversationStatusOpen,
+			Subject:                  &subj3,
+			MessagingWindowExpiresAt: &expiredWindow,
+			LastMessageAt:            &t3,
+		}
+		if err := model.Create(txCtx, &conv3); err != nil {
+			return err
+		}
+		convUnassignedUUID = conv3.UUID
+
+		// 4. Unassigned via inactive human agent + ai_paused=true + WA support
+		subj4 := "Handoff from inactive agent"
+		t4 := now.Add(-4 * time.Minute)
+		pauseReason := "handoff"
+		conv4 := models.Conversation{
+			TenantID:        tenant.ID,
+			UUID:            "00000000-0000-4000-8000-000000006404",
+			InboxID:         waInbox.ID,
+			ContactID:       c2.ID,
+			AssignedAgentID: &inactiveHuman.ID,
+			Status:          models.ConversationStatusOpen,
+			Subject:         &subj4,
+			AIPaused:        true,
+			AIPauseReason:   &pauseReason,
+			LastMessageAt:   &t4,
+		}
+		if err := model.Create(txCtx, &conv4); err != nil {
+			return err
+		}
+		convInactivePauseUUID = conv4.UUID
+
+		// 5. Open AI active (NOT mine, NOT unassigned) + Email billing
+		subj5 := "Invoice check"
+		t5 := now.Add(-5 * time.Minute)
+		conv5 := models.Conversation{
+			TenantID:        tenant.ID,
+			UUID:            "00000000-0000-4000-8000-000000006405",
+			InboxID:         emailInbox.ID,
+			ContactID:       c2.ID,
+			AssignedAgentID: &aiAgent.ID,
+			Status:          models.ConversationStatusOpen,
+			Subject:         &subj5,
+			LastMessageAt:   &t5,
+		}
+		if err := model.Create(txCtx, &conv5); err != nil {
+			return err
+		}
+		convAIActiveUUID = conv5.UUID
+
+		// 6. Closed (resolved) + Email billing + body contains secret search term
+		subj6 := "Resolved billing"
+		t6 := now.Add(-6 * time.Minute)
+		conv6 := models.Conversation{
+			TenantID:      tenant.ID,
+			UUID:          "00000000-0000-4000-8000-000000006406",
+			InboxID:       emailInbox.ID,
+			ContactID:     c2.ID,
+			Status:        models.ConversationStatusResolved,
+			Subject:       &subj6,
+			LastMessageAt: &t6,
+		}
+		if err := model.Create(txCtx, &conv6); err != nil {
+			return err
+		}
+		convClosedUUID = conv6.UUID
+
+		// Message body must NOT be matched by q search.
+		bodyOnlyMsg := models.Message{
+			TenantID:       tenant.ID,
+			UUID:           "00000000-0000-4000-8000-000000006501",
+			ConversationID: conv6.ID,
+			Direction:      models.MessageDirectionInbound,
+			SenderType:     models.MessageSenderTypeContact,
+			Body:           "bodyonlytoken50%",
+			DeliveryStatus: models.MessageDeliveryStatusSent,
+		}
+		return model.Create(txCtx, &bodyOnlyMsg)
+	}); err != nil {
+		t.Fatalf("seed filter fixtures: %v", err)
+	}
+
+	grantConversationRuntimePrivileges(t, ctx)
+
+	authed := client.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	assertTabCounts := func(t *testing.T, payload conversationsInertiaPayload, wantOpen, wantUnassigned, wantMine, wantClosed int) {
+		t.Helper()
+		tcMap, ok := payload.Props["tab_counts"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected tab_counts map, got %T", payload.Props["tab_counts"])
+		}
+		if len(tcMap) != 4 {
+			t.Fatalf("expected exactly 4 keys in tab_counts, got %#v", tcMap)
+		}
+		checks := map[string]int{
+			"open":       wantOpen,
+			"unassigned": wantUnassigned,
+			"mine":       wantMine,
+			"closed":     wantClosed,
+		}
+		for k, want := range checks {
+			got, ok := tcMap[k].(float64)
+			if !ok || int(got) != want {
+				t.Fatalf("tab_counts[%q] = %v, want %d (full: %#v)", k, tcMap[k], want, tcMap)
+			}
+		}
+	}
+
+	assertFilteredTotalMatchesPagination := func(t *testing.T, payload conversationsInertiaPayload, want int) []string {
+		t.Helper()
+		convs := payload.Props["conversations"].(map[string]any)
+		pagTotal := int(convs["total"].(float64))
+		filteredTotal := int(payload.Props["filtered_total"].(float64))
+		if pagTotal != want || filteredTotal != want {
+			t.Fatalf("filtered_total=%d pagination.total=%d, want both %d", filteredTotal, pagTotal, want)
+		}
+		rawItems := convs["data"].([]any)
+		uuids := make([]string, 0, len(rawItems))
+		for _, item := range rawItems {
+			uuids = append(uuids, item.(map[string]any)["uuid"].(string))
+		}
+		return uuids
+	}
+
+	// 1. Default unfiltered request: tab_counts covers all 6 tenant conversations.
+	// open=5 (conv1..5), unassigned=2 (conv3, conv4), mine=1 (conv1), closed=1 (conv6)
+	resAll := authed.Get("/conversations").AssertOK()
+	var pAll conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(resAll.Body), &pAll); err != nil {
+		t.Fatalf("unmarshal pAll: %v", err)
+	}
+	assertTabCounts(t, pAll, 5, 2, 1, 1)
+	assertFilteredTotalMatchesPagination(t, pAll, 6)
+
+	// 2. Switching tab keeps tab_counts invariant over the same base scope, while updating list and filtered_total.
+	baseQuery := "/conversations?category=support&channels=" + url.QueryEscape("whatsapp,livechat")
+	resTabUnassigned := authed.Get(baseQuery + "&tab=unassigned").AssertOK()
+	var pTabUnassigned conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(resTabUnassigned.Body), &pTabUnassigned); err != nil {
+		t.Fatalf("unmarshal pTabUnassigned: %v", err)
+	}
+	// Base scope (category=support AND channels in whatsapp,livechat): conv1, conv2, conv3, conv4
+	// open=4, unassigned=2 (conv3, conv4), mine=1 (conv1), closed=0
+	assertTabCounts(t, pTabUnassigned, 4, 2, 1, 0)
+	gotUnassigned := assertFilteredTotalMatchesPagination(t, pTabUnassigned, 2)
+	if gotUnassigned[0] != convUnassignedUUID || gotUnassigned[1] != convInactivePauseUUID {
+		t.Fatalf("tab=unassigned returned %v, want [%s, %s]", gotUnassigned, convUnassignedUUID, convInactivePauseUUID)
+	}
+
+	resTabMine := authed.Get(baseQuery + "&tab=mine").AssertOK()
+	var pTabMine conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(resTabMine.Body), &pTabMine); err != nil {
+		t.Fatalf("unmarshal pTabMine: %v", err)
+	}
+	assertTabCounts(t, pTabMine, 4, 2, 1, 0)
+	gotMine := assertFilteredTotalMatchesPagination(t, pTabMine, 1)
+	if gotMine[0] != convMineOpenUUID {
+		t.Fatalf("tab=mine returned %v, want [%s]", gotMine, convMineOpenUUID)
+	}
+
+	// 3. Show (/conversations/{uuid}) uses the same shared combined-filter contract, tab_counts, and filtered_total.
+	showRes := authed.Get("/conversations/" + convClosedUUID + "?inbox_uuids=" + url.QueryEscape(inboxWASupportUUID+","+inboxEmailBillingUUID) + "&tab=open").AssertOK()
+	var pShow conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(showRes.Body), &pShow); err != nil {
+		t.Fatalf("unmarshal pShow: %v", err)
+	}
+	// Base scope (WA + Email): conv1, conv2, conv4, conv5 (open), conv6 (closed) -> open=4, unassigned=1 (conv4), mine=1 (conv1), closed=1 (conv6)
+	assertTabCounts(t, pShow, 4, 1, 1, 1)
+	assertFilteredTotalMatchesPagination(t, pShow, 4)
+	if pShow.Props["selected_conversation"].(map[string]any)["uuid"] != convClosedUUID {
+		t.Fatalf("expected selected_conversation=%s", convClosedUUID)
+	}
+
+	// 4. ai_state and window filters combine with tab_counts and filtered_total.
+	expRes := authed.Get("/conversations?window=expiring&ai_state=human").AssertOK()
+	var pExp conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(expRes.Body), &pExp); err != nil {
+		t.Fatalf("unmarshal pExp: %v", err)
+	}
+	assertTabCounts(t, pExp, 1, 0, 1, 0)
+	gotExp := assertFilteredTotalMatchesPagination(t, pExp, 1)
+	if gotExp[0] != convMineOpenUUID {
+		t.Fatalf("window=expiring&ai_state=human returned %v, want [%s]", gotExp, convMineOpenUUID)
+	}
+
+	// 5. q escapes literal % and _ and excludes messages.body.
+	qLiteralRes := authed.Get("/conversations?q=" + url.QueryEscape("VIP_Customer 50%")).AssertOK()
+	var pQLiteral conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(qLiteralRes.Body), &pQLiteral); err != nil {
+		t.Fatalf("unmarshal pQLiteral: %v", err)
+	}
+	gotQLit := assertFilteredTotalMatchesPagination(t, pQLiteral, 1)
+	if gotQLit[0] != convMineOpenUUID {
+		t.Fatalf("literal q returned %v, want [%s]", gotQLit, convMineOpenUUID)
+	}
+
+	qBodyRes := authed.Get("/conversations?q=bodyonlytoken50%25").AssertOK()
+	var pQBody conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(qBodyRes.Body), &pQBody); err != nil {
+		t.Fatalf("unmarshal pQBody: %v", err)
+	}
+	assertTabCounts(t, pQBody, 0, 0, 0, 0)
+	assertFilteredTotalMatchesPagination(t, pQBody, 0)
+
+	// 6. assigned_agent_uuid for an inactive agent produces consistent tab_counts and filtered_total / pagination.total.
+	inactiveAgentRes := authed.Get("/conversations?assigned_agent_uuid=" + url.QueryEscape(inactiveHumanAgentUUID)).AssertOK()
+	var pInactiveAgent conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(inactiveAgentRes.Body), &pInactiveAgent); err != nil {
+		t.Fatalf("unmarshal pInactiveAgent: %v", err)
+	}
+	assertTabCounts(t, pInactiveAgent, 1, 1, 0, 0)
+	gotInactiveAgent := assertFilteredTotalMatchesPagination(t, pInactiveAgent, 1)
+	if gotInactiveAgent[0] != convInactivePauseUUID {
+		t.Fatalf("assigned_agent_uuid=%s returned %v, want [%s]", inactiveHumanAgentUUID, gotInactiveAgent, convInactivePauseUUID)
+	}
+
+	inactiveAgentUnassignedRes := authed.Get("/conversations?assigned_agent_uuid=" + url.QueryEscape(inactiveHumanAgentUUID) + "&tab=unassigned").AssertOK()
+	var pInactiveAgentUnassigned conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(inactiveAgentUnassignedRes.Body), &pInactiveAgentUnassigned); err != nil {
+		t.Fatalf("unmarshal pInactiveAgentUnassigned: %v", err)
+	}
+	assertTabCounts(t, pInactiveAgentUnassigned, 1, 1, 0, 0)
+	gotInactiveAgentUnassigned := assertFilteredTotalMatchesPagination(t, pInactiveAgentUnassigned, 1)
+	if gotInactiveAgentUnassigned[0] != convInactivePauseUUID {
+		t.Fatalf("assigned_agent_uuid=%s&tab=unassigned returned %v, want [%s]", inactiveHumanAgentUUID, gotInactiveAgentUnassigned, convInactivePauseUUID)
+	}
+
+	// Unused locals check: verify inboxLiveSupportUUID, convColleagueOpenUUID, convAIActiveUUID are part of expected counts.
+	_ = inboxLiveSupportUUID
+	_ = convColleagueOpenUUID
+	_ = convAIActiveUUID
+}
+
+func TestConversationsShowIncludesSanitizedAITurnTracesAndIndexOmitsKey(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Trace Agent", "conv-trace-alice@example.test")
+	otherUser := seedDashboardUser(t, client, "Trace Foreign", "conv-trace-bob@example.test")
+
+	tenant1 := seedDashboardTenant(t, ctx, "Trace Tenant", "conv-trace-t1", "#0f172a", "#38bdf8", nil, true)
+	tenant2 := seedDashboardTenant(t, ctx, "Foreign Trace Tenant", "conv-trace-t2", "#111111", "#222222", nil, true)
+	seedDashboardMembership(t, ctx, tenant1.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, tenant2.ID, otherUser.ID, "admin", "online", nil)
+
+	var (
+		convWithTracesUUID  string
+		convEmptyTracesUUID string
+		foreignConvUUID     string
+		triggerMsgUUID      string
+		responseMsgUUID     string
+		newestTurnUUID      string
+		oldestTurnUUID      string
+		tc                  services.TenantContext
+	)
+
+	baseTime := time.Date(2026, time.December, 29, 12, 0, 0, 0, time.UTC)
+
+	if err := tc.WithTenantTx(ctx, tenant1.ID, user.ID, func(txCtx context.Context) error {
+		aiAgent := models.Agent{
+			TenantID:    tenant1.ID,
+			UUID:        "00000000-0000-4000-8000-000000001101",
+			Kind:        models.AgentKindAI,
+			DisplayName: "Sofía",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &aiAgent); err != nil {
+			return err
+		}
+
+		inb := models.Inbox{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000001201",
+			Name:     "Trace Inbox",
+			Channel:  models.InboxChannelWhatsApp,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &inb, inbox.Config{"access_token": "trace-inbox-secret"}); err != nil {
+			return err
+		}
+
+		contact := models.Contact{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000001301",
+			Name:     "Trace Contact",
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+
+		conv1 := models.Conversation{
+			TenantID:        tenant1.ID,
+			UUID:            "00000000-0000-4000-8000-000000001401",
+			InboxID:         inb.ID,
+			ContactID:       contact.ID,
+			AssignedAgentID: &aiAgent.ID,
+			Status:          models.ConversationStatusOpen,
+		}
+		if err := model.Create(txCtx, &conv1); err != nil {
+			return err
+		}
+		convWithTracesUUID = conv1.UUID
+
+		conv2 := models.Conversation{
+			TenantID:        tenant1.ID,
+			UUID:            "00000000-0000-4000-8000-000000001402",
+			InboxID:         inb.ID,
+			ContactID:       contact.ID,
+			AssignedAgentID: &aiAgent.ID,
+			Status:          models.ConversationStatusOpen,
+		}
+		if err := model.Create(txCtx, &conv2); err != nil {
+			return err
+		}
+		convEmptyTracesUUID = conv2.UUID
+
+		trig := models.Message{
+			TenantID:        tenant1.ID,
+			UUID:            "00000000-0000-4000-8000-000000001501",
+			ConversationID:  conv1.ID,
+			Direction:       models.MessageDirectionInbound,
+			SenderType:      models.MessageSenderTypeContact,
+			Body:            "Hello AI",
+			DeliveryStatus:  models.MessageDeliveryStatusSent,
+			ChannelMetadata: db.NewJSON(map[string]any{}),
+		}
+		if err := model.Create(txCtx, &trig); err != nil {
+			return err
+		}
+		triggerMsgUUID = trig.UUID
+
+		respMsg := models.Message{
+			TenantID:        tenant1.ID,
+			UUID:            "00000000-0000-4000-8000-000000001502",
+			ConversationID:  conv1.ID,
+			Direction:       models.MessageDirectionOutbound,
+			SenderType:      models.MessageSenderTypeAgent,
+			SenderAgentID:   &aiAgent.ID,
+			Body:            "Hi there!",
+			DeliveryStatus:  models.MessageDeliveryStatusSent,
+			ChannelMetadata: db.NewJSON(map[string]any{}),
+		}
+		if err := model.Create(txCtx, &respMsg); err != nil {
+			return err
+		}
+		responseMsgUUID = respMsg.UUID
+
+		// Insert 55 turns (turns 0..54); newest 50 (54 down to 5) must be returned.
+		for i := range 55 {
+			turnUUID := fmt.Sprintf("00000000-0000-4000-8000-%012d", 2000+i)
+			createdAt := baseTime.Add(time.Duration(i) * time.Minute)
+			if i == 0 {
+				oldestTurnUUID = turnUUID
+			}
+			if i == 54 {
+				newestTurnUUID = turnUUID
+			}
+
+			var trigID, respID, agentID *int64
+			outcome := models.AITurnLogOutcomeSent
+			var jevVerdict *string
+			var reason *string
+			var retrievalMode *string
+			var lastErr *string
+			chunksJSON := "[]"
+
+			if i == 54 {
+				trigID = &trig.ID
+				respID = &respMsg.ID
+				agentID = &aiAgent.ID
+				outcome = models.AITurnLogOutcomeHandoffHuman
+				v := "handoff_human"
+				jevVerdict = &v
+				r := "Escalated tenant_id=999 agent_id=888 /var/app/secret.key Authorization: Bearer sk-or-v1-trace-secret-token"
+				reason = &r
+				rm := models.AITurnLogRetrievalModeHybrid
+				retrievalMode = &rm
+				le := "raw-provider-error-must-never-appear-sk-or-v1-fatal"
+				lastErr = &le
+				chunksJSON = `[{
+					"item_uuid": "00000000-0000-4000-8000-000000003001",
+					"collection_uuid": "00000000-0000-4000-8000-000000003002",
+					"chunk_index": 2,
+					"source": "tenants/1/knowledge/12/manual.pdf",
+					"score": 0.875,
+					"item_id": 777,
+					"collection_id": 888,
+					"embedding": [0.111, 0.222, 0.333],
+					"storage_path": "/srv/storage/private.pdf",
+					"api_key": "sk-proj-chunk-secret"
+				}]`
+			}
+
+			if _, err := db.Exec(txCtx, `
+				INSERT INTO ai_turn_logs (
+					tenant_id, uuid, conversation_id, trigger_message_id, response_message_id,
+					agent_id, outcome, jev_verdict, retry_count, total_tokens, total_latency_ms,
+					retrieval_mode, retrieved_chunks, reason, last_error, created_at
+				)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+			`,
+				tenant1.ID, turnUUID, conv1.ID, trigID, respID,
+				agentID, outcome, jevVerdict, 1, 350, 640,
+				retrievalMode, chunksJSON, reason, lastErr, createdAt,
+			); err != nil {
+				return err
+			}
+		}
+
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant1 trace fixture: %v", err)
+	}
+
+	if err := tc.WithTenantTx(ctx, tenant2.ID, otherUser.ID, func(txCtx context.Context) error {
+		fInbox := models.Inbox{
+			TenantID: tenant2.ID,
+			UUID:     "00000000-0000-4000-8000-000000009201",
+			Name:     "Foreign Trace Inbox",
+			Channel:  models.InboxChannelWhatsApp,
+		}
+		if _, err := inbox.Create(txCtx, &fInbox, inbox.Config{"access_token": "foreign-trace-secret"}); err != nil {
+			return err
+		}
+		fContact := models.Contact{
+			TenantID: tenant2.ID,
+			UUID:     "00000000-0000-4000-8000-000000009301",
+			Name:     "Foreign Trace Contact",
+		}
+		if err := model.Create(txCtx, &fContact); err != nil {
+			return err
+		}
+		fConv := models.Conversation{
+			TenantID:  tenant2.ID,
+			UUID:      "00000000-0000-4000-8000-000000009401",
+			InboxID:   fInbox.ID,
+			ContactID: fContact.ID,
+			Status:    models.ConversationStatusOpen,
+		}
+		if err := model.Create(txCtx, &fConv); err != nil {
+			return err
+		}
+		foreignConvUUID = fConv.UUID
+
+		foreignTurn := models.AITurnLog{
+			TenantID:       tenant2.ID,
+			UUID:           "00000000-0000-4000-8000-000000009999",
+			ConversationID: fConv.ID,
+			Outcome:        models.AITurnLogOutcomeSent,
+		}
+		return model.Create(txCtx, &foreignTurn)
+	}); err != nil {
+		t.Fatalf("seed tenant2 foreign trace fixture: %v", err)
+	}
+
+	authed := client.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant1.ID})
+
+	// 1. Index (/conversations) omits ai_turn_traces key entirely.
+	indexRes := authed.Get("/conversations").AssertOK()
+	var indexPayload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(indexRes.Body), &indexPayload); err != nil {
+		t.Fatalf("unmarshal index payload: %v", err)
+	}
+	if _, exists := indexPayload.Props["ai_turn_traces"]; exists {
+		t.Fatalf("GET /conversations must omit ai_turn_traces key completely, got %#v", indexPayload.Props["ai_turn_traces"])
+	}
+
+	// 2. Show (/conversations/{uuid}) includes latest 50 sanitized traces newest-first.
+	showRes := authed.Get("/conversations/" + convWithTracesUUID).AssertOK()
+	for _, secret := range []string{
+		"raw-provider-error-must-never-appear-sk-or-v1-fatal",
+		"sk-or-v1-trace-secret-token",
+		"/var/app/secret.key",
+		"tenant_id=999",
+		"agent_id=888",
+		"tenants/1/knowledge/12/manual.pdf",
+		"0.111",
+		"sk-proj-chunk-secret",
+		"/srv/storage/private.pdf",
+		"00000000-0000-4000-8000-000000009999",
+		oldestTurnUUID,
+	} {
+		if strings.Contains(showRes.Body, secret) {
+			t.Fatalf("GET /conversations/{uuid} leaked %q", secret)
+		}
+	}
+
+	var showPayload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(showRes.Body), &showPayload); err != nil {
+		t.Fatalf("unmarshal show payload: %v", err)
+	}
+	traces, ok := showPayload.Props["ai_turn_traces"].([]any)
+	if !ok {
+		t.Fatalf("expected props.ai_turn_traces array, got %#v", showPayload.Props["ai_turn_traces"])
+	}
+	if len(traces) != 50 {
+		t.Fatalf("len(ai_turn_traces) = %d, want 50", len(traces))
+	}
+
+	allowedTraceKeys := map[string]bool{
+		"uuid":                  true,
+		"trigger_message_uuid":  true,
+		"response_message_uuid": true,
+		"agent_name":            true,
+		"outcome":               true,
+		"jev_verdict":           true,
+		"reason":                true,
+		"retrieval_mode":        true,
+		"retrieved_chunks":      true,
+		"retry_count":           true,
+		"total_tokens":          true,
+		"total_latency_ms":      true,
+		"created_at":            true,
+	}
+	allowedChunkKeys := map[string]bool{
+		"item_uuid":       true,
+		"collection_uuid": true,
+		"chunk_index":     true,
+		"source":          true,
+		"score":           true,
+	}
+
+	for i, rawTrace := range traces {
+		traceMap := rawTrace.(map[string]any)
+		if len(traceMap) != len(allowedTraceKeys) {
+			t.Fatalf("trace[%d] key count = %d, want %d: %#v", i, len(traceMap), len(allowedTraceKeys), traceMap)
+		}
+		for k := range traceMap {
+			if !allowedTraceKeys[k] {
+				t.Fatalf("trace[%d] exposed unexpected key %q", i, k)
+			}
+		}
+	}
+
+	firstTrace := traces[0].(map[string]any)
+	if firstTrace["uuid"] != newestTurnUUID {
+		t.Fatalf("traces[0].uuid = %v, want newest %s", firstTrace["uuid"], newestTurnUUID)
+	}
+	if firstTrace["trigger_message_uuid"] != triggerMsgUUID || firstTrace["response_message_uuid"] != responseMsgUUID {
+		t.Fatalf("unexpected message UUIDs on traces[0]: %#v", firstTrace)
+	}
+	if firstTrace["agent_name"] != "Sofía" {
+		t.Fatalf("traces[0].agent_name = %v, want Sofía", firstTrace["agent_name"])
+	}
+	if firstTrace["outcome"] != models.AITurnLogOutcomeHandoffHuman || firstTrace["jev_verdict"] != "handoff_human" {
+		t.Fatalf("unexpected outcome/verdict on traces[0]: %#v", firstTrace)
+	}
+	if firstTrace["retrieval_mode"] != models.AITurnLogRetrievalModeHybrid {
+		t.Fatalf("traces[0].retrieval_mode = %v, want hybrid", firstTrace["retrieval_mode"])
+	}
+
+	chunks := firstTrace["retrieved_chunks"].([]any)
+	if len(chunks) != 1 {
+		t.Fatalf("traces[0].retrieved_chunks len = %d, want 1", len(chunks))
+	}
+	chunk0 := chunks[0].(map[string]any)
+	if len(chunk0) != len(allowedChunkKeys) {
+		t.Fatalf("chunk0 key count = %d, want %d: %#v", len(chunk0), len(allowedChunkKeys), chunk0)
+	}
+	for k := range chunk0 {
+		if !allowedChunkKeys[k] {
+			t.Fatalf("chunk0 exposed unexpected key %q", k)
+		}
+	}
+	if chunk0["item_uuid"] != "00000000-0000-4000-8000-000000003001" ||
+		chunk0["collection_uuid"] != "00000000-0000-4000-8000-000000003002" ||
+		chunk0["source"] != "[REDACTED]" {
+		t.Fatalf("unexpected projected chunk0: %#v", chunk0)
+	}
+
+	// Second trace (index 1, turn 53) has NULL joins -> trigger_message_uuid, response_message_uuid, agent_name are null.
+	secondTrace := traces[1].(map[string]any)
+	if secondTrace["trigger_message_uuid"] != nil || secondTrace["response_message_uuid"] != nil || secondTrace["agent_name"] != nil {
+		t.Fatalf("expected null join fields on traces[1], got %#v", secondTrace)
+	}
+
+	// 3. Conversation with 0 turn logs returns empty array [] (not null).
+	emptyRes := authed.Get("/conversations/" + convEmptyTracesUUID).AssertOK()
+	var emptyPayload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(emptyRes.Body), &emptyPayload); err != nil {
+		t.Fatalf("unmarshal empty show payload: %v", err)
+	}
+	emptyTraces, ok := emptyPayload.Props["ai_turn_traces"].([]any)
+	if !ok || len(emptyTraces) != 0 {
+		t.Fatalf("expected empty [] ai_turn_traces array, got %#v", emptyPayload.Props["ai_turn_traces"])
+	}
+
+	// 4. Foreign conversation returns 404.
+	authed.Get("/conversations/" + foreignConvUUID).AssertStatus(http.StatusNotFound)
+}

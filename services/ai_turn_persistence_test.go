@@ -21,6 +21,7 @@ import (
 	"app/models"
 	"app/services"
 	"app/tests"
+	"app/ws"
 )
 
 func TestPersistAITurnGuardsAndPostCommitGuards(t *testing.T) {
@@ -1776,6 +1777,237 @@ func TestPersistAITurnKnowledgeTelemetryAndFallbackDiagnostics(t *testing.T) {
 		}
 		if !strings.HasPrefix(*capped.TurnLog.LastError, longJEVErr) {
 			t.Fatalf("expected fatal JEV error retained at start of LastError, got %q", *capped.TurnLog.LastError)
+		}
+	})
+}
+
+func TestPersistAITurnSmartSilenceUnreadTransitionsAndBroadcaster(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	seedUnread := func(t *testing.T, fix aiTurnTestFixture, unread int) {
+		t.Helper()
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"unread_count": unread,
+			})
+		}); err != nil {
+			t.Fatalf("seed unread_count=%d: %v", unread, err)
+		}
+	}
+
+	publishWithRecorder := func(t *testing.T, work services.AITurnPostCommitWork) *ws.RecordingBroadcaster {
+		t.Helper()
+		recorder := ws.NewRecordingBroadcaster()
+		if err := services.ExecuteAITurnPostCommitWork(ctx, work, services.AITurnPostCommitDispatchers{
+			DispatchOutgoingMessage: func(_ context.Context, _ services.CommittedOutgoingMessage) error {
+				return nil
+			},
+			PublishInternalNote: func(execCtx context.Context, note services.CommittedInternalNote) error {
+				return recorder.PublishInternalNote(execCtx, ws.NewInternalNote(note.TenantUUID, note.ConversationUUID, note.InboxUUID, note.Message, nil))
+			},
+			PublishConversationUpdated: func(execCtx context.Context, ev conversation.ConversationUpdated) error {
+				return recorder.PublishConversationUpdated(execCtx, ev)
+			},
+		}); err != nil {
+			t.Fatalf("ExecuteAITurnPostCommitWork: %v", err)
+		}
+		return recorder
+	}
+
+	assertRecordedUnread := func(t *testing.T, recorder *ws.RecordingBroadcaster, wantUnread int) {
+		t.Helper()
+		var convUpdates []ws.RecordedEvent
+		for _, ev := range recorder.Events() {
+			if ev.EventName == ws.EventConversationUpdated {
+				convUpdates = append(convUpdates, ev)
+			}
+		}
+		if len(convUpdates) != 1 {
+			t.Fatalf("recorded conversation.updated count = %d, want 1 (all=%+v)", len(convUpdates), recorder.Events())
+		}
+		rawUnread, ok := convUpdates[0].Payload["unread_count"]
+		if !ok {
+			t.Fatalf("conversation.updated payload missing unread_count: %+v", convUpdates[0].Payload)
+		}
+		gotUnread, ok := rawUnread.(float64)
+		if !ok || int(gotUnread) != wantUnread {
+			t.Fatalf("conversation.updated payload unread_count = %v, want %d", rawUnread, wantUnread)
+		}
+	}
+
+	t.Run("sent resets positive unread_count to 0 and publishes post-COMMIT unread_count=0", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "unread-sent-reset")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+		seedUnread(t, fix, 3)
+
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "All set!",
+			Usage:             llm.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30},
+			LatencyMS:         100,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			Generation:       &genRes,
+			Outcome:          models.AITurnLogOutcomeSent,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn sent: %v", err)
+		}
+
+		conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+		if conv.UnreadCount != 0 {
+			t.Fatalf("conv.UnreadCount = %d, want 0", conv.UnreadCount)
+		}
+		if persisted.PostCommit.ConversationUpdated == nil || persisted.PostCommit.ConversationUpdated.UnreadCount != 0 {
+			t.Fatalf("expected PostCommit.ConversationUpdated with UnreadCount=0, got %+v", persisted.PostCommit.ConversationUpdated)
+		}
+
+		recorder := publishWithRecorder(t, persisted.PostCommit)
+		assertRecordedUnread(t, recorder, 0)
+	})
+
+	t.Run("ask_text resets positive unread_count to 0 with and without optional message", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+		}{
+			{name: "with_message", body: "Please type your question."},
+			{name: "without_message", body: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fix := seedAITurnFixture(t, ctx, "unread-ask-"+tc.name)
+				setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+				seedUnread(t, fix, 2)
+
+				persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+					TenantID:         fix.tenantID,
+					TenantUUID:       fix.tenantUUID,
+					ConversationID:   fix.conversation.ID,
+					ConversationUUID: fix.conversation.UUID,
+					TriggerMessageID: fix.triggerMessageID,
+					Outcome:          models.AITurnLogOutcomeAskText,
+					ResponseText:     tc.body,
+				})
+				if err != nil {
+					t.Fatalf("PersistAITurn ask_text: %v", err)
+				}
+
+				conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+				if conv.UnreadCount != 0 {
+					t.Fatalf("conv.UnreadCount = %d, want 0", conv.UnreadCount)
+				}
+				if persisted.PostCommit.ConversationUpdated == nil || persisted.PostCommit.ConversationUpdated.UnreadCount != 0 {
+					t.Fatalf("expected PostCommit.ConversationUpdated with UnreadCount=0, got %+v", persisted.PostCommit.ConversationUpdated)
+				}
+
+				recorder := publishWithRecorder(t, persisted.PostCommit)
+				assertRecordedUnread(t, recorder, 0)
+			})
+		}
+	})
+
+	t.Run("handoff_human and fallback_handoff preserve positive unread_count and raise zero to 1", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			outcome       string
+			initialUnread int
+			wantUnread    int
+		}{
+			{name: "handoff_human_preserves_4", outcome: models.AITurnLogOutcomeHandoffHuman, initialUnread: 4, wantUnread: 4},
+			{name: "handoff_human_raises_0_to_1", outcome: models.AITurnLogOutcomeHandoffHuman, initialUnread: 0, wantUnread: 1},
+			{name: "fallback_handoff_preserves_3", outcome: models.AITurnLogOutcomeFallbackHandoff, initialUnread: 3, wantUnread: 3},
+			{name: "fallback_handoff_raises_0_to_1", outcome: models.AITurnLogOutcomeFallbackHandoff, initialUnread: 0, wantUnread: 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fix := seedAITurnFixture(t, ctx, "unread-"+tc.name)
+				setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+				seedUnread(t, fix, tc.initialUnread)
+
+				persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+					TenantID:         fix.tenantID,
+					TenantUUID:       fix.tenantUUID,
+					ConversationID:   fix.conversation.ID,
+					ConversationUUID: fix.conversation.UUID,
+					TriggerMessageID: fix.triggerMessageID,
+					Outcome:          tc.outcome,
+				})
+				if err != nil {
+					t.Fatalf("PersistAITurn %s: %v", tc.outcome, err)
+				}
+
+				conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+				if conv.UnreadCount != tc.wantUnread {
+					t.Fatalf("conv.UnreadCount = %d, want %d", conv.UnreadCount, tc.wantUnread)
+				}
+				if persisted.PostCommit.ConversationUpdated == nil || persisted.PostCommit.ConversationUpdated.UnreadCount != tc.wantUnread {
+					t.Fatalf("PostCommit.ConversationUpdated.UnreadCount = %v, want %d", persisted.PostCommit.ConversationUpdated, tc.wantUnread)
+				}
+
+				recorder := publishWithRecorder(t, persisted.PostCommit)
+				assertRecordedUnread(t, recorder, tc.wantUnread)
+			})
+		}
+	})
+
+	t.Run("rollback leaves unread_count untouched and emits nothing through broadcaster", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "unread-rollback")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+		seedUnread(t, fix, 3)
+
+		if _, err := db.Exec(ctx, `
+			CREATE OR REPLACE FUNCTION fail_unread_turn_log_insert() RETURNS trigger AS $$
+			BEGIN
+				RAISE EXCEPTION 'simulated rollback on ai_turn_logs insert';
+			END;
+			$$ LANGUAGE plpgsql;
+
+			CREATE TRIGGER trg_fail_unread_turn_log_insert
+			BEFORE INSERT ON ai_turn_logs
+			FOR EACH ROW EXECUTE FUNCTION fail_unread_turn_log_insert();
+		`); err != nil {
+			t.Fatalf("install rollback trigger: %v", err)
+		}
+		t.Cleanup(func() {
+			_, _ = db.Exec(ctx, `
+				DROP TRIGGER IF EXISTS trg_fail_unread_turn_log_insert ON ai_turn_logs;
+				DROP FUNCTION IF EXISTS fail_unread_turn_log_insert();
+			`)
+		})
+
+		recorder := ws.NewRecordingBroadcaster()
+		res, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+			Outcome:          models.AITurnLogOutcomeHandoffHuman,
+		})
+		if err == nil {
+			t.Fatal("expected PersistAITurn to fail when ai_turn_logs insert fails")
+		}
+		if res.PostCommit.HasWork() {
+			t.Fatalf("expected empty PostCommit on rollback, got %+v", res.PostCommit)
+		}
+		if got := len(recorder.Events()); got != 0 {
+			t.Fatalf("expected 0 broadcast events on rollback, got %d", got)
+		}
+
+		conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
+		if conv.UnreadCount != 3 {
+			t.Fatalf("conv.UnreadCount after rollback = %d, want 3", conv.UnreadCount)
 		}
 	})
 }

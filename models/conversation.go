@@ -36,6 +36,7 @@ type Conversation struct {
 	ChannelMetadata          db.JSON[map[string]any] `json:"channel_metadata" db:"channel_metadata,default"`
 	MessagingWindowExpiresAt *time.Time              `json:"messaging_window_expires_at" db:"messaging_window_expires_at"`
 	LastMessageAt            *time.Time              `json:"last_message_at" db:"last_message_at"`
+	UnreadCount              int                     `json:"unread_count" db:"unread_count,default"`
 	AIPaused                 bool                    `json:"-" db:"ai_paused,default"`
 	AIPausedAt               *time.Time              `json:"-" db:"ai_paused_at"`
 	AIPauseReason            *string                 `json:"-" db:"ai_pause_reason"`
@@ -72,6 +73,7 @@ func (c Conversation) MarshalJSON() ([]byte, error) {
 		ChannelMetadata:          channelMetadata,
 		MessagingWindowExpiresAt: c.MessagingWindowExpiresAt,
 		LastMessageAt:            c.LastMessageAt,
+		UnreadCount:              c.UnreadCount,
 		CreatedAt:                c.CreatedAt,
 		UpdatedAt:                c.UpdatedAt,
 		Inbox:                    safeRelation(c.Inbox, c.RelationLoaded("inbox"), mapSafeInbox),
@@ -91,6 +93,7 @@ type safeConversation struct {
 	ChannelMetadata          map[string]any `json:"channel_metadata"`
 	MessagingWindowExpiresAt *time.Time     `json:"messaging_window_expires_at"`
 	LastMessageAt            *time.Time     `json:"last_message_at"`
+	UnreadCount              int            `json:"unread_count"`
 	CreatedAt                time.Time      `json:"created_at"`
 	UpdatedAt                time.Time      `json:"updated_at"`
 	Inbox                    **safeInbox    `json:"inbox,omitzero"`

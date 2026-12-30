@@ -79,6 +79,10 @@ func assertNoHardeningLeaksInPayload(t *testing.T, body string, payload map[stri
 		switch typed := v.(type) {
 		case map[string]any:
 			for k, child := range typed {
+				if k == "retrieved_chunks" && strings.HasPrefix(path, "root.props.ai_turn_traces[") && strings.HasSuffix(path, "]") {
+					walk(child, path+"."+k)
+					continue
+				}
 				if forbiddenKeys[k] {
 					t.Fatalf("forbidden internal/secret key %q exposed at %s", k, path)
 				}
@@ -123,6 +127,8 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		inboundMsg     models.Message
 		aiMsg          models.Message
 		systemMsg      models.Message
+		kCol           models.KnowledgeCollection
+		kItem          models.KnowledgeItem
 	)
 
 	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant.ID, user.ID, func(txCtx context.Context) error {
@@ -324,7 +330,7 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		kCol := models.KnowledgeCollection{
+		kCol = models.KnowledgeCollection{
 			TenantID:         tenant.ID,
 			Name:             "Hardening Knowledge",
 			Slug:             "hardening-knowledge",
@@ -336,7 +342,7 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		if err := model.Create(txCtx, &kCol); err != nil {
 			return err
 		}
-		kItem := models.KnowledgeItem{
+		kItem = models.KnowledgeItem{
 			TenantID:      tenant.ID,
 			CollectionID:  kCol.ID,
 			Slug:          "internal-fact",
@@ -554,7 +560,25 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		t.Fatalf("unexpected system message prop: %#v", m2)
 	}
 
-	// 3. GET /conversations index list also exposes zero internal IDs, embeddings, provider keys, or extra headers.
+	traces, ok := convProps["ai_turn_traces"].([]any)
+	if !ok || len(traces) != 1 {
+		t.Fatalf("expected 1 entry in props.ai_turn_traces, got %#v", convProps["ai_turn_traces"])
+	}
+	trace0 := traces[0].(map[string]any)
+	if trace0["trigger_message_uuid"] != inboundMsg.UUID || trace0["response_message_uuid"] != aiMsg.UUID || trace0["agent_name"] != "Sofía" {
+		t.Fatalf("unexpected ai_turn_traces[0] join fields: %#v", trace0)
+	}
+	traceChunks, ok := trace0["retrieved_chunks"].([]any)
+	if !ok || len(traceChunks) != 1 {
+		t.Fatalf("expected 1 projected retrieved_chunks entry, got %#v", trace0["retrieved_chunks"])
+	}
+	chunk0 := traceChunks[0].(map[string]any)
+	if len(chunk0) != 5 || chunk0["item_uuid"] != kItem.UUID || chunk0["collection_uuid"] != kCol.UUID || chunk0["source"] != "hybrid" {
+		t.Fatalf("unexpected projected retrieved_chunks[0]: %#v", chunk0)
+	}
+
+	// 3. GET /conversations index list also exposes zero internal IDs, embeddings, provider keys, or extra headers,
+	// and omits ai_turn_traces entirely.
 	convIndexRes := authed.Get("/conversations").
 		AssertOK().
 		AssertHeader("X-Inertia", "true").
@@ -564,6 +588,11 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		t.Fatalf("unmarshal GET /conversations payload: %v", err)
 	}
 	assertNoHardeningLeaksInPayload(t, convIndexRes.Body, convIndexRaw, forbiddenSecrets...)
+	if convIndexProps, ok := convIndexRaw["props"].(map[string]any); ok {
+		if _, exists := convIndexProps["ai_turn_traces"]; exists {
+			t.Fatalf("GET /conversations must omit ai_turn_traces key, got %#v", convIndexProps["ai_turn_traces"])
+		}
+	}
 
 	// 4. Reverb broadcast payloads for inbox and conversation updates also expose zero internal IDs, embeddings, provider keys, or extra headers.
 	broadcasts := broadcasttest.New(client)

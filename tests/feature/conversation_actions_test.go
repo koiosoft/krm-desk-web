@@ -357,8 +357,8 @@ func TestConversationSimulateInboundEndToEndPersistsContactMessageWithNullAgent(
 		t.Fatalf("inspect simulated inbound message: %v", err)
 	}
 
-	if len(msgs) != 1 {
-		t.Fatalf("expected 1 simulated inbound message, got %d", len(msgs))
+	if len(msgs) != 2 {
+		t.Fatalf("expected 2 persisted messages (inbound + reopen system internal_note), got %d", len(msgs))
 	}
 	msg := msgs[0]
 	if msg.Direction != models.MessageDirectionInbound {
@@ -373,12 +373,19 @@ func TestConversationSimulateInboundEndToEndPersistsContactMessageWithNullAgent(
 	if msg.Body != "Customer came back" {
 		t.Fatalf("body = %q, want 'Customer came back'", msg.Body)
 	}
-	if conv.Status != models.ConversationStatusOpen {
-		t.Fatalf("conv status = %q, want reopened open", conv.Status)
+	note := msgs[1]
+	if note.Direction != models.MessageDirectionInternalNote || note.SenderType != models.MessageSenderTypeSystem || note.SenderAgentID != nil {
+		t.Fatalf("unexpected reopen system note: %+v", note)
+	}
+	if conv.Status != models.ConversationStatusOpen || conv.UnreadCount != 1 {
+		t.Fatalf("conv status=%q unread_count=%d, want open/1", conv.Status, conv.UnreadCount)
 	}
 
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+	dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
 	broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)
+	broadcasts.AssertBroadcastedTimes[ws.InternalNote](1)
+	broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](1)
 }
 
 func TestConversationTypingRequiresActiveHumanAgentAndBroadcastsImmediately(t *testing.T) {
@@ -641,6 +648,7 @@ func TestConversationSimulateInboundDispatchesDelayedAITurnAndPropagatesErrors(t
 			msg, qErr = model.Query[models.Message]().
 				WhereEq("tenant_id", fix.tenant.ID).
 				WhereEq("conversation_id", fix.conv.ID).
+				WhereEq("direction", models.MessageDirectionInbound).
 				First(txCtx)
 			if qErr != nil {
 				return qErr
@@ -654,8 +662,8 @@ func TestConversationSimulateInboundDispatchesDelayedAITurnAndPropagatesErrors(t
 			t.Fatalf("reload message and conversation: %v", err)
 		}
 
-		if conv.Status != models.ConversationStatusOpen {
-			t.Fatalf("conversation status = %q, want open", conv.Status)
+		if conv.Status != models.ConversationStatusOpen || conv.UnreadCount != 1 {
+			t.Fatalf("conversation status=%q unread_count=%d, want open/1", conv.Status, conv.UnreadCount)
 		}
 		dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
 		broadcasts.AssertBroadcastedTimes[ws.MessageReceived](1)

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/event"
 	"go.laravel.com/model"
@@ -245,10 +246,22 @@ func StoreMessage(r *web.Request) *web.Response {
 			return createErr
 		}
 
+		var (
+			takeoverPlan *outboundTakeoverPlan
+		)
 		if form.Direction == models.MessageDirectionOutbound {
-			if updateErr := model.Update(txCtx, &conv, db.Values{
-				"last_message_at": &msg.CreatedAt,
-			}); updateErr != nil {
+			var updateErr error
+			takeoverPlan, updateErr = updateConversationForOutboundMessage(
+				txCtx,
+				activeTenantID,
+				activeTenant.UUID,
+				&conv,
+				inb,
+				contact,
+				agent,
+				msg,
+			)
+			if updateErr != nil {
 				return updateErr
 			}
 		}
@@ -294,8 +307,13 @@ func StoreMessage(r *web.Request) *web.Response {
 			}
 			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
 				committed = true
-				_, dispatchErr := queue.Dispatch(afterCtx, job)
-				return dispatchErr
+				if _, dispatchErr := queue.Dispatch(afterCtx, job); dispatchErr != nil {
+					return dispatchErr
+				}
+				if takeoverPlan != nil {
+					return publishOutboundTakeover(afterCtx, *takeoverPlan)
+				}
+				return nil
 			})
 		}
 
@@ -456,6 +474,121 @@ func loadActiveHumanAgent(ctx context.Context, tenantID, userID int64) (models.A
 	}
 
 	return agent, true, nil
+}
+
+type outboundTakeoverPlan struct {
+	assignedEvent conversation.ConversationAssigned
+	updatedEvent  conversation.ConversationUpdated
+}
+
+var outboundTakeoverUpdatedFields = []string{
+	"ai_paused",
+	"ai_paused_at",
+	"ai_pause_reason",
+	"assigned_agent_id",
+	"unread_count",
+	"last_message_at",
+}
+
+func updateConversationForOutboundMessage(
+	ctx context.Context,
+	tenantID int64,
+	tenantUUID string,
+	conv *models.Conversation,
+	inb models.Inbox,
+	contact models.Contact,
+	humanAgent models.Agent,
+	msg models.Message,
+) (*outboundTakeoverPlan, error) {
+	previousAgent, err := loadOptionalAgent(ctx, tenantID, conv.AssignedAgentID)
+	if err != nil {
+		return nil, err
+	}
+
+	isTakeover := previousAgent == nil || previousAgent.Kind != models.AgentKindHuman
+	now := date.Now(ctx).UTC()
+	updates := db.Values{
+		"last_message_at": &msg.CreatedAt,
+		"unread_count":    0,
+		"updated_at":      now,
+	}
+	if isTakeover {
+		updates["assigned_agent_id"] = humanAgent.ID
+		updates["ai_paused"] = true
+		if !conv.AIPaused || conv.AIPausedAt == nil {
+			updates["ai_paused_at"] = &now
+		}
+		if conv.AIPauseReason == nil || strings.TrimSpace(*conv.AIPauseReason) == "" {
+			pauseReason := humanTakeoverPauseReason
+			updates["ai_pause_reason"] = &pauseReason
+		}
+	}
+
+	if err := model.Update(ctx, conv, updates); err != nil {
+		return nil, err
+	}
+
+	if !isTakeover {
+		return nil, nil
+	}
+
+	updatedAt := resolvedUpdatedAt(conv, now)
+	assignedEvent := conversation.ConversationAssigned{
+		TenantUUID:       tenantUUID,
+		ConversationUUID: conv.UUID,
+		InboxUUID:        inb.UUID,
+		AgentUUID:        humanAgent.UUID,
+		AgentKind:        humanAgent.Kind,
+		AssignedAt:       updatedAt,
+	}
+	if previousAgent != nil {
+		assignedEvent.PreviousAgentUUID = previousAgent.UUID
+		assignedEvent.PreviousAgentKind = previousAgent.Kind
+	}
+
+	updatedFields := make([]string, len(outboundTakeoverUpdatedFields))
+	copy(updatedFields, outboundTakeoverUpdatedFields)
+
+	updatedEvent := conversation.ConversationUpdated{
+		TenantUUID:               tenantUUID,
+		ConversationUUID:         conv.UUID,
+		InboxUUID:                inb.UUID,
+		ContactUUID:              contact.UUID,
+		Status:                   conv.Status,
+		InteractionType:          conv.InteractionType,
+		MessagingWindowExpiresAt: conv.MessagingWindowExpiresAt,
+		Subject:                  conv.Subject,
+		AgentUUID:                humanAgent.UUID,
+		AgentKind:                humanAgent.Kind,
+		UnreadCount:              conv.UnreadCount,
+		UpdatedFields:            updatedFields,
+		UpdatedAt:                updatedAt,
+	}
+
+	return &outboundTakeoverPlan{
+		assignedEvent: assignedEvent,
+		updatedEvent:  updatedEvent,
+	}, nil
+}
+
+func publishOutboundTakeover(ctx context.Context, plan outboundTakeoverPlan) error {
+	broadcaster := resolveBroadcaster()
+
+	if err := event.Dispatch(ctx, plan.assignedEvent); err != nil {
+		return err
+	}
+	if err := broadcaster.PublishConversationAssigned(ctx, plan.assignedEvent); err != nil {
+		return err
+	}
+
+	if err := event.Dispatch(ctx, plan.updatedEvent); err != nil {
+		return err
+	}
+	if err := broadcaster.PublishConversationUpdated(ctx, plan.updatedEvent); err != nil {
+		return err
+	}
+
+	return nil
 }
 
 func buildCreatedMessageProp(msg models.Message, agent models.Agent, att *models.Attachment) MessageProp {

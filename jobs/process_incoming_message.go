@@ -12,6 +12,7 @@ import (
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
+	"go.laravel.com/event"
 	"go.laravel.com/model"
 	"go.laravel.com/queue"
 	"go.laravel.com/str"
@@ -19,6 +20,7 @@ import (
 	"app/conversation"
 	"app/models"
 	"app/services"
+	"app/ws"
 )
 
 const whatsAppMessagingWindowDuration = 24 * time.Hour
@@ -80,6 +82,7 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 		committed          bool
 		downloadJob        *DownloadWhatsAppMediaJob
 		received           conversation.MessageReceived
+		bouncePlan         *incomingReopenBouncePlan
 		rejectionMessageID int64
 		aiTurnPlan         *aiTurnDispatchPlan
 	)
@@ -110,6 +113,11 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			return err
 		}
 
+		conv, err = lockAndReloadConversation(txCtx, j.TenantID, conv.ID)
+		if err != nil {
+			return err
+		}
+
 		now := date.Now(txCtx)
 		eventTime := resolveInboundEventTime(j, now)
 
@@ -121,9 +129,128 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			return nil
 		}
 
-		interactionType, messagingWindowExpiresAt, err := updateConversationOnInbound(txCtx, j.TenantID, conv, inbox, extThreadID, eventTime, now)
+		isTerminalReopen := conv.Status == models.ConversationStatusAbandoned ||
+			conv.Status == models.ConversationStatusResolved
+
+		var (
+			previousAssignedAgent *models.Agent
+			nextAssignedAgent     *models.Agent
+			nextAssignedAgentID   *int64
+		)
+		if isTerminalReopen {
+			if conv.AssignedAgentID != nil {
+				prevAgent, agentErr := model.Query[models.Agent]().
+					WhereEq("tenant_id", j.TenantID).
+					WhereEq("id", *conv.AssignedAgentID).
+					First(txCtx)
+				if agentErr != nil && !db.IsNotFound(agentErr) {
+					return fmt.Errorf("process incoming message: load previous assigned agent: %w", agentErr)
+				}
+				if agentErr == nil {
+					previousAssignedAgent = &prevAgent
+				}
+			}
+
+			if inbox.DefaultAIAgentID != nil {
+				aiAgent, agentErr := inbox.DefaultAIAgentQuery().
+					WhereEq("kind", models.AgentKindAI).
+					WhereEq("is_active", true).
+					First(txCtx)
+				if agentErr != nil && !db.IsNotFound(agentErr) {
+					return fmt.Errorf("process incoming message: resolve default ai agent: %w", agentErr)
+				}
+				if agentErr == nil {
+					nextAssignedAgent = &aiAgent
+					nextAssignedAgentID = &aiAgent.ID
+				}
+			}
+		}
+
+		convState, err := updateConversationOnInbound(
+			txCtx,
+			j.TenantID,
+			conv,
+			inbox,
+			extThreadID,
+			eventTime,
+			now,
+			isTerminalReopen,
+			nextAssignedAgentID,
+		)
 		if err != nil {
 			return err
+		}
+
+		if isTerminalReopen {
+			systemNote, noteErr := createReopenBounceSystemNote(txCtx, j.TenantID, conv.ID, conv.Status, now)
+			if noteErr != nil {
+				return noteErr
+			}
+
+			var assignedEvent *conversation.ConversationAssigned
+			if !equalInt64Ptr(conv.AssignedAgentID, convState.AssignedAgentID) {
+				ev := conversation.ConversationAssigned{
+					TenantUUID:       tenantUUID,
+					InboxUUID:        inbox.UUID,
+					ConversationUUID: conv.UUID,
+					AssignedAt:       convState.UpdatedAt,
+				}
+				if nextAssignedAgent != nil {
+					ev.AgentUUID = nextAssignedAgent.UUID
+					ev.AgentKind = nextAssignedAgent.Kind
+				}
+				if previousAssignedAgent != nil {
+					ev.PreviousAgentUUID = previousAssignedAgent.UUID
+					ev.PreviousAgentKind = previousAssignedAgent.Kind
+				}
+				assignedEvent = &ev
+			}
+
+			convUpdated := conversation.ConversationUpdated{
+				TenantUUID:               tenantUUID,
+				ConversationUUID:         conv.UUID,
+				InboxUUID:                inbox.UUID,
+				ContactUUID:              contact.UUID,
+				Status:                   convState.Status,
+				PreviousStatus:           conv.Status,
+				InteractionType:          convState.InteractionType,
+				MessagingWindowExpiresAt: convState.MessagingWindowExpiresAt,
+				Subject:                  conv.Subject,
+				UnreadCount:              convState.UnreadCount,
+				UpdatedFields: []string{
+					"status",
+					"ai_paused",
+					"ai_paused_at",
+					"ai_pause_reason",
+					"assigned_agent_id",
+				},
+				UpdatedAt: convState.UpdatedAt,
+			}
+			if nextAssignedAgent != nil {
+				convUpdated.AgentUUID = nextAssignedAgent.UUID
+				convUpdated.AgentKind = nextAssignedAgent.Kind
+			}
+
+			bouncePlan = &incomingReopenBouncePlan{
+				assignedEvent: assignedEvent,
+				noteEvent: conversation.MessageSent{
+					TenantUUID:               tenantUUID,
+					ConversationUUID:         conv.UUID,
+					InboxUUID:                inbox.UUID,
+					ContactUUID:              contact.UUID,
+					MessageUUID:              systemNote.UUID,
+					Channel:                  inbox.Channel,
+					Direction:                systemNote.Direction,
+					SenderType:               systemNote.SenderType,
+					DeliveryStatus:           systemNote.DeliveryStatus,
+					Body:                     systemNote.Body,
+					InteractionType:          convState.InteractionType,
+					MessagingWindowExpiresAt: convState.MessagingWindowExpiresAt,
+					CreatedAt:                systemNote.CreatedAt,
+				},
+				wsNote:      ws.NewInternalNote(tenantUUID, conv.UUID, inbox.UUID, systemNote, nil),
+				convUpdated: convUpdated,
+			}
 		}
 
 		ingestionResult, err := services.ApplyWhatsAppMediaIngestion(txCtx, services.WhatsAppMediaIngestionInput{
@@ -215,8 +342,9 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 			SenderType:               models.MessageSenderTypeContact,
 			Body:                     body,
 			ExternalMessageID:        extMessageID,
-			InteractionType:          interactionType,
-			MessagingWindowExpiresAt: messagingWindowExpiresAt,
+			InteractionType:          convState.InteractionType,
+			MessagingWindowExpiresAt: convState.MessagingWindowExpiresAt,
+			UnreadCount:              convState.UnreadCount,
 			CreatedAt:                createdAt,
 		}
 		if createdAtt != nil {
@@ -247,7 +375,7 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 		committed = true
 		if callerInTx {
 			return services.AfterCommit(txCtx, func(afterCtx context.Context) error {
-				return dispatchIncomingPostCommit(afterCtx, j.TenantID, tenantUUID, downloadJob, received, rejectionMessageID, aiTurnPlan)
+				return dispatchIncomingPostCommit(afterCtx, j.TenantID, tenantUUID, downloadJob, received, bouncePlan, rejectionMessageID, aiTurnPlan)
 			})
 		}
 
@@ -260,12 +388,19 @@ func (j ProcessIncomingMessageJob) Handle(ctx context.Context) error {
 		return nil
 	}
 
-	return dispatchIncomingPostCommit(ctx, j.TenantID, tenantUUID, downloadJob, received, rejectionMessageID, aiTurnPlan)
+	return dispatchIncomingPostCommit(ctx, j.TenantID, tenantUUID, downloadJob, received, bouncePlan, rejectionMessageID, aiTurnPlan)
 }
 
 type aiTurnDispatchPlan struct {
 	input services.AITurnDispatchInput
 	cfg   services.EligibleAITurnConfig
+}
+
+type incomingReopenBouncePlan struct {
+	assignedEvent *conversation.ConversationAssigned
+	noteEvent     conversation.MessageSent
+	wsNote        ws.InternalNote
+	convUpdated   conversation.ConversationUpdated
 }
 
 func dispatchIncomingPostCommit(
@@ -274,6 +409,7 @@ func dispatchIncomingPostCommit(
 	tenantUUID string,
 	downloadJob *DownloadWhatsAppMediaJob,
 	received conversation.MessageReceived,
+	bouncePlan *incomingReopenBouncePlan,
 	rejectionMessageID int64,
 	aiTurnPlan *aiTurnDispatchPlan,
 ) error {
@@ -285,6 +421,29 @@ func dispatchIncomingPostCommit(
 
 	if pubErr := publishMessageReceived(ctx, received); pubErr != nil {
 		return pubErr
+	}
+
+	if bouncePlan != nil {
+		if bouncePlan.assignedEvent != nil {
+			if dispatchErr := event.Dispatch(ctx, *bouncePlan.assignedEvent); dispatchErr != nil {
+				return dispatchErr
+			}
+			if pubErr := resolveBroadcaster().PublishConversationAssigned(ctx, *bouncePlan.assignedEvent); pubErr != nil {
+				return pubErr
+			}
+		}
+		if dispatchErr := event.Dispatch(ctx, bouncePlan.noteEvent); dispatchErr != nil {
+			return dispatchErr
+		}
+		if pubErr := resolveBroadcaster().PublishInternalNote(ctx, bouncePlan.wsNote); pubErr != nil {
+			return pubErr
+		}
+		if dispatchErr := event.Dispatch(ctx, bouncePlan.convUpdated); dispatchErr != nil {
+			return dispatchErr
+		}
+		if pubErr := resolveBroadcaster().PublishConversationUpdated(ctx, bouncePlan.convUpdated); pubErr != nil {
+			return pubErr
+		}
 	}
 
 	if rejectionMessageID > 0 {
@@ -513,6 +672,15 @@ func lockAndCheckInboundMessageExists(ctx context.Context, tenantID, inboxID int
 	return exists, nil
 }
 
+type updatedInboundConversationState struct {
+	Status                   string     `db:"status"`
+	InteractionType          string     `db:"interaction_type"`
+	MessagingWindowExpiresAt *time.Time `db:"messaging_window_expires_at"`
+	UnreadCount              int        `db:"unread_count"`
+	AssignedAgentID          *int64     `db:"assigned_agent_id"`
+	UpdatedAt                time.Time  `db:"updated_at"`
+}
+
 func updateConversationOnInbound(
 	ctx context.Context,
 	tenantID int64,
@@ -521,50 +689,100 @@ func updateConversationOnInbound(
 	extThreadID *string,
 	eventTime time.Time,
 	now time.Time,
-) (string, *time.Time, error) {
-	if inbox.Channel != models.InboxChannelWhatsApp {
-		updates := db.Values{"last_message_at": &now}
-		if conv.Status == models.ConversationStatusAbandoned {
-			updates["status"] = models.ConversationStatusOpen
-		}
-		if err := model.Update(ctx, &conv, updates); err != nil {
-			return "", nil, fmt.Errorf("process incoming message: update conversation: %w", err)
-		}
-		return conv.InteractionType, conv.MessagingWindowExpiresAt, nil
+	isTerminalReopen bool,
+	nextAssignedAgentID *int64,
+) (updatedInboundConversationState, error) {
+	setClauses := []string{
+		"last_message_at = ?",
+		"updated_at = ?",
+		"unread_count = unread_count + 1",
+		"status = CASE WHEN status IN (?, ?) THEN ? ELSE status END",
 	}
-
-	var state struct {
-		InteractionType          string     `db:"interaction_type"`
-		MessagingWindowExpiresAt *time.Time `db:"messaging_window_expires_at"`
-	}
-	windowExpiresAt := eventTime.Add(whatsAppMessagingWindowDuration)
-	if err := db.SelectOneInto(ctx, &state, `
-		UPDATE conversations
-		SET last_message_at = ?,
-		    updated_at = ?,
-		    status = CASE WHEN status = ? THEN ? ELSE status END,
-		    interaction_type = ?,
-		    external_thread_id = COALESCE(external_thread_id, CAST(? AS TEXT)),
-		    messaging_window_expires_at = GREATEST(COALESCE(messaging_window_expires_at, ?), ?)
-		WHERE tenant_id = ?
-		  AND id = ?
-		RETURNING interaction_type, messaging_window_expires_at
-	`,
+	args := []any{
 		now,
 		now,
 		models.ConversationStatusAbandoned,
+		models.ConversationStatusResolved,
 		models.ConversationStatusOpen,
-		models.ConversationInteractionTypeDirectMessage,
-		extThreadID,
-		windowExpiresAt,
-		windowExpiresAt,
-		tenantID,
-		conv.ID,
-	); err != nil {
-		return "", nil, fmt.Errorf("process incoming message: update conversation: %w", err)
 	}
 
-	return state.InteractionType, state.MessagingWindowExpiresAt, nil
+	if inbox.Channel == models.InboxChannelWhatsApp {
+		windowExpiresAt := eventTime.Add(whatsAppMessagingWindowDuration)
+		setClauses = append(setClauses,
+			"interaction_type = ?",
+			"external_thread_id = COALESCE(external_thread_id, CAST(? AS TEXT))",
+			"messaging_window_expires_at = GREATEST(COALESCE(messaging_window_expires_at, ?), ?)",
+		)
+		args = append(args,
+			models.ConversationInteractionTypeDirectMessage,
+			extThreadID,
+			windowExpiresAt,
+			windowExpiresAt,
+		)
+	}
+
+	if isTerminalReopen {
+		setClauses = append(setClauses,
+			"ai_paused = FALSE",
+			"ai_paused_at = NULL",
+			"ai_pause_reason = NULL",
+			"assigned_agent_id = CAST(? AS BIGINT)",
+		)
+		args = append(args, nextAssignedAgentID)
+	}
+
+	args = append(args, tenantID, conv.ID)
+	query := fmt.Sprintf(`
+		UPDATE conversations
+		SET %s
+		WHERE tenant_id = ?
+		  AND id = ?
+		RETURNING status, interaction_type, messaging_window_expires_at, unread_count, assigned_agent_id, updated_at
+	`, strings.Join(setClauses, ",\n\t\t    "))
+
+	var state updatedInboundConversationState
+	if err := db.SelectOneInto(ctx, &state, query, args...); err != nil {
+		return updatedInboundConversationState{}, fmt.Errorf("process incoming message: update conversation: %w", err)
+	}
+
+	return state, nil
+}
+
+func createReopenBounceSystemNote(
+	ctx context.Context,
+	tenantID int64,
+	conversationID int64,
+	previousStatus string,
+	now time.Time,
+) (models.Message, error) {
+	msg := models.Message{
+		TenantID:       tenantID,
+		UUID:           str.UUID7(),
+		ConversationID: conversationID,
+		Direction:      models.MessageDirectionInternalNote,
+		SenderType:     models.MessageSenderTypeSystem,
+		SenderAgentID:  nil,
+		Body:           "Conversation reopened by inbound message and returned to AI automation.",
+		DeliveryStatus: models.MessageDeliveryStatusSent,
+		ChannelMetadata: db.NewJSON(map[string]any{
+			"automation_event": "reopen_bounce",
+			"previous_status":  previousStatus,
+		}),
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := model.Create(ctx, &msg); err != nil {
+		return models.Message{}, fmt.Errorf("process incoming message: create reopen system note: %w", err)
+	}
+
+	return msg, nil
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 func resolveTenantInbox(ctx context.Context, tenantID, inboxID int64, inboxUUID string) (models.Inbox, error) {
@@ -629,6 +847,37 @@ func resolveTenantConversation(ctx context.Context, tenantID, conversationID int
 	return conv, nil
 }
 
+// lockAndReloadConversation acquires a FOR UPDATE row lock on the resolved
+// conversation and reloads its committed state before reopen/assignment checks.
+func lockAndReloadConversation(ctx context.Context, tenantID, conversationID int64) (models.Conversation, error) {
+	var lockedID int64
+	if err := db.SelectOneInto(ctx, &lockedID, `
+		SELECT id
+		FROM conversations
+		WHERE tenant_id = ?
+		  AND id = ?
+		FOR UPDATE
+	`, tenantID, conversationID); err != nil {
+		if db.IsNotFound(err) {
+			return models.Conversation{}, queue.Fail(fmt.Errorf("process incoming message: conversation %d not found in tenant %d", conversationID, tenantID))
+		}
+		return models.Conversation{}, fmt.Errorf("process incoming message: lock conversation: %w", err)
+	}
+
+	conv, err := model.Query[models.Conversation]().
+		WhereEq("tenant_id", tenantID).
+		WhereEq("id", lockedID).
+		First(ctx)
+	if err != nil {
+		if db.IsNotFound(err) {
+			return models.Conversation{}, queue.Fail(fmt.Errorf("process incoming message: conversation %d not found in tenant %d", lockedID, tenantID))
+		}
+		return models.Conversation{}, fmt.Errorf("process incoming message: reload conversation: %w", err)
+	}
+
+	return conv, nil
+}
+
 func findReopenableConversation(
 	ctx context.Context,
 	tenantID int64,
@@ -641,7 +890,11 @@ func findReopenableConversation(
 			WhereEq("tenant_id", tenantID).
 			WhereEq("inbox_id", inbox.ID).
 			WhereEq("contact_id", contactID).
-			WhereIn("status", []string{models.ConversationStatusOpen, models.ConversationStatusAbandoned})
+			WhereIn("status", []string{
+				models.ConversationStatusOpen,
+				models.ConversationStatusAbandoned,
+				models.ConversationStatusResolved,
+			})
 	}
 
 	q := baseQuery()

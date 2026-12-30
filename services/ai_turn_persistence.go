@@ -298,6 +298,7 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 
 		switch plan.outcome {
 		case models.AITurnLogOutcomeSent:
+			previousUnreadCount := conv.UnreadCount
 			outgoing, err := createAIOutboundMessage(txCtx, plan.tenantID, conv.ID, entry.AgentID, plan.responseText, now)
 			if err != nil {
 				return err
@@ -305,6 +306,7 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 
 			if updateErr := model.Update(txCtx, &conv, db.Values{
 				"last_message_at": &outgoing.CreatedAt,
+				"unread_count":    0,
 				"updated_at":      now,
 			}); updateErr != nil {
 				return fmt.Errorf("ai turn persistence: update conversation last_message_at: %w", updateErr)
@@ -316,33 +318,57 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 				return fmt.Errorf("ai turn persistence: create sent turn log: %w", createErr)
 			}
 
+			postCommit := AITurnPostCommitWork{
+				OutgoingMessage: buildCommittedOutgoingMessage(plan.tenantID, plan.tenantUUID, conv.ID, convUUID, outgoing),
+			}
+			if previousUnreadCount != conv.UnreadCount {
+				convUpdated, ctxErr := buildConversationUpdatedWithContext(
+					txCtx,
+					plan.tenantID,
+					plan.tenantUUID,
+					convUUID,
+					conv,
+					[]string{"last_message_at", "unread_count"},
+					now,
+				)
+				if ctxErr != nil {
+					return ctxErr
+				}
+				postCommit.ConversationUpdated = &convUpdated
+			}
+
 			result = AITurnPersistenceResult{
 				Outcome:         models.AITurnLogOutcomeSent,
 				AIPaused:        conv.AIPaused,
 				TurnLog:         entry,
 				OutgoingMessage: &outgoing,
-				PostCommit: AITurnPostCommitWork{
-					OutgoingMessage: buildCommittedOutgoingMessage(plan.tenantID, plan.tenantUUID, conv.ID, convUUID, outgoing),
-				},
+				PostCommit:      postCommit,
 			}
 			return nil
 
 		case models.AITurnLogOutcomeAskText:
+			previousUnreadCount := conv.UnreadCount
 			var outgoing *models.Message
+			convUpdates := db.Values{
+				"unread_count": 0,
+				"updated_at":   now,
+			}
+			updatedFields := []string{"unread_count"}
 			if trimmed := strings.TrimSpace(plan.responseText); trimmed != "" {
 				created, err := createAIOutboundMessage(txCtx, plan.tenantID, conv.ID, entry.AgentID, trimmed, now)
 				if err != nil {
 					return err
 				}
 				outgoing = &created
-
-				if updateErr := model.Update(txCtx, &conv, db.Values{
-					"last_message_at": &created.CreatedAt,
-					"updated_at":      now,
-				}); updateErr != nil {
-					return fmt.Errorf("ai turn persistence: update conversation last_message_at: %w", updateErr)
-				}
+				convUpdates["last_message_at"] = &created.CreatedAt
+				updatedFields = []string{"last_message_at", "unread_count"}
 				entry.ResponseMessageID = &created.ID
+			}
+
+			if outgoing != nil || previousUnreadCount != 0 {
+				if updateErr := model.Update(txCtx, &conv, convUpdates); updateErr != nil {
+					return fmt.Errorf("ai turn persistence: update conversation ask_text: %w", updateErr)
+				}
 			}
 
 			entry.Outcome = models.AITurnLogOutcomeAskText
@@ -353,6 +379,21 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 			var postCommit AITurnPostCommitWork
 			if outgoing != nil {
 				postCommit.OutgoingMessage = buildCommittedOutgoingMessage(plan.tenantID, plan.tenantUUID, conv.ID, convUUID, *outgoing)
+			}
+			if previousUnreadCount != conv.UnreadCount {
+				convUpdated, ctxErr := buildConversationUpdatedWithContext(
+					txCtx,
+					plan.tenantID,
+					plan.tenantUUID,
+					convUUID,
+					conv,
+					updatedFields,
+					now,
+				)
+				if ctxErr != nil {
+					return ctxErr
+				}
+				postCommit.ConversationUpdated = &convUpdated
 			}
 
 			result = AITurnPersistenceResult{
@@ -400,6 +441,10 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 				"updated_at":      now,
 			}
 			updatedFields := []string{"ai_paused", "ai_paused_at", "ai_pause_reason"}
+			if conv.UnreadCount < 1 {
+				convUpdates["unread_count"] = 1
+				updatedFields = append(updatedFields, "unread_count")
+			}
 			if outgoing != nil {
 				convUpdates["last_message_at"] = &outgoing.CreatedAt
 				updatedFields = append(updatedFields, "last_message_at")
@@ -430,22 +475,16 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 				CreatedAt:                systemNote.CreatedAt,
 			}
 
-			convUpdated := conversation.ConversationUpdated{
-				TenantUUID:               plan.tenantUUID,
-				ConversationUUID:         convUUID,
-				InboxUUID:                inb.UUID,
-				ContactUUID:              contact.UUID,
-				Status:                   conv.Status,
-				InteractionType:          conv.InteractionType,
-				MessagingWindowExpiresAt: conv.MessagingWindowExpiresAt,
-				Subject:                  conv.Subject,
-				UpdatedFields:            updatedFields,
-				UpdatedAt:                now,
-			}
-			if assignedAgent != nil {
-				convUpdated.AgentUUID = assignedAgent.UUID
-				convUpdated.AgentKind = assignedAgent.Kind
-			}
+			convUpdated := buildConversationUpdatedEvent(
+				plan.tenantUUID,
+				convUUID,
+				conv,
+				inb,
+				contact,
+				assignedAgent,
+				updatedFields,
+				now,
+			)
 
 			postCommit := AITurnPostCommitWork{
 				SystemNote: &CommittedInternalNote{
@@ -1108,6 +1147,54 @@ func loadConversationBroadcastContext(
 	}
 
 	return inb, contact, assignedAgent, nil
+}
+
+func buildConversationUpdatedWithContext(
+	ctx context.Context,
+	tenantID int64,
+	tenantUUID string,
+	convUUID string,
+	conv models.Conversation,
+	updatedFields []string,
+	now time.Time,
+) (conversation.ConversationUpdated, error) {
+	inb, contact, assignedAgent, err := loadConversationBroadcastContext(ctx, tenantID, conv)
+	if err != nil {
+		return conversation.ConversationUpdated{}, err
+	}
+
+	return buildConversationUpdatedEvent(tenantUUID, convUUID, conv, inb, contact, assignedAgent, updatedFields, now), nil
+}
+
+func buildConversationUpdatedEvent(
+	tenantUUID string,
+	convUUID string,
+	conv models.Conversation,
+	inb models.Inbox,
+	contact models.Contact,
+	assignedAgent *models.Agent,
+	updatedFields []string,
+	now time.Time,
+) conversation.ConversationUpdated {
+	ev := conversation.ConversationUpdated{
+		TenantUUID:               tenantUUID,
+		ConversationUUID:         convUUID,
+		InboxUUID:                inb.UUID,
+		ContactUUID:              contact.UUID,
+		Status:                   conv.Status,
+		InteractionType:          conv.InteractionType,
+		MessagingWindowExpiresAt: conv.MessagingWindowExpiresAt,
+		Subject:                  conv.Subject,
+		UnreadCount:              conv.UnreadCount,
+		UpdatedFields:            updatedFields,
+		UpdatedAt:                now,
+	}
+	if assignedAgent != nil {
+		ev.AgentUUID = assignedAgent.UUID
+		ev.AgentKind = assignedAgent.Kind
+	}
+
+	return ev
 }
 
 func buildCommittedOutgoingMessage(

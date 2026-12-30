@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -560,4 +561,375 @@ func TestStoreMessageCreatedResponseLastErrorPolicy(t *testing.T) {
 	queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
 	dispatched.AssertDispatchedTimes[conversation.MessageSent](1)
 	broadcasts.AssertBroadcastedTimes[ws.InternalNote](1)
+}
+
+func loadStoredConversationForTest(t *testing.T, ctx context.Context, tenantID, userID, convID int64) models.Conversation {
+	t.Helper()
+
+	var stored models.Conversation
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenantID, userID, func(txCtx context.Context) error {
+		var err error
+		stored, err = model.Query[models.Conversation]().WhereEq("id", convID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("load stored conversation: %v", err)
+	}
+	return stored
+}
+
+func TestStoreMessageOutboundHumanTakeoverAndUnreadReset(t *testing.T) {
+	t.Run("ai_assigned_triggers_takeover_and_publishes_after_commit", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "msg-take-ai", "msg-take-ai@example.test", true, true)
+		aiAgent := seedSimulateInboundAIRuntime(t, ctx, fix, 1000, true, true)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{"unread_count": 4})
+		}); err != nil {
+			t.Fatalf("seed unread_count: %v", err)
+		}
+		grantActionPrivileges(t, ctx)
+
+		frozen := time.Date(2026, 12, 29, 18, 0, 0, 0, time.UTC)
+		client.TravelTo(frozen)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		probe := useCommitProbe(t)
+
+		res := client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fix.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionOutbound,
+				"body":      "Human taking over from AI.",
+			})
+		res.AssertStatus(http.StatusCreated)
+
+		stored := loadStoredConversationForTest(t, ctx, fix.tenant.ID, fix.user.ID, fix.conv.ID)
+		if stored.AssignedAgentID == nil || *stored.AssignedAgentID != fix.humanAgent.ID {
+			t.Fatalf("assigned_agent_id = %v, want %d", stored.AssignedAgentID, fix.humanAgent.ID)
+		}
+		if !stored.AIPaused || stored.AIPausedAt == nil || !stored.AIPausedAt.Equal(frozen) {
+			t.Fatalf("ai_paused=%v ai_paused_at=%v, want true @ %v", stored.AIPaused, stored.AIPausedAt, frozen)
+		}
+		if stored.AIPauseReason == nil || *stored.AIPauseReason != "human_takeover" {
+			t.Fatalf("ai_pause_reason = %v, want human_takeover", stored.AIPauseReason)
+		}
+		if stored.UnreadCount != 0 {
+			t.Fatalf("unread_count = %d, want 0", stored.UnreadCount)
+		}
+		if stored.LastMessageAt == nil || !stored.LastMessageAt.Equal(frozen) {
+			t.Fatalf("last_message_at = %v, want %v", stored.LastMessageAt, frozen)
+		}
+
+		inTx := probe.InTx()
+		if len(inTx) != 2 {
+			t.Fatalf("probe recorded %d publishes, want 2", len(inTx))
+		}
+		for i, txActive := range inTx {
+			if txActive {
+				t.Fatalf("publish %d observed an active transaction", i)
+			}
+		}
+
+		events := probe.Events()
+		if len(events) != 2 {
+			t.Fatalf("recorded %d events, want 2: %+v", len(events), events)
+		}
+		if events[0].EventName != ws.EventConversationAssigned || events[1].EventName != ws.EventConversationUpdated {
+			t.Fatalf("unexpected event order: %+v", events)
+		}
+		if events[0].Payload["agent_uuid"] != fix.humanAgent.UUID ||
+			events[0].Payload["agent_kind"] != models.AgentKindHuman ||
+			events[0].Payload["previous_agent_uuid"] != aiAgent.UUID ||
+			events[0].Payload["previous_agent_kind"] != models.AgentKindAI {
+			t.Fatalf("unexpected conversation.assigned payload: %v", events[0].Payload)
+		}
+		wantFields := []any{
+			"ai_paused",
+			"ai_paused_at",
+			"ai_pause_reason",
+			"assigned_agent_id",
+			"unread_count",
+			"last_message_at",
+		}
+		if !reflect.DeepEqual(events[1].Payload["updated_fields"], wantFields) {
+			t.Fatalf("updated_fields = %v, want %v", events[1].Payload["updated_fields"], wantFields)
+		}
+		if events[1].Payload["agent_uuid"] != fix.humanAgent.UUID ||
+			events[1].Payload["agent_kind"] != models.AgentKindHuman ||
+			events[1].Payload["unread_count"] != float64(0) {
+			t.Fatalf("unexpected conversation.updated payload: %v", events[1].Payload)
+		}
+
+		dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](1)
+		dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
+		dispatched.AssertDispatched(func(ev conversation.ConversationUpdated) bool {
+			return ev.UnreadCount == 0 && reflect.DeepEqual(ev.UpdatedFields, []string{
+				"ai_paused",
+				"ai_paused_at",
+				"ai_pause_reason",
+				"assigned_agent_id",
+				"unread_count",
+				"last_message_at",
+			})
+		})
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+	})
+
+	t.Run("unassigned_triggers_takeover", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "msg-take-un", "msg-take-un@example.test", true, true)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{"unread_count": 3})
+		}); err != nil {
+			t.Fatalf("seed unread_count: %v", err)
+		}
+		grantActionPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		probe := useCommitProbe(t)
+
+		client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fix.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionOutbound,
+				"body":      "Claiming unassigned conversation.",
+			}).
+			AssertStatus(http.StatusCreated)
+
+		stored := loadStoredConversationForTest(t, ctx, fix.tenant.ID, fix.user.ID, fix.conv.ID)
+		if stored.AssignedAgentID == nil || *stored.AssignedAgentID != fix.humanAgent.ID {
+			t.Fatalf("assigned_agent_id = %v, want %d", stored.AssignedAgentID, fix.humanAgent.ID)
+		}
+		if !stored.AIPaused || stored.AIPausedAt == nil {
+			t.Fatalf("expected ai_paused=true and ai_paused_at set, got %v / %v", stored.AIPaused, stored.AIPausedAt)
+		}
+		if stored.AIPauseReason == nil || *stored.AIPauseReason != "human_takeover" {
+			t.Fatalf("ai_pause_reason = %v, want human_takeover", stored.AIPauseReason)
+		}
+		if stored.UnreadCount != 0 {
+			t.Fatalf("unread_count = %d, want 0", stored.UnreadCount)
+		}
+
+		events := probe.Events()
+		if len(events) != 2 {
+			t.Fatalf("recorded %d events, want 2: %+v", len(events), events)
+		}
+		if _, hasPrev := events[0].Payload["previous_agent_uuid"]; hasPrev {
+			t.Fatalf("unassigned takeover should omit previous_agent_uuid: %v", events[0].Payload)
+		}
+		if events[1].Payload["unread_count"] != float64(0) {
+			t.Fatalf("conversation.updated unread_count = %v, want 0", events[1].Payload["unread_count"])
+		}
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+	})
+
+	t.Run("paused_without_human_assignment_preserves_existing_reason_and_takes_over", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "msg-take-paused", "msg-take-paused@example.test", true, true)
+		earlierPausedAt := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		existingReason := "handoff_human"
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{
+				"ai_paused":       true,
+				"ai_paused_at":    &earlierPausedAt,
+				"ai_pause_reason": &existingReason,
+				"unread_count":    2,
+			})
+		}); err != nil {
+			t.Fatalf("seed paused conversation: %v", err)
+		}
+		grantActionPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		probe := useCommitProbe(t)
+
+		client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fix.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionOutbound,
+				"body":      "Picking up handoff conversation.",
+			}).
+			AssertStatus(http.StatusCreated)
+
+		stored := loadStoredConversationForTest(t, ctx, fix.tenant.ID, fix.user.ID, fix.conv.ID)
+		if stored.AssignedAgentID == nil || *stored.AssignedAgentID != fix.humanAgent.ID {
+			t.Fatalf("assigned_agent_id = %v, want %d", stored.AssignedAgentID, fix.humanAgent.ID)
+		}
+		if !stored.AIPaused || stored.AIPausedAt == nil || !stored.AIPausedAt.Equal(earlierPausedAt) {
+			t.Fatalf("ai_paused=%v ai_paused_at=%v, want true @ %v", stored.AIPaused, stored.AIPausedAt, earlierPausedAt)
+		}
+		if stored.AIPauseReason == nil || *stored.AIPauseReason != existingReason {
+			t.Fatalf("ai_pause_reason = %v, want preserved %q", stored.AIPauseReason, existingReason)
+		}
+		if stored.UnreadCount != 0 {
+			t.Fatalf("unread_count = %d, want 0", stored.UnreadCount)
+		}
+
+		events := probe.Events()
+		if len(events) != 2 ||
+			events[0].EventName != ws.EventConversationAssigned ||
+			events[1].EventName != ws.EventConversationUpdated {
+			t.Fatalf("expected takeover assigned + updated events, got %+v", events)
+		}
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+	})
+
+	t.Run("already_human_assigned_resets_unread_without_takeover", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "msg-take-human", "msg-take-human@example.test", true, true)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{
+				"assigned_agent_id": fix.humanAgent.ID,
+				"ai_paused":         false,
+				"unread_count":      5,
+			})
+		}); err != nil {
+			t.Fatalf("seed human-assigned conversation: %v", err)
+		}
+		grantActionPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		recorder := useRecordingBroadcaster(t)
+
+		client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fix.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionOutbound,
+				"body":      "Follow-up human reply.",
+			}).
+			AssertStatus(http.StatusCreated)
+
+		stored := loadStoredConversationForTest(t, ctx, fix.tenant.ID, fix.user.ID, fix.conv.ID)
+		if stored.UnreadCount != 0 {
+			t.Fatalf("unread_count = %d, want 0", stored.UnreadCount)
+		}
+		if stored.AIPaused {
+			t.Fatalf("ai_paused = true, want false when already human-assigned")
+		}
+		if stored.AssignedAgentID == nil || *stored.AssignedAgentID != fix.humanAgent.ID {
+			t.Fatalf("assigned_agent_id = %v, want %d", stored.AssignedAgentID, fix.humanAgent.ID)
+		}
+
+		assertNothingRecorded(t, recorder)
+		dispatched.AssertNotDispatched[conversation.ConversationAssigned]()
+		dispatched.AssertNotDispatched[conversation.ConversationUpdated]()
+		queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](1)
+	})
+
+	t.Run("internal_note_leaves_unread_and_assignment_unchanged", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fix := seedActionsFixture(t, client, "msg-take-note", "msg-take-note@example.test", true, true)
+		aiAgent := seedSimulateInboundAIRuntime(t, ctx, fix, 1000, true, true)
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conv, db.Values{"unread_count": 5})
+		}); err != nil {
+			t.Fatalf("seed unread_count: %v", err)
+		}
+		grantActionPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		recorder := useRecordingBroadcaster(t)
+
+		client.WithoutRedirects().
+			ActingAs(&fix.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fix.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionInternalNote,
+				"body":      "Internal observation only.",
+			}).
+			AssertStatus(http.StatusCreated)
+
+		stored := loadStoredConversationForTest(t, ctx, fix.tenant.ID, fix.user.ID, fix.conv.ID)
+		if stored.UnreadCount != 5 {
+			t.Fatalf("unread_count = %d, want 5 unchanged", stored.UnreadCount)
+		}
+		if stored.AssignedAgentID == nil || *stored.AssignedAgentID != aiAgent.ID {
+			t.Fatalf("assigned_agent_id = %v, want AI agent %d unchanged", stored.AssignedAgentID, aiAgent.ID)
+		}
+		if stored.AIPaused || stored.AIPausedAt != nil || stored.AIPauseReason != nil {
+			t.Fatalf("expected AI pause fields unchanged, got paused=%v at=%v reason=%v", stored.AIPaused, stored.AIPausedAt, stored.AIPauseReason)
+		}
+		if stored.LastMessageAt != nil {
+			t.Fatalf("last_message_at = %v, want nil unchanged", stored.LastMessageAt)
+		}
+
+		singleEvent(t, recorder, ws.EventInternalNoteCreated)
+		dispatched.AssertNotDispatched[conversation.ConversationAssigned]()
+		dispatched.AssertNotDispatched[conversation.ConversationUpdated]()
+		queued.AssertNothingPushed()
+	})
+
+	t.Run("validation_and_authorization_errors_emit_no_takeover", func(t *testing.T) {
+		client := tests.New(t)
+		ctx := client.Context()
+
+		fixValid := seedActionsFixture(t, client, "msg-take-err-ok", "msg-take-err-ok@example.test", true, true)
+		fixNoAgent := seedActionsFixture(t, client, "msg-take-err-no", "msg-take-err-no@example.test", false, false)
+		for _, f := range []actionsFixture{fixValid, fixNoAgent} {
+			if err := (services.TenantContext{}).WithTenantTx(ctx, f.tenant.ID, f.user.ID, func(txCtx context.Context) error {
+				return model.Update(txCtx, &f.conv, db.Values{"unread_count": 3})
+			}); err != nil {
+				t.Fatalf("seed unread_count: %v", err)
+			}
+		}
+		grantActionPrivileges(t, ctx)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		recorder := useRecordingBroadcaster(t)
+
+		client.WithoutRedirects().
+			ActingAs(&fixValid.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fixValid.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fixValid.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionOutbound,
+				"body":      "   ",
+			}).
+			AssertStatus(http.StatusUnprocessableEntity)
+
+		client.WithoutRedirects().
+			ActingAs(&fixNoAgent.user).
+			WithSession(map[string]any{middleware.ActiveTenantSessionKey: fixNoAgent.tenant.ID}).
+			WithHeader("Accept", "application/json").
+			PostJSON("/conversations/"+fixNoAgent.conv.UUID+"/messages", map[string]any{
+				"direction": models.MessageDirectionOutbound,
+				"body":      "Unauthorized actor.",
+			}).
+			AssertStatus(http.StatusForbidden)
+
+		for _, f := range []actionsFixture{fixValid, fixNoAgent} {
+			stored := loadStoredConversationForTest(t, ctx, f.tenant.ID, f.user.ID, f.conv.ID)
+			if stored.UnreadCount != 3 || stored.AIPaused || stored.AssignedAgentID != nil {
+				t.Fatalf("expected conversation %s unchanged, got %+v", f.conv.UUID, stored)
+			}
+		}
+
+		assertNothingRecorded(t, recorder)
+		dispatched.AssertNotDispatched[conversation.ConversationAssigned]()
+		dispatched.AssertNotDispatched[conversation.ConversationUpdated]()
+		queued.AssertNothingPushed()
+	})
 }

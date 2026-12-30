@@ -14,9 +14,11 @@ import (
 	"go.laravel.com/broadcasttest"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
+	"go.laravel.com/queuetest"
 
 	"app/conversation"
 	"app/handlers/conversations"
+	"app/jobs"
 	"app/middleware"
 	"app/models"
 	"app/services"
@@ -363,6 +365,13 @@ func TestHandlerEmittersRecordExactEvents(t *testing.T) {
 	})
 
 	t.Run("simulate_inbound", func(t *testing.T) {
+		if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+			_, err := db.Exec(txCtx, "UPDATE conversations SET status = ? WHERE tenant_id = ? AND id = ?", models.ConversationStatusOpen, fix.tenant.ID, fix.conv.ID)
+			return err
+		}); err != nil {
+			t.Fatalf("reopen conversation before simulate_inbound: %v", err)
+		}
+
 		recorder := useRecordingBroadcaster(t)
 
 		res := authed.PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
@@ -392,6 +401,7 @@ func TestHandlerEmittersRecordExactEvents(t *testing.T) {
 			Direction:        models.MessageDirectionInbound,
 			SenderType:       models.MessageSenderTypeContact,
 			Body:             "Broadcast recorder inbound",
+			UnreadCount:      1,
 			CreatedAt:        frozen,
 		})
 		if !reflect.DeepEqual(ev.Channels, conversationAndInboxChannels(fix.tenant.UUID, fix.conv.UUID)) {
@@ -1065,5 +1075,78 @@ FOR EACH ROW EXECUTE FUNCTION %s()`, triggerName, fnName)); err != nil {
 	}
 	if inTx := probe.InTx(); len(inTx) != 1 || inTx[0] {
 		t.Fatalf("retry publish observed inTx=%v, want a single false observation", inTx)
+	}
+}
+
+// TestHandlerSimulateInboundCommitOrderingAndBounceEvents guards that every
+// ws.Broadcaster call emitted by SimulateInbound (including terminal reopen
+// bounce events) runs after the ingest transaction has committed and carries
+// the persisted post-COMMIT unread_count.
+func TestHandlerSimulateInboundCommitOrderingAndBounceEvents(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	fix := seedActionsFixture(t, client, "bc-sim-bounce-order", "bc-sim-bounce-order@example.test", true, true)
+	aiAgent := seedSimulateInboundAIRuntime(t, ctx, fix, 1500, true, false)
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &fix.conv, db.Values{
+			"status":            models.ConversationStatusResolved,
+			"unread_count":      2,
+			"ai_paused":         true,
+			"assigned_agent_id": fix.humanAgent.ID,
+		})
+	}); err != nil {
+		t.Fatalf("configure resolved conversation: %v", err)
+	}
+	grantActionAIPrivileges(t, ctx)
+
+	queued := queuetest.New(client)
+	probe := useCommitProbe(t)
+
+	client.WithoutRedirects().
+		ActingAs(&fix.user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: fix.tenant.ID}).
+		PostJSON("/conversations/"+fix.conv.UUID+"/simulate-inbound", map[string]any{
+			"body": "Customer reopens resolved conversation",
+		}).
+		AssertStatus(http.StatusAccepted)
+
+	queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+
+	events := probe.Events()
+	if len(events) != 4 {
+		t.Fatalf("recorded %d events, want 4 (message.received, conversation.assigned, internal_note.created, conversation.updated): %+v", len(events), events)
+	}
+	wantOrder := []string{
+		ws.EventMessageReceived,
+		ws.EventConversationAssigned,
+		ws.EventInternalNoteCreated,
+		ws.EventConversationUpdated,
+	}
+	for i, wantName := range wantOrder {
+		if events[i].EventName != wantName {
+			t.Fatalf("events[%d].EventName = %q, want %q", i, events[i].EventName, wantName)
+		}
+	}
+	for i, inTx := range probe.InTx() {
+		if inTx {
+			t.Fatalf("publish[%d] (%s) observed active transaction; all ws.Broadcaster calls must follow COMMIT", i, events[i].EventName)
+		}
+	}
+
+	if got, ok := events[0].Payload["unread_count"].(float64); !ok || int(got) != 3 {
+		t.Fatalf("message.received unread_count = %v, want 3", events[0].Payload["unread_count"])
+	}
+	if events[1].Payload["agent_uuid"] != aiAgent.UUID || events[1].Payload["previous_agent_uuid"] != fix.humanAgent.UUID {
+		t.Fatalf("unexpected conversation.assigned payload: %+v", events[1].Payload)
+	}
+	if events[2].Payload["sender_type"] != models.MessageSenderTypeSystem {
+		t.Fatalf("unexpected internal_note.created payload: %+v", events[2].Payload)
+	}
+	if got, ok := events[3].Payload["unread_count"].(float64); !ok || int(got) != 3 {
+		t.Fatalf("conversation.updated unread_count = %v, want 3", events[3].Payload["unread_count"])
+	}
+	if events[3].Payload["status"] != models.ConversationStatusOpen || events[3].Payload["previous_status"] != models.ConversationStatusResolved {
+		t.Fatalf("unexpected conversation.updated status fields: %+v", events[3].Payload)
 	}
 }

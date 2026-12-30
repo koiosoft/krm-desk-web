@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"go.laravel.com/queue"
+
 	"app/conversation"
 	"app/inbox"
 	"app/llm"
@@ -137,4 +139,90 @@ func SanitizedQueueErrorForTest(sanitized *string) error {
 // SanitizedTurnErrorForTest exposes sanitizedTurnError to jobs_test.
 func SanitizedTurnErrorForTest(existing *string, err error) *string {
 	return sanitizedTurnError(existing, err)
+}
+
+// WithCloseAbandonedForTenant swaps the per-tenant inactivity closure function
+// for failure-isolation tests and returns a restore closure.
+func WithCloseAbandonedForTenant(fn func(context.Context, services.CloseAbandonedInput) (services.CloseAbandonedResult, error)) func() {
+	prev := closeAbandonedForTenant
+	if fn == nil {
+		closeAbandonedForTenant = services.CloseAbandonedConversationsForTenant
+	} else {
+		closeAbandonedForTenant = fn
+	}
+
+	return func() {
+		closeAbandonedForTenant = prev
+	}
+}
+
+// WithRecoverStuckOutboundForTenant swaps the per-tenant stuck-outbound
+// recovery function for failure-isolation tests and returns a restore closure.
+func WithRecoverStuckOutboundForTenant(fn func(context.Context, services.RecoverOutboundInput) (services.RecoverOutboundResult, error)) func() {
+	prev := recoverStuckOutboundForTenant
+	if fn == nil {
+		recoverStuckOutboundForTenant = services.RecoverStuckOutboundMessagesForTenant
+	} else {
+		recoverStuckOutboundForTenant = fn
+	}
+
+	return func() {
+		recoverStuckOutboundForTenant = prev
+	}
+}
+
+// WithDispatchOutboundMessage swaps the post-COMMIT SendOutgoingMessageJob
+// dispatcher for failure-isolation tests and returns a restore closure.
+func WithDispatchOutboundMessage(fn func(context.Context, SendOutgoingMessageJob) error) func() {
+	prev := dispatchOutboundMessage
+	if fn == nil {
+		dispatchOutboundMessage = func(ctx context.Context, job SendOutgoingMessageJob) error {
+			_, err := queue.Dispatch(ctx, job)
+			return err
+		}
+	} else {
+		dispatchOutboundMessage = fn
+	}
+
+	return func() {
+		dispatchOutboundMessage = prev
+	}
+}
+
+// WithReconcileMissedAITurnsForTenant swaps the per-tenant AI turn
+// reconciliation function for failure-isolation tests and returns a restore
+// closure.
+func WithReconcileMissedAITurnsForTenant(fn func(context.Context, services.ReconcileMissedAITurnsInput) (services.ReconcileMissedAITurnsResult, error)) func() {
+	prev := reconcileMissedAITurnsForTenant
+	if fn == nil {
+		reconcileMissedAITurnsForTenant = services.ReconcileMissedAITurnsForTenant
+	} else {
+		reconcileMissedAITurnsForTenant = fn
+	}
+
+	return func() {
+		reconcileMissedAITurnsForTenant = prev
+	}
+}
+
+// WithDispatchMissedAITurn swaps the post-COMMIT DispatchAITurn caller for
+// failure-isolation tests and returns a restore closure.
+func WithDispatchMissedAITurn(fn func(context.Context, services.AITurnDispatchInput, services.EligibleAITurnConfig, services.AITurnJobBuilder) (queue.JobID, error)) func() {
+	prev := dispatchMissedAITurn
+	if fn == nil {
+		dispatchMissedAITurn = func(
+			ctx context.Context,
+			input services.AITurnDispatchInput,
+			cfg services.EligibleAITurnConfig,
+			buildJob services.AITurnJobBuilder,
+		) (queue.JobID, error) {
+			return services.DispatchAITurn(ctx, input, cfg, buildJob)
+		}
+	} else {
+		dispatchMissedAITurn = fn
+	}
+
+	return func() {
+		dispatchMissedAITurn = prev
+	}
 }

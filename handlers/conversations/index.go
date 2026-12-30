@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -14,8 +13,6 @@ import (
 	"go.laravel.com/inertia"
 	"go.laravel.com/pagination"
 	"go.laravel.com/routing"
-	"go.laravel.com/validation"
-	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
 	"app/middleware"
@@ -46,26 +43,6 @@ type MembershipProp struct {
 	Role         string     `json:"role" db:"role"`
 	Availability string     `json:"availability" db:"availability"`
 	LastActiveAt *time.Time `json:"last_active_at" db:"last_active_at"`
-}
-
-// IndexFilters carries optional query string filters for conversation listing.
-type IndexFilters struct {
-	Category          string  `json:"category"`
-	Status            string  `json:"status"`
-	AssignedAgentUUID *string `json:"assigned_agent_uuid"`
-}
-
-// Rules validates optional conversation query string filters.
-func (f *IndexFilters) Rules() validation.Rules {
-	return validation.For(f,
-		rule.Field(&f.Category, rule.Max(100)),
-		rule.Field(&f.Status, rule.In(
-			models.ConversationStatusOpen,
-			models.ConversationStatusAbandoned,
-			models.ConversationStatusResolved,
-		)),
-		rule.Field(&f.AssignedAgentUUID, rule.UUID),
-	)
 }
 
 // ConversationInboxProp represents sanitized inbox metadata for conversation
@@ -107,6 +84,10 @@ type ConversationProp struct {
 	ExternalThreadID         *string               `json:"external_thread_id"`
 	ChannelMetadata          map[string]any        `json:"channel_metadata"`
 	LastMessageAt            *time.Time            `json:"last_message_at"`
+	UnreadCount              int                   `json:"unread_count"`
+	AIPaused                 bool                  `json:"ai_paused"`
+	AIPauseReason            *string               `json:"ai_pause_reason"`
+	AIControlState           string                `json:"ai_control_state"`
 	CreatedAt                time.Time             `json:"created_at"`
 	UpdatedAt                time.Time             `json:"updated_at"`
 	Inbox                    ConversationInboxProp `json:"inbox"`
@@ -170,6 +151,9 @@ type conversationRow struct {
 	ExternalThreadID         *string                 `db:"external_thread_id"`
 	ChannelMetadata          db.JSON[map[string]any] `db:"channel_metadata"`
 	LastMessageAt            *time.Time              `db:"last_message_at"`
+	UnreadCount              int                     `db:"unread_count"`
+	AIPaused                 bool                    `db:"ai_paused"`
+	AIPauseReason            *string                 `db:"ai_pause_reason"`
 	CreatedAt                time.Time               `db:"created_at"`
 	UpdatedAt                time.Time               `db:"updated_at"`
 	InboxUUID                string                  `db:"inbox_uuid"`
@@ -276,18 +260,16 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		return web.Redirect("/login")
 	}
 
-	filters, err := r.Query[IndexFilters]()
-	if err != nil {
-		return web.Fail(err)
-	}
-	filters = normalizeFilters(filters)
+	filters := ParseConversationFilters(r)
 
 	var (
 		tenants              []TenantProp
 		activeTenant         TenantProp
 		membership           MembershipProp
 		conversations        *pagination.Paginator[ConversationProp]
+		tabCounts            ConversationTabCountsProp
 		selectedConversation *ConversationDetailProp
+		aiTurnTraces         []AITurnTraceProp
 		unauthorized         bool
 		notFound             bool
 		inboxes              []ConversationInboxProp
@@ -295,7 +277,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		contacts             []ContactProp
 	)
 
-	err = (services.TenantContext{}).WithTenantTx(r, activeTenantID, user.ID, func(txCtx context.Context) error {
+	err := (services.TenantContext{}).WithTenantTx(r, activeTenantID, user.ID, func(txCtx context.Context) error {
 		var found bool
 		var loadErr error
 		tenants, activeTenant, found, loadErr = loadActiveTenants(txCtx, user.ID, activeTenantID)
@@ -317,7 +299,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		}
 
 		if selectedUUID != "" {
-			detail, detailErr := loadSelectedConversation(txCtx, activeTenantID, selectedUUID)
+			detail, conversationID, detailErr := loadSelectedConversationWithID(txCtx, activeTenantID, selectedUUID)
 			if detailErr != nil {
 				if db.IsNotFound(detailErr) {
 					notFound = true
@@ -326,9 +308,19 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 				return detailErr
 			}
 			selectedConversation = &detail
+
+			aiTurnTraces, loadErr = loadAITurnTraces(txCtx, activeTenantID, conversationID)
+			if loadErr != nil {
+				return loadErr
+			}
 		}
 
-		conversations, loadErr = loadConversations(txCtx, activeTenantID, filters, r.Page(conversationsPerPage))
+		conversations, loadErr = loadConversations(txCtx, activeTenantID, user.ID, filters, r.Page(conversationsPerPage))
+		if loadErr != nil {
+			return loadErr
+		}
+
+		tabCounts, loadErr = LoadConversationTabCounts(txCtx, activeTenantID, user.ID, filters)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -363,7 +355,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		return web.Fail(err)
 	}
 
-	return inertia.Render("Conversations/Index", inertia.Props{
+	props := inertia.Props{
 		"auth.user": UserProp{
 			Name:  user.Name,
 			Email: user.Email,
@@ -374,26 +366,18 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		"conversations":         paginationProp,
 		"selected_conversation": selectedConversation,
 		"filters":               filters,
+		"tab_counts":            tabCounts,
+		"filtered_total":        conversations.Total(),
 		"inboxes":               inboxes,
 		"agents":                agents,
 		"contacts":              contacts,
 		"can_simulate_inbound":  canSimulateInbound,
-	})
-}
-
-func normalizeFilters(filters IndexFilters) IndexFilters {
-	filters.Category = strings.TrimSpace(filters.Category)
-	filters.Status = strings.TrimSpace(filters.Status)
-	if filters.AssignedAgentUUID != nil {
-		trimmed := strings.TrimSpace(*filters.AssignedAgentUUID)
-		if trimmed == "" {
-			filters.AssignedAgentUUID = nil
-		} else {
-			filters.AssignedAgentUUID = &trimmed
-		}
+	}
+	if selectedUUID != "" {
+		props["ai_turn_traces"] = aiTurnTraces
 	}
 
-	return filters
+	return inertia.Render("Conversations/Index", props)
 }
 
 func loadActiveTenants(ctx context.Context, userID, activeTenantID int64) ([]TenantProp, TenantProp, bool, error) {
@@ -470,6 +454,9 @@ func baseConversationQuery(tenantID int64) *db.Query {
 			"c.external_thread_id",
 			"c.channel_metadata",
 			"c.last_message_at",
+			"c.unread_count",
+			"c.ai_paused",
+			"c.ai_pause_reason",
 			"c.created_at",
 			"c.updated_at",
 			"i.uuid AS inbox_uuid",
@@ -494,20 +481,11 @@ func baseConversationQuery(tenantID int64) *db.Query {
 func loadConversations(
 	ctx context.Context,
 	tenantID int64,
-	filters IndexFilters,
+	currentUserID int64,
+	filters ConversationFilters,
 	page pagination.Page,
 ) (*pagination.Paginator[ConversationProp], error) {
-	query := baseConversationQuery(tenantID)
-
-	if filters.Category != "" {
-		query = query.WhereEq("i.category", filters.Category)
-	}
-	if filters.Status != "" {
-		query = query.WhereEq("c.status", filters.Status)
-	}
-	if filters.AssignedAgentUUID != nil {
-		query = query.WhereEq("a.uuid", *filters.AssignedAgentUUID)
-	}
+	query := ApplyConversationFilters(ctx, baseConversationQuery(tenantID), filters, currentUserID)
 
 	paged, err := query.
 		OrderByRaw("COALESCE(c.last_message_at, c.created_at) DESC, c.id DESC").
@@ -516,18 +494,7 @@ func loadConversations(
 		return nil, err
 	}
 
-	appendValues := url.Values{}
-	if filters.Category != "" {
-		appendValues.Set("category", filters.Category)
-	}
-	if filters.Status != "" {
-		appendValues.Set("status", filters.Status)
-	}
-	if filters.AssignedAgentUUID != nil {
-		appendValues.Set("assigned_agent_uuid", *filters.AssignedAgentUUID)
-	}
-
-	return paged.Map(mapConversationRow).Appends(appendValues), nil
+	return paged.Map(mapConversationRow).Appends(filters.QueryValues()), nil
 }
 
 func conversationPaginationProp(p *pagination.Paginator[ConversationProp]) (map[string]any, error) {
@@ -658,11 +625,16 @@ func loadContacts(ctx context.Context, tenantID int64) ([]ContactProp, error) {
 }
 
 func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID string) (ConversationDetailProp, error) {
+	detail, _, err := loadSelectedConversationWithID(ctx, tenantID, convUUID)
+	return detail, err
+}
+
+func loadSelectedConversationWithID(ctx context.Context, tenantID int64, convUUID string) (ConversationDetailProp, int64, error) {
 	row, err := baseConversationQuery(tenantID).
 		WhereEq("c.uuid", convUUID).
 		First[conversationRow](ctx)
 	if err != nil {
-		return ConversationDetailProp{}, err
+		return ConversationDetailProp{}, 0, err
 	}
 
 	msgRows, err := db.Table("messages AS m").
@@ -694,7 +666,7 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 		OrderBy("m.id").
 		Get[messageRow](ctx)
 	if err != nil {
-		return ConversationDetailProp{}, err
+		return ConversationDetailProp{}, 0, err
 	}
 
 	msgIDs := make([]int64, 0, len(msgRows))
@@ -721,7 +693,7 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 			OrderBy("id").
 			Get[attachmentRow](ctx)
 		if attErr != nil {
-			return ConversationDetailProp{}, attErr
+			return ConversationDetailProp{}, 0, attErr
 		}
 
 		for _, att := range attRows {
@@ -765,7 +737,7 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 	return ConversationDetailProp{
 		ConversationProp: mapConversationRow(row),
 		Messages:         messages,
-	}, nil
+	}, row.ID, nil
 }
 
 func mapConversationRow(row conversationRow) ConversationProp {
@@ -774,6 +746,7 @@ func mapConversationRow(row conversationRow) ConversationProp {
 		formatted := row.MessagingWindowExpiresAt.UTC().Format(time.RFC3339)
 		messagingWindowExpiresAt = &formatted
 	}
+	assignedAgent := mapAgentProp(row.AgentUUID, row.AgentKind, row.AgentDisplayName, row.AgentIsActive)
 
 	return ConversationProp{
 		UUID:                     row.UUID,
@@ -784,6 +757,10 @@ func mapConversationRow(row conversationRow) ConversationProp {
 		ExternalThreadID:         row.ExternalThreadID,
 		ChannelMetadata:          normalizeMetadata(row.ChannelMetadata.V),
 		LastMessageAt:            row.LastMessageAt,
+		UnreadCount:              row.UnreadCount,
+		AIPaused:                 row.AIPaused,
+		AIPauseReason:            row.AIPauseReason,
+		AIControlState:           ClassifyAIControlState(assignedAgent, row.AIPaused),
 		CreatedAt:                row.CreatedAt,
 		UpdatedAt:                row.UpdatedAt,
 		Inbox: ConversationInboxProp{
@@ -801,7 +778,7 @@ func mapConversationRow(row conversationRow) ConversationProp {
 			Phone:      row.ContactPhone,
 			ExternalID: row.ContactExternalID,
 		},
-		AssignedAgent: mapAgentProp(row.AgentUUID, row.AgentKind, row.AgentDisplayName, row.AgentIsActive),
+		AssignedAgent: assignedAgent,
 	}
 }
 

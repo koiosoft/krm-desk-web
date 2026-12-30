@@ -323,21 +323,38 @@ func TestProcessIncomingMessageJobReopensAbandonedAndDeduplicatesRepeats(t *test
 	client.Attempt(job).AssertSucceeded()
 
 	var refreshed models.Conversation
-	var msgCount int
+	var inboundCount int
+	var noteCount int
 	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
 		var err error
 		refreshed, err = model.Query[models.Conversation]().WhereEq("id", conv.ID).First(txCtx)
 		if err != nil {
 			return err
 		}
-		msgCount, err = model.Query[models.Message]().WhereEq("conversation_id", conv.ID).Count(txCtx)
+		inboundCount, err = model.Query[models.Message]().
+			WhereEq("conversation_id", conv.ID).
+			WhereEq("direction", models.MessageDirectionInbound).
+			Count(txCtx)
+		if err != nil {
+			return err
+		}
+		noteCount, err = model.Query[models.Message]().
+			WhereEq("conversation_id", conv.ID).
+			WhereEq("direction", models.MessageDirectionInternalNote).
+			Count(txCtx)
 		return err
 	}); err != nil {
 		t.Fatalf("inspect after duplicate: %v", err)
 	}
 
-	if msgCount != 1 {
-		t.Fatalf("message count = %d, want 1", msgCount)
+	if inboundCount != 1 {
+		t.Fatalf("inbound message count = %d, want 1", inboundCount)
+	}
+	if noteCount != 1 {
+		t.Fatalf("reopen internal note count = %d, want 1", noteCount)
+	}
+	if afterFirst.UnreadCount != 1 || refreshed.UnreadCount != 1 {
+		t.Fatalf("unread_count afterFirst=%d refreshed=%d, want 1/1", afterFirst.UnreadCount, refreshed.UnreadCount)
 	}
 	if refreshed.Status != models.ConversationStatusAbandoned {
 		t.Fatalf("duplicate delivery unexpectedly changed status to %q", refreshed.Status)
@@ -408,12 +425,25 @@ func TestProcessIncomingMessageJobSimulatedInboundAllowsMultipleNullExternalIDs(
 	if refreshed.Status != models.ConversationStatusOpen {
 		t.Fatalf("status = %q, want open", refreshed.Status)
 	}
-	if len(msgs) != 2 {
-		t.Fatalf("got %d messages, want 2", len(msgs))
+	if refreshed.UnreadCount != 2 {
+		t.Fatalf("unread_count = %d, want 2", refreshed.UnreadCount)
 	}
-	for i, m := range msgs {
+	var inboundMsgs []models.Message
+	var noteMsgs []models.Message
+	for _, m := range msgs {
+		switch m.Direction {
+		case models.MessageDirectionInbound:
+			inboundMsgs = append(inboundMsgs, m)
+		case models.MessageDirectionInternalNote:
+			noteMsgs = append(noteMsgs, m)
+		}
+	}
+	if len(inboundMsgs) != 2 || len(noteMsgs) != 1 || len(msgs) != 3 {
+		t.Fatalf("got total=%d inbound=%d notes=%d, want 3/2/1", len(msgs), len(inboundMsgs), len(noteMsgs))
+	}
+	for i, m := range inboundMsgs {
 		if m.SenderType != models.MessageSenderTypeContact || m.SenderAgentID != nil || m.ExternalMessageID != nil {
-			t.Fatalf("msg[%d] unexpected sender/external fields: %+v", i, m)
+			t.Fatalf("inbound[%d] unexpected sender/external fields: %+v", i, m)
 		}
 	}
 
@@ -1195,7 +1225,7 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
 	assertRecordedCount(t, recorder, ws.EventMessageReceived, 1)
 
-	// A distinct wamid after resolution still starts a new open conversation.
+	// A distinct wamid after resolution reopens the same resolved conversation.
 	newWamid := "wamid.resolved-new-2"
 	newJob := jobs.ProcessIncomingMessageJob{
 		TenantID:          fix.tenantID,
@@ -1209,26 +1239,50 @@ func TestProcessIncomingMessageJobDeduplicatesRepeatedWamidAfterConversationReso
 	}
 	client.Attempt(newJob).AssertSucceeded()
 
+	var inboundCount int
+	var noteCount int
 	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
 		var err error
 		convCount, err = model.Query[models.Conversation]().WhereEq("inbox_id", fix.inbox.ID).Count(txCtx)
 		if err != nil {
 			return err
 		}
-		msgCount, err = model.Query[models.Message]().WhereEq("tenant_id", fix.tenantID).Count(txCtx)
+		reloaded, err = model.Query[models.Conversation]().WhereEq("id", conv.ID).First(txCtx)
+		if err != nil {
+			return err
+		}
+		inboundCount, err = model.Query[models.Message]().
+			WhereEq("tenant_id", fix.tenantID).
+			WhereEq("direction", models.MessageDirectionInbound).
+			Count(txCtx)
+		if err != nil {
+			return err
+		}
+		noteCount, err = model.Query[models.Message]().
+			WhereEq("tenant_id", fix.tenantID).
+			WhereEq("direction", models.MessageDirectionInternalNote).
+			Count(txCtx)
 		return err
 	}); err != nil {
 		t.Fatalf("inspect state after new wamid: %v", err)
 	}
 
-	if convCount != 2 {
-		t.Fatalf("conversation count after new wamid = %d, want 2", convCount)
+	if convCount != 1 {
+		t.Fatalf("conversation count after new wamid = %d, want 1", convCount)
 	}
-	if msgCount != 2 {
-		t.Fatalf("message count after new wamid = %d, want 2", msgCount)
+	if reloaded.UUID != conv.UUID || reloaded.Status != models.ConversationStatusOpen || reloaded.UnreadCount != 2 {
+		t.Fatalf("reloaded conversation = %+v, want uuid=%s status=open unread_count=2", reloaded, conv.UUID)
+	}
+	if reloaded.MessagingWindowExpiresAt == nil || !reloaded.MessagingWindowExpiresAt.Equal(later.Add(24*time.Hour)) {
+		t.Fatalf("messaging_window_expires_at = %v, want %v", reloaded.MessagingWindowExpiresAt, later.Add(24*time.Hour))
+	}
+	if inboundCount != 2 || noteCount != 1 {
+		t.Fatalf("inbound=%d note=%d, want 2/1", inboundCount, noteCount)
 	}
 	dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
 	assertRecordedCount(t, recorder, ws.EventMessageReceived, 2)
+	assertRecordedCount(t, recorder, ws.EventConversationUpdated, 1)
+	assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 1)
 	queued.AssertPushedTimes[jobs.DownloadWhatsAppMediaJob](1)
 }
 
@@ -2087,4 +2141,839 @@ func TestProcessIncomingMessageJobReturnsQueueDispatchErrorsDirectlyAfterCommit(
 	if msgCount != 1 || attCount != 1 {
 		t.Fatalf("committed rows msg=%d att=%d, want 1/1", msgCount, attCount)
 	}
+}
+
+func seedIncomingHumanAgent(t *testing.T, ctx context.Context, tenantID int64, email string) models.Agent {
+	t.Helper()
+
+	var human models.Agent
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, tenantID, func(txCtx context.Context) error {
+		userID, err := db.SelectOne[int64](txCtx, `
+			INSERT INTO users (name, email, password, created_at, updated_at)
+			VALUES ('Human Operator', ?, 'hash', NOW(), NOW())
+			RETURNING id
+		`, email)
+		if err != nil {
+			return err
+		}
+		if _, err := db.Exec(txCtx, `
+			INSERT INTO tenant_users (tenant_id, user_id, role, availability, created_at, updated_at)
+			VALUES (?, ?, 'agent', 'online', NOW(), NOW())
+		`, tenantID, userID); err != nil {
+			return err
+		}
+		human = models.Agent{
+			TenantID:    tenantID,
+			UUID:        str.UUID7(),
+			Kind:        models.AgentKindHuman,
+			UserID:      &userID,
+			DisplayName: "Human Operator",
+			IsActive:    true,
+		}
+		return model.Create(txCtx, &human)
+	}); err != nil {
+		t.Fatalf("seed human agent: %v", err)
+	}
+	return human
+}
+
+func TestProcessIncomingMessageJobTracksUnreadCountAndPublishesPostCommit(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedIncomingJobTenant(t, ctx, "incoming-unread", models.InboxChannelWhatsApp)
+
+	dispatched := eventtest.New(client)
+	recorder := newOfflineJobRecorder(t)
+
+	phone := "15559990001"
+	extThread := phone
+	wamid1 := "wamid.unread-1"
+	client.Attempt(jobs.ProcessIncomingMessageJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxID:           fix.inbox.ID,
+		Contact:           services.ContactInput{Name: "Unread Alice", Phone: &phone},
+		ExternalThreadID:  &extThread,
+		ExternalMessageID: &wamid1,
+		Body:              "First",
+	}).AssertSucceeded()
+
+	var conv models.Conversation
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		conv, err = model.Query[models.Conversation]().WhereEq("external_thread_id", extThread).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("load conversation: %v", err)
+	}
+	if conv.UnreadCount != 1 {
+		t.Fatalf("unread_count after first = %d, want 1", conv.UnreadCount)
+	}
+
+	// Set unread_count = 2 and verify atomic +1 -> 3 and post-commit broadcast payload.
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		return model.Update(txCtx, &conv, db.Values{"unread_count": 2})
+	}); err != nil {
+		t.Fatalf("seed unread_count=2: %v", err)
+	}
+
+	wamid2 := "wamid.unread-2"
+	client.Attempt(jobs.ProcessIncomingMessageJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxID:           fix.inbox.ID,
+		ConversationID:    conv.ID,
+		ExternalMessageID: &wamid2,
+		Body:              "Second",
+	}).AssertSucceeded()
+
+	// Duplicate delivery must leave unread_count unchanged at 3.
+	client.Attempt(jobs.ProcessIncomingMessageJob{
+		TenantID:          fix.tenantID,
+		TenantUUID:        fix.tenantUUID,
+		InboxID:           fix.inbox.ID,
+		ConversationID:    conv.ID,
+		ExternalMessageID: &wamid2,
+		Body:              "Second",
+	}).AssertSucceeded()
+
+	// Rolled-back outer transaction must leave unread_count at 3 and emit no events.
+	rbErr := db.Transaction(ctx, func(txCtx context.Context) error {
+		rbWamid := "wamid.unread-rb"
+		if err := (jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    conv.ID,
+			ExternalMessageID: &rbWamid,
+			Body:              "Rolled back",
+		}).Handle(txCtx); err != nil {
+			return err
+		}
+		return errors.New("abort outer tx")
+	})
+	if rbErr == nil {
+		t.Fatal("expected rollback error")
+	}
+
+	if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+		var err error
+		conv, err = model.Query[models.Conversation]().WhereEq("id", conv.ID).First(txCtx)
+		return err
+	}); err != nil {
+		t.Fatalf("reload conversation: %v", err)
+	}
+	if conv.UnreadCount != 3 {
+		t.Fatalf("unread_count after second+dup+rollback = %d, want 3", conv.UnreadCount)
+	}
+
+	dispatched.AssertDispatchedTimes[conversation.MessageReceived](2)
+	dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+		return ev.ExternalMessageID != nil && *ev.ExternalMessageID == wamid1 && ev.UnreadCount == 1
+	})
+	dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+		return ev.ExternalMessageID != nil && *ev.ExternalMessageID == wamid2 && ev.UnreadCount == 3
+	})
+	assertRecordedCount(t, recorder, ws.EventMessageReceived, 2)
+	assertRecordedMessageReceived(t, recorder, func(ev ws.MessageReceived) bool {
+		return ev.ExternalMessageID != nil && *ev.ExternalMessageID == wamid2
+	})
+	recordedMsgs := recordedEventsNamed(recorder, ws.EventMessageReceived)
+	if got, ok := recordedMsgs[1].Payload["unread_count"].(float64); !ok || int(got) != 3 {
+		t.Fatalf("recorded message.received[1] unread_count = %v, want 3", recordedMsgs[1].Payload["unread_count"])
+	}
+}
+
+func TestProcessIncomingMessageJobReopenBounceDecisionMatrix(t *testing.T) {
+	wantBounceFields := []string{"status", "ai_paused", "ai_paused_at", "ai_pause_reason", "assigned_agent_id"}
+
+	assertBounceUpdatedFields := func(t *testing.T, got []string) {
+		t.Helper()
+		if len(got) != len(wantBounceFields) {
+			t.Fatalf("updated_fields = %v, want %v", got, wantBounceFields)
+		}
+		for i := range wantBounceFields {
+			if got[i] != wantBounceFields[i] {
+				t.Fatalf("updated_fields[%d] = %q, want %q (all=%v)", i, got[i], wantBounceFields[i], got)
+			}
+		}
+	}
+
+	for _, tc := range []struct {
+		name           string
+		initialStatus  string
+		initialPaused  bool
+		initialHuman   bool
+		expectBounce   bool
+		expectAITurn   bool
+		expectAssigned bool
+	}{
+		{
+			name:           "abandoned_unpaused_bounces_human_to_bot",
+			initialStatus:  models.ConversationStatusAbandoned,
+			initialPaused:  false,
+			initialHuman:   true,
+			expectBounce:   true,
+			expectAITurn:   true,
+			expectAssigned: true,
+		},
+		{
+			name:           "abandoned_paused_bounces_and_clears_stale_pause",
+			initialStatus:  models.ConversationStatusAbandoned,
+			initialPaused:  true,
+			initialHuman:   true,
+			expectBounce:   true,
+			expectAITurn:   true,
+			expectAssigned: true,
+		},
+		{
+			name:           "resolved_paused_bounces_and_clears_stale_pause",
+			initialStatus:  models.ConversationStatusResolved,
+			initialPaused:  true,
+			initialHuman:   true,
+			expectBounce:   true,
+			expectAITurn:   true,
+			expectAssigned: true,
+		},
+		{
+			name:           "resolved_unpaused_bounces",
+			initialStatus:  models.ConversationStatusResolved,
+			initialPaused:  false,
+			initialHuman:   false,
+			expectBounce:   true,
+			expectAITurn:   true,
+			expectAssigned: true,
+		},
+		{
+			name:           "open_paused_protected_no_bounce",
+			initialStatus:  models.ConversationStatusOpen,
+			initialPaused:  true,
+			initialHuman:   true,
+			expectBounce:   false,
+			expectAITurn:   false,
+			expectAssigned: false,
+		},
+		{
+			name:           "open_unpaused_human_protected_no_bounce",
+			initialStatus:  models.ConversationStatusOpen,
+			initialPaused:  false,
+			initialHuman:   true,
+			expectBounce:   false,
+			expectAITurn:   false,
+			expectAssigned: false,
+		},
+		{
+			name:           "open_unpaused_ai_retains_normal_ai_flow",
+			initialStatus:  models.ConversationStatusOpen,
+			initialPaused:  false,
+			initialHuman:   false,
+			expectBounce:   false,
+			expectAITurn:   true,
+			expectAssigned: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newAIJobTestClient(t)
+			ctx := client.Context()
+			fix := seedAIJobFixture(t, ctx, "b3-"+tc.name)
+			human := seedIncomingHumanAgent(t, ctx, fix.tenantID, "human-"+tc.name+"@example.test")
+
+			now := time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)
+			pausedAt := now.Add(-2 * time.Hour)
+			pauseReason := "human_takeover"
+			client.TravelTo(now)
+
+			updates := db.Values{
+				"status":       tc.initialStatus,
+				"unread_count": 1,
+				"ai_paused":    tc.initialPaused,
+			}
+			if tc.initialPaused {
+				updates["ai_paused_at"] = &pausedAt
+				updates["ai_pause_reason"] = pauseReason
+			}
+			if tc.initialHuman {
+				updates["assigned_agent_id"] = human.ID
+			} else {
+				updates["assigned_agent_id"] = fix.assignedAIAgent.ID
+			}
+
+			if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+				return model.Update(txCtx, &fix.conversation, updates)
+			}); err != nil {
+				t.Fatalf("configure conversation: %v", err)
+			}
+
+			queued := queuetest.New(client)
+			dispatched := eventtest.New(client)
+			recorder := newOfflineJobRecorder(t)
+
+			wamid := "wamid.b3-" + tc.name
+			client.Attempt(jobs.ProcessIncomingMessageJob{
+				TenantID:          fix.tenantID,
+				TenantUUID:        fix.tenantUUID,
+				InboxID:           fix.inbox.ID,
+				ConversationID:    fix.conversation.ID,
+				ExternalMessageID: &wamid,
+				Body:              "Customer message",
+				EventTime:         &now,
+			}).AssertSucceeded()
+
+			var (
+				reloaded  models.Conversation
+				notes     []models.Message
+				convCount int
+			)
+			if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+				var err error
+				convCount, err = model.Query[models.Conversation]().WhereEq("tenant_id", fix.tenantID).Count(txCtx)
+				if err != nil {
+					return err
+				}
+				reloaded, err = model.Query[models.Conversation]().WhereEq("id", fix.conversation.ID).First(txCtx)
+				if err != nil {
+					return err
+				}
+				notes, err = model.Query[models.Message]().
+					WhereEq("conversation_id", fix.conversation.ID).
+					WhereEq("direction", models.MessageDirectionInternalNote).
+					Get(txCtx)
+				return err
+			}); err != nil {
+				t.Fatalf("inspect result: %v", err)
+			}
+
+			if convCount != 1 || reloaded.UUID != fix.conversation.UUID {
+				t.Fatalf("convCount=%d uuid=%s, want 1/%s", convCount, reloaded.UUID, fix.conversation.UUID)
+			}
+			if reloaded.UnreadCount != 2 {
+				t.Fatalf("unread_count = %d, want 2", reloaded.UnreadCount)
+			}
+			dispatched.AssertDispatchedTimes[conversation.MessageReceived](1)
+			dispatched.AssertDispatched(func(ev conversation.MessageReceived) bool {
+				return ev.UnreadCount == 2
+			})
+
+			if tc.expectBounce {
+				if reloaded.Status != models.ConversationStatusOpen {
+					t.Fatalf("status = %q, want open", reloaded.Status)
+				}
+				if reloaded.AIPaused || reloaded.AIPausedAt != nil || reloaded.AIPauseReason != nil {
+					t.Fatalf("expected ai_paused cleared, got paused=%t at=%v reason=%v", reloaded.AIPaused, reloaded.AIPausedAt, reloaded.AIPauseReason)
+				}
+				if reloaded.AssignedAgentID == nil || *reloaded.AssignedAgentID != fix.defaultAgent.ID {
+					t.Fatalf("assigned_agent_id = %v, want %d", reloaded.AssignedAgentID, fix.defaultAgent.ID)
+				}
+				if reloaded.MessagingWindowExpiresAt == nil || reloaded.MessagingWindowExpiresAt.Before(now.Add(24*time.Hour)) {
+					t.Fatalf("messaging_window_expires_at = %v, want >= %v", reloaded.MessagingWindowExpiresAt, now.Add(24*time.Hour))
+				}
+				if len(notes) != 1 || notes[0].SenderType != models.MessageSenderTypeSystem || notes[0].SenderAgentID != nil {
+					t.Fatalf("expected 1 system internal_note, got %+v", notes)
+				}
+
+				dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
+				dispatched.AssertDispatched(func(ev conversation.ConversationUpdated) bool {
+					assertBounceUpdatedFields(t, ev.UpdatedFields)
+					return ev.ConversationUUID == fix.conversation.UUID &&
+						ev.Status == models.ConversationStatusOpen &&
+						ev.PreviousStatus == tc.initialStatus &&
+						ev.UnreadCount == 2 &&
+						ev.AgentUUID == fix.defaultAgent.UUID &&
+						ev.AgentKind == models.AgentKindAI
+				})
+				assertRecordedCount(t, recorder, ws.EventConversationUpdated, 1)
+				assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 1)
+				if tc.expectAssigned {
+					dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](1)
+					assertRecordedCount(t, recorder, ws.EventConversationAssigned, 1)
+				}
+			} else {
+				if reloaded.Status != models.ConversationStatusOpen {
+					t.Fatalf("status = %q, want open", reloaded.Status)
+				}
+				if reloaded.AIPaused != tc.initialPaused {
+					t.Fatalf("ai_paused = %t, want %t", reloaded.AIPaused, tc.initialPaused)
+				}
+				if tc.initialHuman && (reloaded.AssignedAgentID == nil || *reloaded.AssignedAgentID != human.ID) {
+					t.Fatalf("human assignment changed unexpectedly: %v", reloaded.AssignedAgentID)
+				}
+				if len(notes) != 0 {
+					t.Fatalf("expected no system internal_note, got %+v", notes)
+				}
+				dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](0)
+				dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](0)
+				assertRecordedCount(t, recorder, ws.EventConversationUpdated, 0)
+				assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 0)
+				assertRecordedCount(t, recorder, ws.EventConversationAssigned, 0)
+			}
+
+			if tc.expectAITurn {
+				queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+			} else {
+				queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
+			}
+		})
+	}
+
+	t.Run("whatsapp fallback null external_thread_id and OrderByDesc(id) precedence on resolved", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "b3-fallback-desc")
+
+		phone := "15556667788"
+		extThread := phone
+		var olderAbandoned, newerResolved models.Conversation
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.contact, db.Values{"phone": phone}); err != nil {
+				return err
+			}
+			// Close the fixture conversation as abandoned (null external_thread_id).
+			if err := model.Update(txCtx, &fix.conversation, db.Values{
+				"status": models.ConversationStatusAbandoned,
+			}); err != nil {
+				return err
+			}
+			olderAbandoned = fix.conversation
+			newerResolved = models.Conversation{
+				TenantID:         fix.tenantID,
+				UUID:             str.UUID7(),
+				InboxID:          fix.inbox.ID,
+				ContactID:        fix.contact.ID,
+				Status:           models.ConversationStatusResolved,
+				InteractionType:  models.ConversationInteractionTypeDirectMessage,
+				ExternalThreadID: nil,
+				AIPaused:         true,
+				ChannelMetadata:  db.NewJSON(map[string]any{}),
+			}
+			return model.Create(txCtx, &newerResolved)
+		}); err != nil {
+			t.Fatalf("seed fallback conversations: %v", err)
+		}
+
+		queued := queuetest.New(client)
+		recorder := newOfflineJobRecorder(t)
+
+		now := time.Date(2026, 12, 29, 11, 0, 0, 0, time.UTC)
+		client.TravelTo(now)
+		wamid := "wamid.fallback-resolved-1"
+		client.Attempt(jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ContactID:         fix.contact.ID,
+			ExternalThreadID:  &extThread,
+			ExternalMessageID: &wamid,
+			Body:              "Reopen newest resolved",
+			EventTime:         &now,
+		}).AssertSucceeded()
+
+		var gotOlder, gotNewer models.Conversation
+		var convCount int
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			convCount, err = model.Query[models.Conversation]().WhereEq("tenant_id", fix.tenantID).Count(txCtx)
+			if err != nil {
+				return err
+			}
+			gotOlder, err = model.Query[models.Conversation]().WhereEq("id", olderAbandoned.ID).First(txCtx)
+			if err != nil {
+				return err
+			}
+			gotNewer, err = model.Query[models.Conversation]().WhereEq("id", newerResolved.ID).First(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("reload conversations: %v", err)
+		}
+
+		if convCount != 2 {
+			t.Fatalf("convCount = %d, want 2 (no new conversation)", convCount)
+		}
+		if gotOlder.Status != models.ConversationStatusAbandoned {
+			t.Fatalf("older conversation status = %q, want abandoned", gotOlder.Status)
+		}
+		if gotNewer.Status != models.ConversationStatusOpen || gotNewer.AIPaused ||
+			gotNewer.ExternalThreadID == nil || *gotNewer.ExternalThreadID != extThread ||
+			gotNewer.AssignedAgentID == nil || *gotNewer.AssignedAgentID != fix.defaultAgent.ID {
+			t.Fatalf("newer resolved conversation not reopened properly: %+v", gotNewer)
+		}
+		assertRecordedCount(t, recorder, ws.EventConversationUpdated, 1)
+		assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+	})
+
+	t.Run("inactive default_ai_agent_id clears previous human assignment without dispatching AI turn", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "b3-inactive-default")
+		human := seedIncomingHumanAgent(t, ctx, fix.tenantID, "human-inactive-default@example.test")
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.defaultAgent, db.Values{"is_active": false}); err != nil {
+				return err
+			}
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"status":            models.ConversationStatusResolved,
+				"assigned_agent_id": human.ID,
+				"ai_paused":         true,
+			})
+		}); err != nil {
+			t.Fatalf("configure inactive default AI agent: %v", err)
+		}
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		recorder := newOfflineJobRecorder(t)
+
+		wamid := "wamid.inactive-default-1"
+		client.Attempt(jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    fix.conversation.ID,
+			ExternalMessageID: &wamid,
+			Body:              "Reopen without active default AI",
+		}).AssertSucceeded()
+
+		var reloaded models.Conversation
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			reloaded, err = model.Query[models.Conversation]().WhereEq("id", fix.conversation.ID).First(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("reload conversation: %v", err)
+		}
+
+		if reloaded.Status != models.ConversationStatusOpen || reloaded.AIPaused || reloaded.AssignedAgentID != nil {
+			t.Fatalf("expected open, unpaused, unassigned conversation, got %+v", reloaded)
+		}
+		dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
+		dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](1)
+		assertRecordedCount(t, recorder, ws.EventConversationUpdated, 1)
+		assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 1)
+		assertRecordedCount(t, recorder, ws.EventConversationAssigned, 1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
+	})
+}
+
+func TestProcessIncomingMessageJobReopenBouncePropagatesPostCommitErrors(t *testing.T) {
+	t.Run("propagates broadcaster error after commit", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "b3-pub-err")
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"status":    models.ConversationStatusResolved,
+				"ai_paused": true,
+			})
+		}); err != nil {
+			t.Fatalf("set resolved: %v", err)
+		}
+
+		recorder := newOfflineJobRecorder(t)
+		sentinelErr := errors.New("reverb publish failed")
+		recorder.SetCallError(ws.EventConversationUpdated, sentinelErr)
+
+		wamid := "wamid.bounce-pub-err"
+		err := (jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    fix.conversation.ID,
+			ExternalMessageID: &wamid,
+			Body:              "Trigger bounce error",
+		}).Handle(ctx)
+		if !errors.Is(err, sentinelErr) {
+			t.Fatalf("Handle error = %v, want %v", err, sentinelErr)
+		}
+
+		var reloaded models.Conversation
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var qErr error
+			reloaded, qErr = model.Query[models.Conversation]().WhereEq("id", fix.conversation.ID).First(txCtx)
+			return qErr
+		}); err != nil {
+			t.Fatalf("reload conversation: %v", err)
+		}
+		if reloaded.Status != models.ConversationStatusOpen || reloaded.UnreadCount != 1 {
+			t.Fatalf("expected committed reopen + unread=1, got status=%q unread=%d", reloaded.Status, reloaded.UnreadCount)
+		}
+	})
+
+	t.Run("propagates DispatchAITurn failure after bounce events", func(t *testing.T) {
+		t.Cleanup(jobs.WithBroadcaster(nil))
+
+		sentinelErr := errors.New("ai queue unavailable")
+		driver := &selectiveFailQueueDriver{
+			match: "ProcessAITurnJob",
+			err:   sentinelErr,
+		}
+		client := newAIJobTestClient(t,
+			laraveltest.OptionFunc(func(_ testing.TB, opts *laravel.Options) {
+				opts.QueueConnections = map[string]queue.Connection{
+					"failing-redis": {Driver: driver, Queue: "default"},
+				}
+			}),
+			laraveltest.Queue("failing-redis"),
+		)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "b3-ai-dispatch-err")
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"status":    models.ConversationStatusAbandoned,
+				"ai_paused": true,
+			})
+		}); err != nil {
+			t.Fatalf("set abandoned: %v", err)
+		}
+
+		wamid := "wamid.bounce-dispatch-err"
+		err := (jobs.ProcessIncomingMessageJob{
+			TenantID:          fix.tenantID,
+			TenantUUID:        fix.tenantUUID,
+			InboxID:           fix.inbox.ID,
+			ConversationID:    fix.conversation.ID,
+			ExternalMessageID: &wamid,
+			Body:              "Trigger dispatch error",
+		}).Handle(ctx)
+		if !errors.Is(err, sentinelErr) {
+			t.Fatalf("Handle error = %v, want %v", err, sentinelErr)
+		}
+		if len(driver.pushes) == 0 || !strings.Contains(driver.pushes[len(driver.pushes)-1], "ProcessAITurnJob") {
+			t.Fatalf("expected ProcessAITurnJob push failure last, pushes=%v", driver.pushes)
+		}
+	})
+}
+
+func TestProcessIncomingMessageJobSerializesOnConversationLockAndReloadsState(t *testing.T) {
+	t.Run("reloads concurrent transition from open to resolved before evaluating reopen bounce", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "b3-lock-open-to-resolved")
+		human := seedIncomingHumanAgent(t, ctx, fix.tenantID, "human-lock-1@example.test")
+
+		now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		client.TravelTo(now)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		recorder := newOfflineJobRecorder(t)
+
+		locked := make(chan struct{})
+		release := make(chan struct{})
+		txDone := make(chan error, 1)
+
+		go func() {
+			txDone <- (services.TenantContext{}).WithTenantOnlyTx(db.Concurrent(ctx), fix.tenantID, func(txCtx context.Context) error {
+				var id int64
+				if err := db.SelectOneInto(txCtx, &id, `
+					SELECT id FROM conversations WHERE tenant_id = ? AND id = ? FOR UPDATE
+				`, fix.tenantID, fix.conversation.ID); err != nil {
+					return err
+				}
+				close(locked)
+				<-release
+
+				return model.Update(txCtx, &fix.conversation, db.Values{
+					"status":            models.ConversationStatusResolved,
+					"ai_paused":         true,
+					"ai_pause_reason":   "human_resolved",
+					"assigned_agent_id": human.ID,
+				})
+			})
+		}()
+
+		<-locked
+
+		wamid := "wamid.lock-open-to-resolved"
+		jobDone := make(chan error, 1)
+		go func() {
+			jobDone <- (jobs.ProcessIncomingMessageJob{
+				TenantID:          fix.tenantID,
+				TenantUUID:        fix.tenantUUID,
+				InboxID:           fix.inbox.ID,
+				ConversationID:    fix.conversation.ID,
+				ExternalMessageID: &wamid,
+				Body:              "Customer message racing resolution",
+				EventTime:         &now,
+			}).Handle(db.Concurrent(ctx))
+		}()
+
+		select {
+		case earlyErr := <-jobDone:
+			t.Fatalf("expected ProcessIncomingMessageJob to block on FOR UPDATE lock, finished early: %v", earlyErr)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-txDone; err != nil {
+			t.Fatalf("concurrent lock tx: %v", err)
+		}
+		if err := <-jobDone; err != nil {
+			t.Fatalf("ProcessIncomingMessageJob after lock release: %v", err)
+		}
+
+		var (
+			reloaded models.Conversation
+			notes    []models.Message
+		)
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			reloaded, err = model.Query[models.Conversation]().WhereEq("id", fix.conversation.ID).First(txCtx)
+			if err != nil {
+				return err
+			}
+			notes, err = model.Query[models.Message]().
+				WhereEq("conversation_id", fix.conversation.ID).
+				WhereEq("direction", models.MessageDirectionInternalNote).
+				Get(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("inspect result: %v", err)
+		}
+
+		if reloaded.Status != models.ConversationStatusOpen ||
+			reloaded.AIPaused ||
+			reloaded.AIPauseReason != nil ||
+			reloaded.AssignedAgentID == nil ||
+			*reloaded.AssignedAgentID != fix.defaultAgent.ID {
+			t.Fatalf("expected reopened open conversation assigned to default AI, got %+v", reloaded)
+		}
+		if len(notes) != 1 || notes[0].SenderType != models.MessageSenderTypeSystem {
+			t.Fatalf("expected 1 system internal_note, got %+v", notes)
+		}
+
+		dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
+		dispatched.AssertDispatched(func(ev conversation.ConversationUpdated) bool {
+			return ev.PreviousStatus == models.ConversationStatusResolved &&
+				ev.Status == models.ConversationStatusOpen &&
+				ev.AgentUUID == fix.defaultAgent.UUID
+		})
+		dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](1)
+		dispatched.AssertDispatched(func(ev conversation.ConversationAssigned) bool {
+			return ev.PreviousAgentUUID == human.UUID &&
+				ev.PreviousAgentKind == models.AgentKindHuman &&
+				ev.AgentUUID == fix.defaultAgent.UUID &&
+				ev.AgentKind == models.AgentKindAI
+		})
+		assertRecordedCount(t, recorder, ws.EventConversationUpdated, 1)
+		assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 1)
+		assertRecordedCount(t, recorder, ws.EventConversationAssigned, 1)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](1)
+	})
+
+	t.Run("reloads concurrent transition from resolved to open and skips duplicate reopen bounce", func(t *testing.T) {
+		client := newAIJobTestClient(t)
+		ctx := client.Context()
+		fix := seedAIJobFixture(t, ctx, "b3-lock-resolved-to-open")
+		human := seedIncomingHumanAgent(t, ctx, fix.tenantID, "human-lock-2@example.test")
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			return model.Update(txCtx, &fix.conversation, db.Values{
+				"status":            models.ConversationStatusResolved,
+				"ai_paused":         true,
+				"ai_pause_reason":   "human_resolved",
+				"assigned_agent_id": human.ID,
+			})
+		}); err != nil {
+			t.Fatalf("seed resolved conversation: %v", err)
+		}
+
+		now := time.Date(2026, 12, 29, 12, 30, 0, 0, time.UTC)
+		client.TravelTo(now)
+
+		queued := queuetest.New(client)
+		dispatched := eventtest.New(client)
+		recorder := newOfflineJobRecorder(t)
+
+		locked := make(chan struct{})
+		release := make(chan struct{})
+		txDone := make(chan error, 1)
+
+		go func() {
+			txDone <- (services.TenantContext{}).WithTenantOnlyTx(db.Concurrent(ctx), fix.tenantID, func(txCtx context.Context) error {
+				var id int64
+				if err := db.SelectOneInto(txCtx, &id, `
+					SELECT id FROM conversations WHERE tenant_id = ? AND id = ? FOR UPDATE
+				`, fix.tenantID, fix.conversation.ID); err != nil {
+					return err
+				}
+				close(locked)
+				<-release
+
+				return model.Update(txCtx, &fix.conversation, db.Values{
+					"status":            models.ConversationStatusOpen,
+					"ai_paused":         true,
+					"assigned_agent_id": human.ID,
+				})
+			})
+		}()
+
+		<-locked
+
+		wamid := "wamid.lock-resolved-to-open"
+		jobDone := make(chan error, 1)
+		go func() {
+			jobDone <- (jobs.ProcessIncomingMessageJob{
+				TenantID:          fix.tenantID,
+				TenantUUID:        fix.tenantUUID,
+				InboxID:           fix.inbox.ID,
+				ConversationID:    fix.conversation.ID,
+				ExternalMessageID: &wamid,
+				Body:              "Customer message after concurrent reopen",
+				EventTime:         &now,
+			}).Handle(db.Concurrent(ctx))
+		}()
+
+		select {
+		case earlyErr := <-jobDone:
+			t.Fatalf("expected ProcessIncomingMessageJob to block on FOR UPDATE lock, finished early: %v", earlyErr)
+		case <-time.After(80 * time.Millisecond):
+		}
+
+		close(release)
+		if err := <-txDone; err != nil {
+			t.Fatalf("concurrent lock tx: %v", err)
+		}
+		if err := <-jobDone; err != nil {
+			t.Fatalf("ProcessIncomingMessageJob after lock release: %v", err)
+		}
+
+		var (
+			reloaded models.Conversation
+			notes    []models.Message
+		)
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			var err error
+			reloaded, err = model.Query[models.Conversation]().WhereEq("id", fix.conversation.ID).First(txCtx)
+			if err != nil {
+				return err
+			}
+			notes, err = model.Query[models.Message]().
+				WhereEq("conversation_id", fix.conversation.ID).
+				WhereEq("direction", models.MessageDirectionInternalNote).
+				Get(txCtx)
+			return err
+		}); err != nil {
+			t.Fatalf("inspect result: %v", err)
+		}
+
+		if reloaded.Status != models.ConversationStatusOpen ||
+			!reloaded.AIPaused ||
+			reloaded.AssignedAgentID == nil ||
+			*reloaded.AssignedAgentID != human.ID {
+			t.Fatalf("expected human-reopened conversation state preserved, got %+v", reloaded)
+		}
+		if len(notes) != 0 {
+			t.Fatalf("expected no duplicate reopen system note, got %+v", notes)
+		}
+
+		dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](0)
+		dispatched.AssertDispatchedTimes[conversation.ConversationAssigned](0)
+		assertRecordedCount(t, recorder, ws.EventConversationUpdated, 0)
+		assertRecordedCount(t, recorder, ws.EventInternalNoteCreated, 0)
+		assertRecordedCount(t, recorder, ws.EventConversationAssigned, 0)
+		queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
+	})
 }

@@ -115,6 +115,7 @@ func (b *ReverbBroadcaster) PublishConversationUpdated(ctx context.Context, ev c
 		Subject:                  ev.Subject,
 		AgentUUID:                ev.AgentUUID,
 		AgentKind:                ev.AgentKind,
+		UnreadCount:              ev.UnreadCount,
 		UpdatedFields:            ev.UpdatedFields,
 		UpdatedAt:                ev.UpdatedAt,
 	})
@@ -190,6 +191,7 @@ func (b *ReverbBroadcaster) PublishMessageReceived(ctx context.Context, ev conve
 		ExternalMessageID:        ev.ExternalMessageID,
 		InteractionType:          ev.InteractionType,
 		MessagingWindowExpiresAt: cloneTimePtr(ev.MessagingWindowExpiresAt),
+		UnreadCount:              ev.UnreadCount,
 		Attachments:              attachments,
 		CreatedAt:                ev.CreatedAt,
 	})

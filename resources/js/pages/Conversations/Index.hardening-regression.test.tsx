@@ -298,6 +298,206 @@ type IndexProps = ConversationsPageProps & {
     can_simulate_inbound: boolean;
 };
 
+type AIControlState = 'human' | 'ai_paused' | 'ai_active';
+
+interface ConversationTabCounts {
+    open: number;
+    unassigned: number;
+    mine: number;
+    closed: number;
+}
+
+interface AITurnTraceChunk {
+    item_uuid: string;
+    collection_uuid: string;
+    chunk_index: number;
+    source: string;
+    score: number;
+}
+
+interface AITurnTrace {
+    uuid: string;
+    trigger_message_uuid: string | null;
+    response_message_uuid: string | null;
+    agent_name: string | null;
+    outcome: string;
+    jev_verdict: string | null;
+    reason: string | null;
+    retrieval_mode: string | null;
+    retrieved_chunks: AITurnTraceChunk[];
+    retry_count: number;
+    total_tokens: number | null;
+    total_latency_ms: number | null;
+    created_at: string;
+}
+
+type AdditiveConversation = Conversation & {
+    unread_count: number;
+    ai_paused: boolean;
+    ai_pause_reason: string | null;
+    ai_control_state: AIControlState;
+};
+
+type AdditiveConversationDetail = ConversationDetail & {
+    unread_count: number;
+    ai_paused: boolean;
+    ai_pause_reason: string | null;
+    ai_control_state: AIControlState;
+};
+
+type AdditiveIndexProps = IndexProps & {
+    conversations: PaginatedData<AdditiveConversation>;
+    selected_conversation: AdditiveConversationDetail | null;
+    tab_counts: ConversationTabCounts;
+    filtered_total: number;
+    ai_turn_traces?: AITurnTrace[];
+};
+
+const CONTACT_AI_ACTIVE: Contact = {
+    uuid: '01950000-0000-7000-8000-000000000303',
+    name: 'AI Active Contact',
+    email: 'ai-active@example.test',
+    phone: null,
+    external_id: null,
+};
+
+const ADDITIVE_CONVERSATION_AI_PAUSED: AdditiveConversation = {
+    ...CONVERSATION_UNASSIGNED_AFTER_DELETION,
+    unread_count: 3,
+    ai_paused: true,
+    ai_pause_reason: 'handoff_human',
+    ai_control_state: 'ai_paused',
+};
+
+const ADDITIVE_CONVERSATION_HUMAN: AdditiveConversation = {
+    ...CONVERSATION_ASSIGNED_HUMAN,
+    unread_count: 0,
+    ai_paused: true,
+    ai_pause_reason: 'human_takeover',
+    ai_control_state: 'human',
+};
+
+const ADDITIVE_CONVERSATION_AI_ACTIVE: AdditiveConversation = {
+    uuid: '01950000-0000-7000-8000-000000000403',
+    status: 'open',
+    interaction_type: 'livechat',
+    messaging_window_expires_at: null,
+    subject: 'Automated billing question',
+    external_thread_id: null,
+    channel_metadata: {},
+    last_message_at: '2026-12-27T14:06:00Z',
+    created_at: '2026-12-27T14:04:00Z',
+    updated_at: '2026-12-27T14:06:00Z',
+    inbox: {
+        uuid: '01950000-0000-7000-8000-000000000102',
+        name: 'Support Live Chat',
+        channel: 'livechat',
+        category: 'support',
+        is_active: true,
+        deleted_at: null,
+    },
+    contact: CONTACT_AI_ACTIVE,
+    assigned_agent: AI_AGENT_SOFIA,
+    unread_count: 1,
+    ai_paused: false,
+    ai_pause_reason: null,
+    ai_control_state: 'ai_active',
+};
+
+const SANITIZED_AI_TURN_TRACES: AITurnTrace[] = [
+    {
+        uuid: '01950000-0000-7000-8000-000000000701',
+        trigger_message_uuid: INBOUND_WITH_ATTACHMENT.uuid,
+        response_message_uuid: OUTBOUND_AI_MESSAGE.uuid,
+        agent_name: 'Sofía',
+        outcome: 'handoff_human',
+        jev_verdict: 'handoff_human',
+        reason: 'Customer requested human review; path [REDACTED].',
+        retrieval_mode: 'hybrid',
+        retrieved_chunks: [
+            {
+                item_uuid: '01950000-0000-7000-8000-000000000801',
+                collection_uuid: '01950000-0000-7000-8000-000000000802',
+                chunk_index: 0,
+                source: 'Refund Policy',
+                score: 0.91,
+            },
+        ],
+        retry_count: 0,
+        total_tokens: 420,
+        total_latency_ms: 860,
+        created_at: '2026-12-27T14:02:00Z',
+    },
+    {
+        uuid: '01950000-0000-7000-8000-000000000702',
+        trigger_message_uuid: null,
+        response_message_uuid: null,
+        agent_name: null,
+        outcome: 'skipped_ai_paused',
+        jev_verdict: null,
+        reason: null,
+        retrieval_mode: null,
+        retrieved_chunks: [],
+        retry_count: 1,
+        total_tokens: null,
+        total_latency_ms: null,
+        created_at: '2026-12-27T14:03:00Z',
+    },
+];
+
+function paginateAdditive(data: AdditiveConversation[]): PaginatedData<AdditiveConversation> {
+    return {
+        current_page: 1,
+        data,
+        first_page_url: '/conversations?page=1',
+        from: data.length > 0 ? 1 : null,
+        last_page: 1,
+        last_page_url: '/conversations?page=1',
+        links: [],
+        next_page_url: null,
+        path: '/conversations',
+        per_page: 25,
+        prev_page_url: null,
+        to: data.length > 0 ? data.length : null,
+        total: data.length,
+    };
+}
+
+function makeAdditiveProps(
+    selected: AdditiveConversationDetail | null,
+    aiTurnTraces?: AITurnTrace[],
+): AdditiveIndexProps {
+    const items = [ADDITIVE_CONVERSATION_AI_PAUSED, ADDITIVE_CONVERSATION_HUMAN, ADDITIVE_CONVERSATION_AI_ACTIVE];
+    const props: AdditiveIndexProps = {
+        name: 'Conversations',
+        auth: { user: { name: 'Hardening Agent', email: 'hardening@example.test' } },
+        active_tenant: TENANT,
+        tenants: [TENANT],
+        membership: { role: 'admin', availability: 'online', last_active_at: null },
+        status: null,
+        conversations: paginateAdditive(items),
+        selected_conversation: selected,
+        filters: { category: '', status: '', assigned_agent_uuid: '' },
+        tab_counts: {
+            open: 3,
+            unassigned: 1,
+            mine: 1,
+            closed: 0,
+        },
+        filtered_total: items.length,
+        inboxes: [WHATSAPP_INBOX, ADDITIVE_CONVERSATION_AI_ACTIVE.inbox],
+        agents: [AI_AGENT_SOFIA, HUMAN_AGENT],
+        contacts: [CONTACT_PRIMARY, CONTACT_SECONDARY, CONTACT_AI_ACTIVE],
+        can_simulate_inbound: false,
+    };
+
+    if (aiTurnTraces !== undefined) {
+        props.ai_turn_traces = aiTurnTraces;
+    }
+
+    return props;
+}
+
 function makeProps(selected: ConversationDetail | null): IndexProps {
     return {
         name: 'Conversations',
@@ -423,6 +623,105 @@ describe('Conversations/Index hardening regression (UIT002)', () => {
                 ) as HTMLTextAreaElement
             ).value,
         ).toBe('');
+
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)', () => {
+    it('renders index props with unread_count, ai_paused, ai_pause_reason, ai_control_state, tab_counts, and filtered_total while omitting ai_turn_traces', () => {
+        const indexProps = makeAdditiveProps(null);
+        expect('ai_turn_traces' in indexProps).toBe(false);
+        expect(indexProps.filtered_total).toBe(indexProps.conversations.total);
+        expect(indexProps.tab_counts).toEqual({ open: 3, unassigned: 1, mine: 1, closed: 0 });
+
+        render(<ConversationsIndex {...indexProps} />);
+
+        // All three AI control state variants in the list render cleanly.
+        expect(screen.getByText('Hardening Contact')).toBeTruthy();
+        expect(screen.getByText('Second Contact')).toBeTruthy();
+        expect(screen.getByText('AI Active Contact')).toBeTruthy();
+        expect(screen.getByText('Automated billing question')).toBeTruthy();
+        expect(screen.getByText('Select a conversation')).toBeTruthy();
+
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it('renders detail props with additive conversation fields and detail-only sanitized ai_turn_traces cleanly', () => {
+        const detailProps = makeAdditiveProps(
+            {
+                ...DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM,
+                unread_count: 3,
+                ai_paused: true,
+                ai_pause_reason: 'handoff_human',
+                ai_control_state: 'ai_paused',
+            },
+            SANITIZED_AI_TURN_TRACES,
+        );
+
+        const { rerender } = render(<ConversationsIndex {...detailProps} />);
+
+        const threadList = screen.getByRole('list', { name: 'Thread messages' });
+        expect(within(threadList).getByText('Hello, I need help.')).toBeTruthy();
+        expect(within(threadList).getByText('Hi! I am Sofía.')).toBeTruthy();
+        expect(within(threadList).getByText('AI paused and handed off to a human agent.')).toBeTruthy();
+
+        // Status transition works cleanly with additive props + ai_turn_traces present.
+        const statusGroup = screen.getByRole('group', { name: 'Conversation status controls' });
+        fireEvent.click(within(statusGroup).getByRole('button', { name: 'Abandoned' }));
+        expect(mockRouterPost).toHaveBeenCalledWith(
+            `/conversations/${CONVERSATION_UNASSIGNED_AFTER_DELETION.uuid}/status`,
+            { status: 'abandoned' },
+            expect.objectContaining({ preserveState: true, preserveScroll: true }),
+        );
+
+        // Switching to a detail conversation with empty [] ai_turn_traces and human control state stays clean.
+        rerender(
+            <ConversationsIndex
+                {...makeAdditiveProps(
+                    {
+                        ...DETAIL_ASSIGNED_HUMAN,
+                        unread_count: 0,
+                        ai_paused: true,
+                        ai_pause_reason: 'human_takeover',
+                        ai_control_state: 'human',
+                    },
+                    [],
+                )}
+            />,
+        );
+        expect(
+            within(screen.getByRole('region', { name: 'Conversation thread' })).getByText('Follow-up inquiry'),
+        ).toBeTruthy();
+
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it('switches cleanly between legacy props and additive props on the same mounted page instance', () => {
+        const legacyProps = makeProps(DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM);
+        const { rerender } = render(<ConversationsIndex {...legacyProps} />);
+
+        expect(screen.getByText('Earlier response from removed agent.')).toBeTruthy();
+
+        const additiveProps = makeAdditiveProps(
+            {
+                ...DETAIL_ASSIGNED_HUMAN,
+                unread_count: 2,
+                ai_paused: false,
+                ai_pause_reason: null,
+                ai_control_state: 'ai_active',
+            },
+            SANITIZED_AI_TURN_TRACES,
+        );
+        rerender(<ConversationsIndex {...additiveProps} />);
+
+        expect(
+            within(screen.getByRole('region', { name: 'Conversation thread' })).getByText('Follow-up inquiry'),
+        ).toBeTruthy();
+
+        // Switching back to legacy index props (no tab_counts, no filtered_total, no ai_turn_traces) remains safe.
+        rerender(<ConversationsIndex {...makeProps(null)} />);
+        expect(screen.getByText('Select a conversation')).toBeTruthy();
 
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });

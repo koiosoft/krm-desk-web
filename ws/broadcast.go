@@ -140,6 +140,7 @@ type ConversationUpdated struct {
 	Subject                  *string    `json:"subject,omitempty"`
 	AgentUUID                string     `json:"agent_uuid,omitempty"`
 	AgentKind                string     `json:"agent_kind,omitempty"`
+	UnreadCount              int        `json:"unread_count"`
 	UpdatedFields            []string   `json:"updated_fields,omitempty"`
 	UpdatedAt                time.Time  `json:"updated_at"`
 }
@@ -187,6 +188,7 @@ type MessageReceived struct {
 	ExternalMessageID        *string                   `json:"external_message_id,omitempty"`
 	InteractionType          string                    `json:"interaction_type,omitempty"`
 	MessagingWindowExpiresAt *time.Time                `json:"messaging_window_expires_at,omitempty"`
+	UnreadCount              int                       `json:"unread_count"`
 	Attachments              []conversation.Attachment `json:"attachments,omitempty"`
 	CreatedAt                time.Time                 `json:"created_at"`
 }

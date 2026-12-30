@@ -418,9 +418,12 @@ func TestConversationMessagesOutboundCreationAndAfterCommitJobDispatch(t *testin
 			job.Job.MessageID == persisted.ID
 	})
 
-	// Handler defers MessageSent event and Reverb broadcast to SendOutgoingMessageJob.
+	// Handler defers MessageSent event and Reverb broadcast to SendOutgoingMessageJob,
+	// while initial human outbound reply on an unassigned conversation broadcasts takeover events.
 	dispatched.AssertNotDispatched[conversation.MessageSent]()
-	broadcasts.AssertNothingBroadcasted()
+	broadcasts.AssertNotBroadcasted[ws.MessageSent]()
+	broadcasts.AssertBroadcastedTimes[ws.ConversationAssigned](1)
+	broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](1)
 
 	// Inertia form submission without Accept: application/json redirects 303 cleanly.
 	inertiaRes := authed.WithHeader("X-Inertia", "true").
@@ -848,7 +851,9 @@ func TestConversationMessagesMultipartAttachmentCreationAndValidation(t *testing
 
 	queued.AssertPushedTimes[jobs.SendOutgoingMessageJob](2)
 	dispatched.AssertNotDispatched[conversation.MessageSent]()
-	broadcasts.AssertNothingBroadcasted()
+	broadcasts.AssertNotBroadcasted[ws.MessageSent]()
+	broadcasts.AssertBroadcastedTimes[ws.ConversationAssigned](1)
+	broadcasts.AssertBroadcastedTimes[ws.ConversationUpdated](1)
 }
 
 func TestConversationMessagesDeletesDiskFileWhenDatabaseInsertFails(t *testing.T) {

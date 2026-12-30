@@ -611,3 +611,315 @@ describe('Conversations/Index client-safe delivery errors (UIT002)', () => {
         }
     });
 });
+
+// ---------------------------------------------------------------------------
+// 3. Combined-filter pagination, filtered_total, and error compatibility (UIT002)
+// ---------------------------------------------------------------------------
+
+interface CombinedConversationFilters {
+    inbox_uuids: string[];
+    channels: string[];
+    tab: 'open' | 'unassigned' | 'mine' | 'closed' | '';
+    ai_state: 'human' | 'ai_paused' | 'ai_active' | '';
+    window: 'expiring' | 'expired' | '';
+    category: string;
+    q: string;
+    status: '' | 'open' | 'abandoned' | 'resolved';
+    assigned_agent_uuid: string | null;
+}
+
+interface CombinedFilterTabCounts {
+    open: number;
+    unassigned: number;
+    mine: number;
+    closed: number;
+}
+
+type CombinedFilterConversation = Conversation & {
+    unread_count: number;
+    ai_paused: boolean;
+    ai_pause_reason: string | null;
+    ai_control_state: 'human' | 'ai_paused' | 'ai_active';
+};
+
+type CombinedFilterConversationDetail = ConversationDetail & {
+    unread_count: number;
+    ai_paused: boolean;
+    ai_pause_reason: string | null;
+    ai_control_state: 'human' | 'ai_paused' | 'ai_active';
+};
+
+function buildFilterQueryString(filters: CombinedConversationFilters): string {
+    const params = new URLSearchParams();
+    if (filters.inbox_uuids.length > 0) params.set('inbox_uuids', filters.inbox_uuids.join(','));
+    if (filters.channels.length > 0) params.set('channels', filters.channels.join(','));
+    if (filters.tab) params.set('tab', filters.tab);
+    if (filters.ai_state) params.set('ai_state', filters.ai_state);
+    if (filters.window) params.set('window', filters.window);
+    if (filters.category) params.set('category', filters.category);
+    if (filters.q) params.set('q', filters.q);
+    if (filters.status) params.set('status', filters.status);
+    if (filters.assigned_agent_uuid) params.set('assigned_agent_uuid', filters.assigned_agent_uuid);
+    return params.toString();
+}
+
+function combinedPageUrl(filters: CombinedConversationFilters, page: number): string {
+    const qs = buildFilterQueryString(filters);
+    return qs.length > 0 ? `/conversations?${qs}&page=${page}` : `/conversations?page=${page}`;
+}
+
+function buildCombinedFilterPaginator(
+    data: CombinedFilterConversation[],
+    filters: CombinedConversationFilters,
+    currentPage: number,
+    lastPage: number,
+    totalOverride?: number,
+): PaginatedData<CombinedFilterConversation> {
+    const perPage = 25;
+    const total = totalOverride ?? (data.length === 0 ? 0 : lastPage * perPage);
+    const baseLinks = buildServerLinks(currentPage, lastPage).map((link) => ({
+        ...link,
+        url: link.page === null ? null : combinedPageUrl(filters, link.page),
+    }));
+
+    return {
+        current_page: currentPage,
+        data,
+        first_page_url: combinedPageUrl(filters, 1),
+        from: data.length > 0 ? (currentPage - 1) * perPage + 1 : null,
+        last_page: lastPage,
+        last_page_url: combinedPageUrl(filters, lastPage),
+        links: baseLinks,
+        next_page_url: currentPage < lastPage ? combinedPageUrl(filters, currentPage + 1) : null,
+        path: '/conversations',
+        per_page: perPage,
+        prev_page_url: currentPage > 1 ? combinedPageUrl(filters, currentPage - 1) : null,
+        to: data.length > 0 ? Math.min(currentPage * perPage, total) : null,
+        total,
+    };
+}
+
+const COMBINED_FILTERS: CombinedConversationFilters = {
+    inbox_uuids: [INBOX.uuid],
+    channels: ['livechat', 'whatsapp'],
+    tab: 'unassigned',
+    ai_state: 'ai_paused',
+    window: 'expiring',
+    category: 'support',
+    q: 'VIP_Customer 50%',
+    status: 'open',
+    assigned_agent_uuid: null,
+};
+
+const COMBINED_CONVERSATION_A: CombinedFilterConversation = {
+    ...CONVERSATION_A,
+    unread_count: 2,
+    ai_paused: true,
+    ai_pause_reason: 'handoff_human',
+    ai_control_state: 'ai_paused',
+};
+
+const COMBINED_CONVERSATION_B: CombinedFilterConversation = {
+    ...CONVERSATION_B,
+    unread_count: 0,
+    ai_paused: true,
+    ai_pause_reason: 'human_takeover',
+    ai_control_state: 'ai_paused',
+};
+
+function makeCombinedFilterProps(options: {
+    paginator: PaginatedData<CombinedFilterConversation>;
+    filters: CombinedConversationFilters;
+    tabCounts: CombinedFilterTabCounts;
+    selected: CombinedFilterConversationDetail | null;
+}) {
+    const base = makeProps({
+        paginator: options.paginator,
+        selected: options.selected,
+    });
+    return {
+        ...base,
+        conversations: options.paginator,
+        selected_conversation: options.selected,
+        filters: options.filters,
+        tab_counts: options.tabCounts,
+        filtered_total: options.paginator.total,
+        ...(options.selected ? { ai_turn_traces: [] } : {}),
+    };
+}
+
+describe('Conversations/Index combined-filter pagination and error compatibility (UIT002)', () => {
+    let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+        consoleErrorSpy.mockRestore();
+    });
+
+    it('preserves valid numeric page navigation and null-page gap safety with combined-filter props and filtered_total === pagination.total', () => {
+        const paginator = buildCombinedFilterPaginator(
+            [COMBINED_CONVERSATION_A, COMBINED_CONVERSATION_B],
+            COMBINED_FILTERS,
+            4,
+            9,
+        );
+        const props = makeCombinedFilterProps({
+            paginator,
+            filters: COMBINED_FILTERS,
+            tabCounts: { open: 225, unassigned: 225, mine: 14, closed: 30 },
+            selected: null,
+        });
+
+        expect(props.filtered_total).toBe(props.conversations.total);
+        expect(paginator.links.some((link) => link.page === null && link.label === '...')).toBe(true);
+
+        render(<ConversationsIndex {...props} />);
+
+        const nav = getPaginationNav();
+        expect(within(nav).getByText('Page 4 of 9')).toBeTruthy();
+        expect(screen.queryByText('...')).toBeNull();
+
+        const prevLink = within(nav).getByRole('link', { name: 'Previous' });
+        const nextLink = within(nav).getByRole('link', { name: 'Next' });
+        const prevHref = prevLink.getAttribute('href') ?? '';
+        const nextHref = nextLink.getAttribute('href') ?? '';
+
+        expectValidPageParam(prevHref, 9);
+        expectValidPageParam(nextHref, 9);
+        expect(pageParamOf(prevHref)).toBe('3');
+        expect(pageParamOf(nextHref)).toBe('5');
+
+        // Appended combined filter query params remain intact on pagination links.
+        for (const href of [prevHref, nextHref]) {
+            const params = new URL(href, 'http://localhost').searchParams;
+            expect(params.get('inbox_uuids')).toBe(INBOX.uuid);
+            expect(params.get('channels')).toBe('livechat,whatsapp');
+            expect(params.get('tab')).toBe('unassigned');
+            expect(params.get('ai_state')).toBe('ai_paused');
+            expect(params.get('window')).toBe('expiring');
+            expect(params.get('category')).toBe('support');
+            expect(params.get('q')).toBe('VIP_Customer 50%');
+            expect(params.get('status')).toBe('open');
+        }
+
+        // Legacy filter inputs reflect compatible filter state cleanly.
+        expect((screen.getByLabelText('Category') as HTMLInputElement).value).toBe('support');
+        expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('open');
+
+        fireEvent.click(prevLink);
+        fireEvent.click(nextLink);
+
+        expect(mockRouterVisit).toHaveBeenCalledTimes(2);
+        expect(mockRouterVisit.mock.calls[0][0]).toBe(prevHref);
+        expect(mockRouterVisit.mock.calls[1][0]).toBe(nextHref);
+        expectAllVisitsTargetValidPages(9);
+    });
+
+    it('handles boundary pages and zero-match combined-filter responses with filtered_total === pagination.total === 0', () => {
+        const firstPagePaginator = buildCombinedFilterPaginator([COMBINED_CONVERSATION_A], COMBINED_FILTERS, 1, 5);
+        const { rerender } = render(
+            <ConversationsIndex
+                {...makeCombinedFilterProps({
+                    paginator: firstPagePaginator,
+                    filters: COMBINED_FILTERS,
+                    tabCounts: { open: 125, unassigned: 125, mine: 0, closed: 0 },
+                    selected: null,
+                })}
+            />,
+        );
+
+        const nav = getPaginationNav();
+        const disabledPrevious = within(nav).getByRole('button', { name: 'Previous' }) as HTMLButtonElement;
+        expect(disabledPrevious.disabled).toBe(true);
+        expectValidPageParam(within(nav).getByRole('link', { name: 'Next' }).getAttribute('href') ?? '', 5);
+        fireEvent.click(disabledPrevious);
+        expect(mockRouterVisit).not.toHaveBeenCalled();
+
+        // Zero-match combined filter response: filtered_total === pagination.total === 0.
+        const emptyPaginator = buildCombinedFilterPaginator([], COMBINED_FILTERS, 1, 1, 0);
+        const emptyProps = makeCombinedFilterProps({
+            paginator: emptyPaginator,
+            filters: COMBINED_FILTERS,
+            tabCounts: { open: 0, unassigned: 0, mine: 0, closed: 0 },
+            selected: null,
+        });
+        expect(emptyProps.filtered_total).toBe(0);
+        expect(emptyProps.conversations.total).toBe(0);
+
+        rerender(<ConversationsIndex {...emptyProps} />);
+        expect(screen.queryByRole('navigation', { name: 'Conversation pagination' })).toBeNull();
+        expect(screen.getByText('No conversations match the current filters')).toBeTruthy();
+        expect(mockRouterVisit).not.toHaveBeenCalled();
+    });
+
+    it('preserves client-safe delivery error rendering when combined-filter and additive detail props are present', () => {
+        const dangerous = RAW_DANGEROUS_ERRORS[0];
+        const sanitized = sanitizeLastError(dangerous.raw);
+        expect(sanitized).toBe(CLIENT_SAFE_DELIVERY_ERROR_MSG);
+
+        const failedMessage = makeMessage({
+            suffix: 'combined-failed-1',
+            direction: 'outbound',
+            delivery_status: 'failed',
+            last_error: sanitized,
+            attempts: 3,
+        });
+        const selectedDetail: CombinedFilterConversationDetail = {
+            ...COMBINED_CONVERSATION_A,
+            messages: [failedMessage],
+        };
+        const paginator = buildCombinedFilterPaginator(
+            [COMBINED_CONVERSATION_A, COMBINED_CONVERSATION_B],
+            COMBINED_FILTERS,
+            2,
+            4,
+        );
+        const props = makeCombinedFilterProps({
+            paginator,
+            filters: COMBINED_FILTERS,
+            tabCounts: { open: 100, unassigned: 100, mine: 5, closed: 10 },
+            selected: selectedDetail,
+        });
+        expect(props.filtered_total).toBe(props.conversations.total);
+
+        const { rerender } = render(<ConversationsIndex {...props} />);
+
+        const alert = screen.getByRole('alert');
+        expect(alert.textContent).toBe(CLIENT_SAFE_DELIVERY_ERROR_MSG);
+        const indicator = document.querySelector('[data-delivery-status="failed"]');
+        expect(indicator?.getAttribute('title')).toBe(`Failed: ${CLIENT_SAFE_DELIVERY_ERROR_MSG}`);
+        expectNoInternalDetailsLeak(dangerous.fragments, dangerous.raw);
+
+        // Null last_error under combined-filter props renders no alert and keeps attempt-count tooltip.
+        rerender(
+            <ConversationsIndex
+                {...makeCombinedFilterProps({
+                    paginator,
+                    filters: COMBINED_FILTERS,
+                    tabCounts: { open: 100, unassigned: 100, mine: 5, closed: 10 },
+                    selected: {
+                        ...COMBINED_CONVERSATION_A,
+                        messages: [
+                            makeMessage({
+                                suffix: 'combined-failed-null',
+                                direction: 'outbound',
+                                delivery_status: 'failed',
+                                last_error: sanitizeLastError(null),
+                                attempts: 2,
+                            }),
+                        ],
+                    },
+                })}
+            />,
+        );
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(document.querySelector('[data-delivery-status="failed"]')?.getAttribute('title')).toBe(
+            'Failed (2 attempts)',
+        );
+    });
+});

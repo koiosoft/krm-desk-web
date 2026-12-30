@@ -444,6 +444,68 @@ func TestRecordingBroadcasterSnapshotIsolation(t *testing.T) {
 	if got := recorder.Events(); len(got) != 2 {
 		t.Errorf("recorder now reports %d events, want 2", len(got))
 	}
+
+	// Nested slices decoded through JSON round-trip (e.g. updated_fields as []any)
+	// must be deeply copied so mutating them in one snapshot cannot leak into
+	// sibling snapshots, recorder state, or subsequent snapshots.
+	if err := recorder.PublishConversationUpdated(ctx, conversation.ConversationUpdated{
+		TenantUUID:       rbTenantUUID,
+		InboxUUID:        rbInboxUUID,
+		ConversationUUID: rbConversationUUID,
+		ContactUUID:      rbContactUUID,
+		Status:           models.ConversationStatusResolved,
+		PreviousStatus:   models.ConversationStatusOpen,
+		UpdatedFields:    []string{"status", "ai_paused"},
+		UpdatedAt:        rbTime,
+	}); err != nil {
+		t.Fatalf("PublishConversationUpdated() error = %v", err)
+	}
+
+	convSnapshot1 := recorder.Events()
+	convSnapshot2 := recorder.Events()
+	if len(convSnapshot1) != 3 || len(convSnapshot2) != 3 {
+		t.Fatalf("conversation snapshot lengths = %d/%d, want 3/3", len(convSnapshot1), len(convSnapshot2))
+	}
+
+	convIdx := len(convSnapshot1) - 1
+	fields1, ok := convSnapshot1[convIdx].Payload["updated_fields"].([]any)
+	if !ok {
+		t.Fatalf("convSnapshot1 updated_fields type = %T, want []any", convSnapshot1[convIdx].Payload["updated_fields"])
+	}
+	fields2, ok := convSnapshot2[convIdx].Payload["updated_fields"].([]any)
+	if !ok {
+		t.Fatalf("convSnapshot2 updated_fields type = %T, want []any", convSnapshot2[convIdx].Payload["updated_fields"])
+	}
+	if wantFields := []any{"status", "ai_paused"}; !reflect.DeepEqual(fields1, wantFields) || !reflect.DeepEqual(fields2, wantFields) {
+		t.Fatalf("initial updated_fields = %#v / %#v, want %#v", fields1, fields2, wantFields)
+	}
+	if &fields1[0] == &fields2[0] {
+		t.Fatal("Events() returned updated_fields slices sharing backing memory across snapshots")
+	}
+
+	fields1[0] = "tampered_status"
+	fields1[1] = "tampered_ai_paused"
+	convSnapshot1[convIdx].Payload["updated_fields"] = append(fields1, "extra_field")
+
+	if wantFields := []any{"status", "ai_paused"}; !reflect.DeepEqual(convSnapshot2[convIdx].Payload["updated_fields"], wantFields) {
+		t.Errorf("sibling snapshot updated_fields = %#v, want untouched %#v", convSnapshot2[convIdx].Payload["updated_fields"], wantFields)
+	}
+
+	subsequent1 := recorder.Events()
+	if wantFields := []any{"status", "ai_paused"}; !reflect.DeepEqual(subsequent1[convIdx].Payload["updated_fields"], wantFields) {
+		t.Errorf("subsequent snapshot updated_fields = %#v, want untouched %#v", subsequent1[convIdx].Payload["updated_fields"], wantFields)
+	}
+
+	subsequentFields, ok := subsequent1[convIdx].Payload["updated_fields"].([]any)
+	if !ok {
+		t.Fatalf("subsequent1 updated_fields type = %T, want []any", subsequent1[convIdx].Payload["updated_fields"])
+	}
+	subsequentFields[0] = "mutated_again"
+
+	subsequent2 := recorder.Events()
+	if wantFields := []any{"status", "ai_paused"}; !reflect.DeepEqual(subsequent2[convIdx].Payload["updated_fields"], wantFields) {
+		t.Errorf("post-mutation subsequent snapshot updated_fields = %#v, want untouched %#v", subsequent2[convIdx].Payload["updated_fields"], wantFields)
+	}
 }
 
 // TestRecordingBroadcasterGlobalErrorInjection verifies an injected global error

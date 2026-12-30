@@ -12,6 +12,7 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/queue"
 
+	appconfig "app/config"
 	"app/conversation"
 	"app/llm"
 	"app/models"
@@ -22,6 +23,7 @@ import (
 const (
 	aiAttachmentWaitRetryDelay = 2 * time.Second
 	aiAttachmentWaitRetryFor   = 2 * time.Minute
+	aiTurnUniqueFor            = time.Duration(appconfig.DefaultAIReconcileGraceSeconds)*time.Second + aiAttachmentWaitRetryFor + time.Minute
 	aiTurnMaxErrors            = 1
 	emptyPrimaryResponseError  = "ai generation: primary provider returned empty response"
 )
@@ -37,19 +39,28 @@ var (
 // optional JEV supervision (with at most one retry), Tx2 race-safe persistence,
 // and explicit post-commit SendOutgoingMessageJob dispatch and Reverb broadcasts.
 type ProcessAITurnJob struct {
-	TenantID         int64     `json:"tenant_id"`
-	TenantUUID       string    `json:"tenant_uuid"`
-	ConversationID   int64     `json:"conversation_id"`
-	ConversationUUID string    `json:"conversation_uuid"`
-	TriggerMessageID int64     `json:"trigger_message_id"`
-	EnqueuedAt       time.Time `json:"enqueued_at"`
+	TenantID          int64     `json:"tenant_id"`
+	TenantUUID        string    `json:"tenant_uuid"`
+	ConversationID    int64     `json:"conversation_id"`
+	ConversationUUID  string    `json:"conversation_uuid"`
+	TriggerMessageID  int64     `json:"trigger_message_id"`
+	EnqueuedAt        time.Time `json:"enqueued_at"`
+	MediaAttachmentID int64     `json:"media_attachment_id,omitzero"`
 }
 
 func (ProcessAITurnJob) JobOptions() queue.Options {
 	return queue.Options{
 		RetryFor:  aiAttachmentWaitRetryFor,
 		MaxErrors: aiTurnMaxErrors,
+		UniqueFor: aiTurnUniqueFor,
 	}
+}
+
+func (j ProcessAITurnJob) UniqueID() string {
+	if j.MediaAttachmentID > 0 {
+		return fmt.Sprintf("%d:%d:media:%d", j.TenantID, j.TriggerMessageID, j.MediaAttachmentID)
+	}
+	return fmt.Sprintf("%d:%d", j.TenantID, j.TriggerMessageID)
 }
 
 func (j ProcessAITurnJob) Handle(ctx context.Context) error {

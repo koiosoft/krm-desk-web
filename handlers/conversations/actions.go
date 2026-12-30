@@ -183,10 +183,18 @@ type simulatedAITurnPlan struct {
 	cfg   services.EligibleAITurnConfig
 }
 
+type simulatedReopenBouncePlan struct {
+	assignedEvent *conversation.ConversationAssigned
+	noteEvent     conversation.MessageSent
+	wsNote        ws.InternalNote
+	convUpdated   conversation.ConversationUpdated
+}
+
 // SimulateInbound handles POST /conversations/{uuid}/simulate-inbound in local
 // and testing environments only, persisting the simulated contact message in a
-// tenant-scoped transaction and explicitly dispatching MessageReceived and (when
-// eligible) delayed ProcessAITurnJob after commit.
+// tenant-scoped transaction and explicitly dispatching MessageReceived,
+// terminal-reopen bounce events, and (when eligible) delayed ProcessAITurnJob
+// after commit.
 func SimulateInbound(r *web.Request) *web.Response {
 	if r.Method != http.MethodPost {
 		return web.Abort(http.StatusMethodNotAllowed)
@@ -202,6 +210,7 @@ func SimulateInbound(r *web.Request) *web.Response {
 		invalid    validation.Errors
 		created    bool
 		received   conversation.MessageReceived
+		bouncePlan *simulatedReopenBouncePlan
 		aiTurnPlan *simulatedAITurnPlan
 	)
 	if resp := withTenantConversation(r, func(
@@ -276,9 +285,126 @@ func SimulateInbound(r *web.Request) *web.Response {
 			return nil
 		}
 
-		interactionType, messagingWindowExpiresAt, err := updateSimulatedConversationOnInbound(txCtx, activeTenantID, conv, inb, now)
+		isTerminalReopen := conv.Status == models.ConversationStatusAbandoned ||
+			conv.Status == models.ConversationStatusResolved
+
+		var (
+			previousAssignedAgent *models.Agent
+			nextAssignedAgent     *models.Agent
+			nextAssignedAgentID   *int64
+		)
+		if isTerminalReopen {
+			if conv.AssignedAgentID != nil {
+				prevAgent, agentErr := model.Query[models.Agent]().
+					WhereEq("tenant_id", activeTenantID).
+					WhereEq("id", *conv.AssignedAgentID).
+					First(txCtx)
+				if agentErr != nil && !db.IsNotFound(agentErr) {
+					return fmt.Errorf("simulate inbound: load previous assigned agent: %w", agentErr)
+				}
+				if agentErr == nil {
+					previousAssignedAgent = &prevAgent
+				}
+			}
+
+			if inb.DefaultAIAgentID != nil {
+				aiAgent, agentErr := inb.DefaultAIAgentQuery().
+					WhereEq("kind", models.AgentKindAI).
+					WhereEq("is_active", true).
+					First(txCtx)
+				if agentErr != nil && !db.IsNotFound(agentErr) {
+					return fmt.Errorf("simulate inbound: resolve default ai agent: %w", agentErr)
+				}
+				if agentErr == nil {
+					nextAssignedAgent = &aiAgent
+					nextAssignedAgentID = &aiAgent.ID
+				}
+			}
+		}
+
+		convState, err := updateSimulatedConversationOnInbound(
+			txCtx,
+			activeTenantID,
+			conv,
+			inb,
+			now,
+			isTerminalReopen,
+			nextAssignedAgentID,
+		)
 		if err != nil {
 			return err
+		}
+
+		if isTerminalReopen {
+			systemNote, noteErr := createSimulatedReopenBounceSystemNote(txCtx, activeTenantID, conv.ID, conv.Status, now)
+			if noteErr != nil {
+				return noteErr
+			}
+
+			var assignedEvent *conversation.ConversationAssigned
+			if !equalInt64Ptr(conv.AssignedAgentID, convState.AssignedAgentID) {
+				ev := conversation.ConversationAssigned{
+					TenantUUID:       activeTenant.UUID,
+					InboxUUID:        inb.UUID,
+					ConversationUUID: conv.UUID,
+					AssignedAt:       convState.UpdatedAt,
+				}
+				if nextAssignedAgent != nil {
+					ev.AgentUUID = nextAssignedAgent.UUID
+					ev.AgentKind = nextAssignedAgent.Kind
+				}
+				if previousAssignedAgent != nil {
+					ev.PreviousAgentUUID = previousAssignedAgent.UUID
+					ev.PreviousAgentKind = previousAssignedAgent.Kind
+				}
+				assignedEvent = &ev
+			}
+
+			convUpdated := conversation.ConversationUpdated{
+				TenantUUID:               activeTenant.UUID,
+				ConversationUUID:         conv.UUID,
+				InboxUUID:                inb.UUID,
+				ContactUUID:              contact.UUID,
+				Status:                   convState.Status,
+				PreviousStatus:           conv.Status,
+				InteractionType:          convState.InteractionType,
+				MessagingWindowExpiresAt: convState.MessagingWindowExpiresAt,
+				Subject:                  conv.Subject,
+				UnreadCount:              convState.UnreadCount,
+				UpdatedFields: []string{
+					"status",
+					"ai_paused",
+					"ai_paused_at",
+					"ai_pause_reason",
+					"assigned_agent_id",
+				},
+				UpdatedAt: convState.UpdatedAt,
+			}
+			if nextAssignedAgent != nil {
+				convUpdated.AgentUUID = nextAssignedAgent.UUID
+				convUpdated.AgentKind = nextAssignedAgent.Kind
+			}
+
+			bouncePlan = &simulatedReopenBouncePlan{
+				assignedEvent: assignedEvent,
+				noteEvent: conversation.MessageSent{
+					TenantUUID:               activeTenant.UUID,
+					ConversationUUID:         conv.UUID,
+					InboxUUID:                inb.UUID,
+					ContactUUID:              contact.UUID,
+					MessageUUID:              systemNote.UUID,
+					Channel:                  inb.Channel,
+					Direction:                systemNote.Direction,
+					SenderType:               systemNote.SenderType,
+					DeliveryStatus:           systemNote.DeliveryStatus,
+					Body:                     systemNote.Body,
+					InteractionType:          convState.InteractionType,
+					MessagingWindowExpiresAt: convState.MessagingWindowExpiresAt,
+					CreatedAt:                systemNote.CreatedAt,
+				},
+				wsNote:      ws.NewInternalNote(activeTenant.UUID, conv.UUID, inb.UUID, systemNote, nil),
+				convUpdated: convUpdated,
+			}
 		}
 
 		received = conversation.MessageReceived{
@@ -292,8 +418,9 @@ func SimulateInbound(r *web.Request) *web.Response {
 			SenderType:               models.MessageSenderTypeContact,
 			Body:                     body,
 			ExternalMessageID:        extMessageID,
-			InteractionType:          interactionType,
-			MessagingWindowExpiresAt: messagingWindowExpiresAt,
+			InteractionType:          convState.InteractionType,
+			MessagingWindowExpiresAt: convState.MessagingWindowExpiresAt,
+			UnreadCount:              convState.UnreadCount,
 			CreatedAt:                createdAt,
 		}
 
@@ -330,6 +457,28 @@ func SimulateInbound(r *web.Request) *web.Response {
 		}
 		if pubErr := resolveBroadcaster().PublishMessageReceived(r, received); pubErr != nil {
 			return web.Fail(pubErr)
+		}
+		if bouncePlan != nil {
+			if bouncePlan.assignedEvent != nil {
+				if dispatchErr := event.Dispatch(r, *bouncePlan.assignedEvent); dispatchErr != nil {
+					return web.Fail(dispatchErr)
+				}
+				if pubErr := resolveBroadcaster().PublishConversationAssigned(r, *bouncePlan.assignedEvent); pubErr != nil {
+					return web.Fail(pubErr)
+				}
+			}
+			if dispatchErr := event.Dispatch(r, bouncePlan.noteEvent); dispatchErr != nil {
+				return web.Fail(dispatchErr)
+			}
+			if pubErr := resolveBroadcaster().PublishInternalNote(r, bouncePlan.wsNote); pubErr != nil {
+				return web.Fail(pubErr)
+			}
+			if dispatchErr := event.Dispatch(r, bouncePlan.convUpdated); dispatchErr != nil {
+				return web.Fail(dispatchErr)
+			}
+			if pubErr := resolveBroadcaster().PublishConversationUpdated(r, bouncePlan.convUpdated); pubErr != nil {
+				return web.Fail(pubErr)
+			}
 		}
 		if aiTurnPlan != nil {
 			if _, dispatchErr := services.DispatchAITurn(r, aiTurnPlan.input, aiTurnPlan.cfg, buildProcessAITurnJob); dispatchErr != nil {
@@ -452,54 +601,113 @@ func insertSimulatedInboundMessage(
 	return msg.ID, msg.UUID, msg.CreatedAt, true, nil
 }
 
+type updatedSimulatedConversationState struct {
+	Status                   string     `db:"status"`
+	InteractionType          string     `db:"interaction_type"`
+	MessagingWindowExpiresAt *time.Time `db:"messaging_window_expires_at"`
+	UnreadCount              int        `db:"unread_count"`
+	AssignedAgentID          *int64     `db:"assigned_agent_id"`
+	UpdatedAt                time.Time  `db:"updated_at"`
+}
+
 func updateSimulatedConversationOnInbound(
 	ctx context.Context,
 	tenantID int64,
 	conv models.Conversation,
 	inbox models.Inbox,
 	now time.Time,
-) (string, *time.Time, error) {
-	if inbox.Channel != models.InboxChannelWhatsApp {
-		updates := db.Values{"last_message_at": &now}
-		if conv.Status == models.ConversationStatusAbandoned {
-			updates["status"] = models.ConversationStatusOpen
-		}
-		if err := model.Update(ctx, &conv, updates); err != nil {
-			return "", nil, fmt.Errorf("simulate inbound: update conversation: %w", err)
-		}
-		return conv.InteractionType, conv.MessagingWindowExpiresAt, nil
+	isTerminalReopen bool,
+	nextAssignedAgentID *int64,
+) (updatedSimulatedConversationState, error) {
+	setClauses := []string{
+		"last_message_at = ?",
+		"updated_at = ?",
+		"unread_count = unread_count + 1",
+		"status = CASE WHEN status IN (?, ?) THEN ? ELSE status END",
 	}
-
-	var state struct {
-		InteractionType          string     `db:"interaction_type"`
-		MessagingWindowExpiresAt *time.Time `db:"messaging_window_expires_at"`
-	}
-	windowExpiresAt := now.UTC().Add(whatsAppWindowDuration)
-	if err := db.SelectOneInto(ctx, &state, `
-		UPDATE conversations
-		SET last_message_at = ?,
-		    updated_at = ?,
-		    status = CASE WHEN status = ? THEN ? ELSE status END,
-		    interaction_type = ?,
-		    messaging_window_expires_at = GREATEST(COALESCE(messaging_window_expires_at, ?), ?)
-		WHERE tenant_id = ?
-		  AND id = ?
-		RETURNING interaction_type, messaging_window_expires_at
-	`,
+	args := []any{
 		now,
 		now,
 		models.ConversationStatusAbandoned,
+		models.ConversationStatusResolved,
 		models.ConversationStatusOpen,
-		models.ConversationInteractionTypeDirectMessage,
-		windowExpiresAt,
-		windowExpiresAt,
-		tenantID,
-		conv.ID,
-	); err != nil {
-		return "", nil, fmt.Errorf("simulate inbound: update conversation: %w", err)
 	}
 
-	return state.InteractionType, state.MessagingWindowExpiresAt, nil
+	if inbox.Channel == models.InboxChannelWhatsApp {
+		windowExpiresAt := now.UTC().Add(whatsAppWindowDuration)
+		setClauses = append(setClauses,
+			"interaction_type = ?",
+			"messaging_window_expires_at = GREATEST(COALESCE(messaging_window_expires_at, ?), ?)",
+		)
+		args = append(args,
+			models.ConversationInteractionTypeDirectMessage,
+			windowExpiresAt,
+			windowExpiresAt,
+		)
+	}
+
+	if isTerminalReopen {
+		setClauses = append(setClauses,
+			"ai_paused = FALSE",
+			"ai_paused_at = NULL",
+			"ai_pause_reason = NULL",
+			"assigned_agent_id = CAST(? AS BIGINT)",
+		)
+		args = append(args, nextAssignedAgentID)
+	}
+
+	args = append(args, tenantID, conv.ID)
+	query := fmt.Sprintf(`
+		UPDATE conversations
+		SET %s
+		WHERE tenant_id = ?
+		  AND id = ?
+		RETURNING status, interaction_type, messaging_window_expires_at, unread_count, assigned_agent_id, updated_at
+	`, strings.Join(setClauses, ",\n\t\t    "))
+
+	var state updatedSimulatedConversationState
+	if err := db.SelectOneInto(ctx, &state, query, args...); err != nil {
+		return updatedSimulatedConversationState{}, fmt.Errorf("simulate inbound: update conversation: %w", err)
+	}
+
+	return state, nil
+}
+
+func createSimulatedReopenBounceSystemNote(
+	ctx context.Context,
+	tenantID int64,
+	conversationID int64,
+	previousStatus string,
+	now time.Time,
+) (models.Message, error) {
+	msg := models.Message{
+		TenantID:       tenantID,
+		UUID:           str.UUID7(),
+		ConversationID: conversationID,
+		Direction:      models.MessageDirectionInternalNote,
+		SenderType:     models.MessageSenderTypeSystem,
+		SenderAgentID:  nil,
+		Body:           "Conversation reopened by inbound message and returned to AI automation.",
+		DeliveryStatus: models.MessageDeliveryStatusSent,
+		ChannelMetadata: db.NewJSON(map[string]any{
+			"automation_event": "reopen_bounce",
+			"previous_status":  previousStatus,
+		}),
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := model.Create(ctx, &msg); err != nil {
+		return models.Message{}, fmt.Errorf("simulate inbound: create reopen system note: %w", err)
+	}
+
+	return msg, nil
+}
+
+func equalInt64Ptr(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // Typing handles POST /conversations/{uuid}/typing as a JSON 204 endpoint,

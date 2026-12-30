@@ -51,7 +51,12 @@ func Options() laravel.Options {
 		Listeners: listeners.All,
 		Jobs:      jobs.All,
 
-		Register: appconfig.RegisterMedia,
+		Register: func(app *laravel.Registrar) error {
+			if err := appconfig.RegisterMedia(app); err != nil {
+				return err
+			}
+			return appconfig.RegisterAutomation(app)
+		},
 		Services: laravel.BuildServices(services.New),
 	}
 }

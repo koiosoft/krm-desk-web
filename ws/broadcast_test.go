@@ -146,6 +146,7 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		Subject:                  &subject,
 		AgentUUID:                testAgentUUID,
 		AgentKind:                models.AgentKindAI,
+		UnreadCount:              0,
 		UpdatedFields:            []string{"status"},
 		UpdatedAt:                now,
 	}); err != nil {
@@ -174,6 +175,7 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		ExternalMessageID:        &extMsgID,
 		InteractionType:          models.ConversationInteractionTypeDirectMessage,
 		MessagingWindowExpiresAt: &windowExpiresAt,
+		UnreadCount:              3,
 		Attachments:              safeAttachments,
 		CreatedAt:                now,
 	}); err != nil {
@@ -322,7 +324,15 @@ func TestBroadcastPayloadsNeverSerializeInternalIDsOrSecrets(t *testing.T) {
 		}
 	}
 
+	convUpdatedPayload := broadcasts.Named(ws.EventConversationUpdated)[0].Payload()
+	if got, ok := convUpdatedPayload["unread_count"]; !ok || got != float64(0) {
+		t.Fatalf("conversation.updated unread_count = %#v (present=%v), want 0", got, ok)
+	}
+
 	msgReceivedPayload := broadcasts.Named(ws.EventMessageReceived)[0].Payload()
+	if got, ok := msgReceivedPayload["unread_count"]; !ok || got != float64(3) {
+		t.Fatalf("message.received unread_count = %#v (present=%v), want 3", got, ok)
+	}
 	if msgReceivedPayload["interaction_type"] != models.ConversationInteractionTypeDirectMessage {
 		t.Fatalf("message.received interaction_type = %v", msgReceivedPayload["interaction_type"])
 	}
@@ -819,6 +829,7 @@ func TestReverbBroadcasterDispatchesTransportContractForAllTenEvents(t *testing.
 				Subject:                  &subject,
 				AgentUUID:                testAgentUUID,
 				AgentKind:                models.AgentKindAI,
+				UnreadCount:              2,
 				UpdatedFields:            []string{"status"},
 				UpdatedAt:                now,
 			})
@@ -847,6 +858,7 @@ func TestReverbBroadcasterDispatchesTransportContractForAllTenEvents(t *testing.
 				ExternalMessageID:        &extMsgID,
 				InteractionType:          models.ConversationInteractionTypeDirectMessage,
 				MessagingWindowExpiresAt: &windowExpiresAt,
+				UnreadCount:              0,
 				Attachments:              conversation.NewAttachments([]models.Attachment{attModel}),
 				CreatedAt:                now,
 			})
@@ -1012,6 +1024,13 @@ func TestReverbBroadcasterDispatchesTransportContractForAllTenEvents(t *testing.
 			}
 		}
 		inspect(string(b.Data), b)
+	}
+
+	if got, ok := broadcasts.Named(ws.EventConversationUpdated)[0].Payload()["unread_count"]; !ok || got != float64(2) {
+		t.Errorf("conversation.updated unread_count = %#v (present=%v), want 2", got, ok)
+	}
+	if got, ok := broadcasts.Named(ws.EventMessageReceived)[0].Payload()["unread_count"]; !ok || got != float64(0) {
+		t.Errorf("message.received unread_count = %#v (present=%v), want 0", got, ok)
 	}
 
 	// Every recorded message must decode into the ReverbBroadcaster payload type
