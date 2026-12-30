@@ -43,7 +43,7 @@ Establish additive frontend foundations for the conversations redesign: semantic
 ## SKILLS_REQUIRED: [inertia-frontend]
 - TASK013 [ ] Add shared optional locale props in resources/js/types/tenant.ts. [ASSET: ./assets/TASK013_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK014 [ ] Create parity-checked Spanish and English dictionaries in resources/js/i18n/es.ts and resources/js/i18n/en.ts. [CONTEXT_REQUIRED: The complete leaf-key inventory and approved translation wording for all navigation and conversations labels are not supplied.] [ASSET: ./assets/TASK014_spec.md]
+- TASK014 [ ] Create parity-checked Spanish and English dictionaries in resources/js/i18n/es.ts and resources/js/i18n/en.ts. [CONTEXT_REQUIRED: resolved — the leaf-key inventory is enumerated in ./assets/TASK014_spec.md; English strings are the frozen screen literals and Spanish is their neutral Latin American translation.] [ASSET: ./assets/TASK014_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
 - TASK015 [ ] Implement deterministic translation and system-event formatting in resources/js/i18n/index.ts. [ASSET: ./assets/TASK015_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
