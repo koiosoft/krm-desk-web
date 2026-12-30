@@ -1,0 +1,517 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Conversations — Mobile</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F172A',
+        'on-primary': '#FFFFFF',
+        'secondary': '#F1F5F9',
+        'on-secondary': '#0F172A',
+        'background': '#F8FAFC',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'on-surface-subtle': '#64748B',
+        'border': '#E2E8F0',
+        'border-strong': '#CBD5E1',
+        'ai-container': '#EEF2FF',
+        'on-ai-container': '#4338CA',
+        'ai-border': '#C7D2FE',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#B45309',
+        'warning-border': '#FDE68A',
+        'expired-container': '#FEF2F2',
+        'on-expired-container': '#B91C1C',
+        'expired-border': '#FECACA',
+        'note-container': '#FEFCE8',
+        'on-note-container': '#854D0E',
+        'note-border': '#FEF08A',
+        'unread-badge': '#2563EB',
+        'on-unread-badge': '#FFFFFF',
+        'emerald-dot': '#10B981',
+        'whatsapp-brand': '#16A34A',
+        'instagram-brand': '#DB2777',
+        'mercadolibre-brand': '#D97706',
+        'livechat-brand': '#475569',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.01em', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="h-dvh min-h-[884px] w-full max-w-[390px] mx-auto flex flex-col bg-surface text-on-background overflow-hidden" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- 1. ULTRA-COMPACT 1-ROW TOP BAR (52px) -->
+    <header class="h-[52px] px-md bg-surface border-b border-border flex items-center justify-between gap-sm shrink-0">
+      <div class="flex items-center gap-sm min-w-0">
+        <button id="mobile-menu-btn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open navigation menu" class="inline-flex items-center justify-center w-8 h-8 rounded-md text-on-surface-variant hover:text-on-surface hover:bg-secondary transition-colors duration-state-change ease-state-change shrink-0">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="4" x2="20" y1="12" y2="12"></line><line x1="4" x2="20" y1="6" y2="6"></line><line x1="4" x2="20" y1="18" y2="18"></line>
+          </svg>
+        </button>
+
+        <a href="#" class="flex items-center gap-xs text-on-surface min-w-0">
+          <span class="w-6 h-6 rounded-full bg-primary text-on-primary flex items-center justify-center font-headline text-label-sm shrink-0">
+            <span data-design-text-token="label-sm">KO</span>
+          </span>
+          <span data-design-text-token="title-sm" class="font-title text-title-sm tracking-tight truncate">KOIOSOFT</span>
+        </a>
+      </div>
+
+      <!-- Right: Availability Selector Pill + Agent Initials -->
+      <div class="flex items-center gap-xs shrink-0">
+        <div class="relative">
+          <button id="availability-trigger" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Agent availability" class="inline-flex items-center gap-xs h-8 px-sm rounded-full bg-background border border-border text-on-surface-variant hover:text-on-surface hover:bg-secondary transition-colors duration-state-change ease-state-change">
+            <span id="availability-dot" class="w-2 h-2 rounded-full bg-emerald-dot shrink-0" aria-hidden="true"></span>
+            <svg class="w-3 h-3 text-on-surface-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"></path>
+            </svg>
+          </button>
+
+          <ul id="availability-menu" role="menu" hidden class="absolute right-0 mt-xs w-36 divide-y divide-border border border-border rounded-md bg-surface z-30 overflow-hidden">
+            <li role="none">
+              <button role="menuitem" type="button" data-status="Available" class="w-full flex items-center gap-sm px-md py-sm text-left text-on-surface hover:bg-background">
+                <span class="w-2 h-2 rounded-full bg-emerald-dot" aria-hidden="true"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Available</span>
+              </button>
+            </li>
+            <li role="none">
+              <button role="menuitem" type="button" data-status="Busy" class="w-full flex items-center gap-sm px-md py-sm text-left text-on-surface hover:bg-background">
+                <span class="w-2 h-2 rounded-full bg-mercadolibre-brand" aria-hidden="true"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Busy</span>
+              </button>
+            </li>
+            <li role="none">
+              <button role="menuitem" type="button" data-status="Offline" class="w-full flex items-center gap-sm px-md py-sm text-left text-on-surface hover:bg-background">
+                <span class="w-2 h-2 rounded-full bg-on-surface-subtle" aria-hidden="true"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Offline</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <span title="KOIOSOFT Admin" class="w-7 h-7 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-sm text-on-surface shrink-0">
+          <span data-design-text-token="label-sm">KA</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- 2. ROW 1 BELOW TOP BAR: COMPACT INBOX SCOPE RIBBON (40px) -->
+    <section aria-label="Inbox scope" class="h-10 px-md border-b border-border bg-surface flex items-center justify-between gap-sm shrink-0">
+      <div class="flex items-center gap-xs min-w-0">
+        <span data-component-id="chip-input" data-component-type="chip" data-component-variant="input" class="inbox-scope-chip inline-flex items-center gap-xs pl-sm pr-xs py-xs rounded-full bg-background border border-border text-on-surface font-label text-label-sm whitespace-nowrap">
+          <svg class="w-3 h-3 text-whatsapp-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+          </svg>
+          <span data-design-text-token="label-sm">WhatsApp / Ventas</span>
+          <button type="button" aria-label="Remove WhatsApp / Ventas inbox" class="dismiss-inbox-chip inline-flex items-center justify-center w-4 h-4 rounded-full text-on-surface-subtle hover:text-on-surface">
+            <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12"></path>
+            </svg>
+          </button>
+        </span>
+
+        <button id="inbox-overflow-trigger" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface-variant font-label text-label-sm whitespace-nowrap shrink-0">
+          <span data-design-text-token="label-sm">+4 more</span>
+          <svg class="w-3 h-3 text-on-surface-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m6 9 6 6 6-6"></path>
+          </svg>
+        </button>
+      </div>
+
+      <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums shrink-0">18</span>
+    </section>
+
+    <!-- 3. ROW 2: COMPACT SEARCH & FILTER BAR (44px) -->
+    <section aria-label="Search and filters" class="h-[44px] px-md border-b border-border bg-background flex items-center gap-sm shrink-0">
+      <button id="mobile-filters-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" aria-label="Filters, 2 active" class="inline-flex items-center gap-xs h-8 px-sm rounded-md bg-surface border border-border text-on-surface font-label text-label-md shrink-0 hover:bg-secondary transition-colors duration-state-change ease-state-change">
+        <svg class="w-3.5 h-3.5 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+        </svg>
+        <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-5 h-5 px-xs rounded-full bg-primary text-on-primary font-label text-label-sm tabular-nums">2</span>
+      </button>
+
+      <div class="relative flex-1 min-w-0">
+        <svg class="w-3.5 h-3.5 text-on-surface-subtle absolute left-sm top-1/2 -translate-y-1/2 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path>
+        </svg>
+        <label for="mobile-thread-search" class="sr-only font-label text-label-md" data-design-text-token="label-md">Search contact or message</label>
+        <input id="mobile-thread-search" type="search" placeholder="Search contact or message..." class="w-full h-8 pl-xl pr-sm rounded-md bg-surface border border-border text-body-sm text-on-surface placeholder:text-on-surface-subtle focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+      </div>
+    </section>
+
+    <!-- 4. ROW 3: HORIZONTAL SCROLLABLE QUICK TABS (40px) -->
+    <nav aria-label="Queue tabs" class="h-10 px-md border-b border-border bg-surface flex items-center gap-xs overflow-x-auto no-scrollbar shrink-0">
+      <button type="button" role="tab" aria-selected="true" class="mobile-queue-tab inline-flex items-center h-7 px-md rounded-full bg-primary text-on-primary font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums">
+        <span data-design-text-token="label-sm">Open (18)</span>
+      </button>
+      <button type="button" role="tab" aria-selected="false" class="mobile-queue-tab inline-flex items-center h-7 px-md rounded-full bg-background border border-border text-on-surface-variant font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums hover:text-on-surface">
+        <span data-design-text-token="label-sm">Unassigned (5)</span>
+      </button>
+      <button type="button" role="tab" aria-selected="false" class="mobile-queue-tab inline-flex items-center h-7 px-md rounded-full bg-background border border-border text-on-surface-variant font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums hover:text-on-surface">
+        <span data-design-text-token="label-sm">Mine (9)</span>
+      </button>
+      <button type="button" role="tab" aria-selected="false" class="mobile-queue-tab inline-flex items-center h-7 px-md rounded-full bg-background border border-border text-on-surface-variant font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums hover:text-on-surface">
+        <span data-design-text-token="label-sm">Closed (24)</span>
+      </button>
+    </nav>
+
+    <!-- 5. MAIN AREA: HIGH-DENSITY FLAT THREAD LIST -->
+    <main class="flex-1 min-h-0 overflow-y-auto bg-surface">
+      <ul class="divide-y divide-border" aria-label="Conversation threads">
+
+        <!-- Thread 1: Roger Zavala (Live Chat, unread 2, 2m, Human) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="roger zavala live chat ticket">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">RZ</span>
+            </div>
+            <span title="Live Chat" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-livechat-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Roger Zavala</span>
+              <div class="flex items-center gap-xs shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums">2m</span>
+                <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-5 h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">2</span>
+              </div>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Es una prueba — necesito confirmar si el ticket #4821 sigue abierto.</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">Live Chat</span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Thread 2: María González (WhatsApp Ventas, unread 1, 6m, Sofía IA, amber 2h left) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="maría gonzález whatsapp ventas repuesto valencia">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">MG</span>
+            </div>
+            <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">María González</span>
+              <div class="flex items-center gap-xs shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums">6m</span>
+                <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-5 h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">1</span>
+              </div>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Es el kit de frenos ref. K-402, necesito 15 unidades con precio al mayor.</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">WhatsApp Ventas</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-warning-container border border-warning-border text-on-warning-container font-label text-label-sm tabular-nums">2h left</span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Thread 3: Distribuidora Andina (WhatsApp Ventas, unread 3, 14m, amber AI Paused) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="distribuidora andina whatsapp ventas comprobante transferencia">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">DA</span>
+            </div>
+            <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Distribuidora Andina</span>
+              <div class="flex items-center gap-xs shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums">14m</span>
+                <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-5 h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">3</span>
+              </div>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Adjunto el comprobante de transferencia del lote #1904 para despacho.</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-warning-container border border-warning-border text-on-warning-container font-label text-label-sm">
+                <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path>
+                </svg>
+                <span data-design-text-token="label-sm">AI Paused</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">WhatsApp Ventas</span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Thread 4: Carlos Méndez (MercadoLibre, read, 27m, Sofía IA) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="carlos méndez mercadolibre envíos mrw maracaibo">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">CM</span>
+            </div>
+            <span title="MercadoLibre" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-mercadolibre-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface truncate">Carlos Méndez</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums shrink-0">27m</span>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Pregunta en publicación: ¿Hacen envíos por MRW hacia Maracaibo hoy?</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">MercadoLibre</span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Thread 5: Clínica del Este (WhatsApp Ventas, unread 1, 41m, Human, red 24h expired) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="clínica del este whatsapp ventas soporte técnico">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">CE</span>
+            </div>
+            <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Clínica del Este</span>
+              <div class="flex items-center gap-xs shrink-0">
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums">41m</span>
+                <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-5 h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">1</span>
+              </div>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Necesitamos soporte técnico con la integración del punto de venta.</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">WhatsApp Ventas</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-expired-container border border-expired-border text-on-expired-container font-label text-label-sm tabular-nums">24h expired</span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Thread 6: Tienda Caracas (Instagram Tienda, read, 1h, Sofía IA) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="tienda caracas instagram precio mayor cajas">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">TC</span>
+            </div>
+            <span title="Instagram" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-instagram-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface truncate">Tienda Caracas</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums shrink-0">1h</span>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Respondió a tu historia: Precio al mayor de las cajas organizadoras.</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">Instagram Tienda</span>
+            </div>
+          </div>
+        </li>
+
+        <!-- Thread 7: Valentina Rojas (Live Chat, read, 16:17, Human) -->
+        <li class="mobile-thread-row px-md py-sm flex items-start gap-sm hover:bg-background active:bg-secondary transition-colors duration-state-change ease-state-change cursor-pointer" data-search="valentina rojas live chat código seguimiento">
+          <div class="relative shrink-0 mt-0.5">
+            <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+              <span data-design-text-token="label-md">VR</span>
+            </div>
+            <span title="Live Chat" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-livechat-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+              <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+              </svg>
+            </span>
+          </div>
+
+          <div class="flex-1 min-w-0 flex flex-col gap-xs">
+            <div class="flex items-center justify-between gap-sm">
+              <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface truncate">Valentina Rojas</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle tabular-nums shrink-0">16:17</span>
+            </div>
+            <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Ya recibí el código de seguimiento, muchas gracias por la atención.</p>
+            <div class="flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-on-surface-subtle">Live Chat</span>
+            </div>
+          </div>
+        </li>
+
+      </ul>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Availability dropdown
+      var trigger = document.getElementById('availability-trigger');
+      var menu = document.getElementById('availability-menu');
+      var dot = document.getElementById('availability-dot');
+      if (trigger && menu) {
+        trigger.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var expanded = trigger.getAttribute('aria-expanded') === 'true';
+          trigger.setAttribute('aria-expanded', String(!expanded));
+          menu.hidden = expanded;
+        });
+        menu.querySelectorAll('[role="menuitem"]').forEach(function (item) {
+          item.addEventListener('click', function () {
+            var status = item.getAttribute('data-status');
+            if (dot) {
+              dot.classList.remove('bg-emerald-dot', 'bg-mercadolibre-brand', 'bg-on-surface-subtle');
+              if (status === 'Available') dot.classList.add('bg-emerald-dot');
+              else if (status === 'Busy') dot.classList.add('bg-mercadolibre-brand');
+              else dot.classList.add('bg-on-surface-subtle');
+            }
+            trigger.setAttribute('aria-expanded', 'false');
+            menu.hidden = true;
+          });
+        });
+        document.addEventListener('click', function () {
+          trigger.setAttribute('aria-expanded', 'false');
+          menu.hidden = true;
+        });
+      }
+
+      // Queue tabs switching
+      var tabs = document.querySelectorAll('.mobile-queue-tab');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          tabs.forEach(function (t) {
+            t.setAttribute('aria-selected', 'false');
+            t.className = 'mobile-queue-tab inline-flex items-center h-7 px-md rounded-full bg-background border border-border text-on-surface-variant font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums hover:text-on-surface';
+          });
+          tab.setAttribute('aria-selected', 'true');
+          tab.className = 'mobile-queue-tab inline-flex items-center h-7 px-md rounded-full bg-primary text-on-primary font-label text-label-sm whitespace-nowrap shrink-0 tabular-nums';
+        });
+      });
+
+      // Live search filter
+      var searchInput = document.getElementById('mobile-thread-search');
+      if (searchInput) {
+        searchInput.addEventListener('input', function () {
+          var q = searchInput.value.trim().toLowerCase();
+          document.querySelectorAll('.mobile-thread-row').forEach(function (row) {
+            var hay = (row.getAttribute('data-search') || '') + ' ' + row.textContent.toLowerCase();
+            row.hidden = q.length > 0 && hay.indexOf(q) === -1;
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>

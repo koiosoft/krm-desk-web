@@ -1,0 +1,897 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Conversations — KRM-Desk</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'primary': '#0F172A',
+        'on-primary': '#FFFFFF',
+        'secondary': '#F1F5F9',
+        'on-secondary': '#0F172A',
+        'background': '#F8FAFC',
+        'on-background': '#0F172A',
+        'surface': '#FFFFFF',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'on-surface-subtle': '#64748B',
+        'border': '#E2E8F0',
+        'border-strong': '#CBD5E1',
+        'ai-container': '#EEF2FF',
+        'on-ai-container': '#4338CA',
+        'ai-border': '#C7D2FE',
+        'warning-container': '#FEF3C7',
+        'on-warning-container': '#B45309',
+        'warning-border': '#FDE68A',
+        'expired-container': '#FEF2F2',
+        'on-expired-container': '#B91C1C',
+        'expired-border': '#FECACA',
+        'note-container': '#FEFCE8',
+        'on-note-container': '#854D0E',
+        'note-border': '#FEF08A',
+        'unread-badge': '#2563EB',
+        'on-unread-badge': '#FFFFFF',
+        'emerald-dot': '#10B981',
+        'whatsapp-brand': '#16A34A',
+        'instagram-brand': '#DB2777',
+        'mercadolibre-brand': '#D97706',
+        'livechat-brand': '#475569',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['20px', { lineHeight: '28px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-md': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.01em', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'surface-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="min-h-[1024px] flex flex-col bg-background text-on-background" data-stitch-vh="min-h-[1024px]===min-h-screen">
+
+    <!-- Top Navigation Bar (Preserved KRM-Desk Shell) -->
+    <header class="bg-surface border-b border-border px-2xl h-[52px] flex items-center justify-between shrink-0">
+      <div class="flex items-center gap-2xl">
+        <!-- Brand Logo -->
+        <a href="#" class="flex items-center gap-sm text-on-surface">
+          <span class="w-7 h-7 rounded-full bg-primary text-on-primary flex items-center justify-center font-headline text-label-sm">
+            <span data-design-text-token="label-sm">KO</span>
+          </span>
+          <span data-design-text-token="title-sm" class="font-title text-title-sm tracking-tight">KOIOSOFT</span>
+          <span class="w-1.5 h-1.5 rounded-full bg-unread-badge" aria-hidden="true"></span>
+        </a>
+
+        <!-- Primary Nav -->
+        <nav aria-label="Primary navigation" class="flex items-center gap-xs">
+          <a href="#" class="inline-flex items-center gap-sm px-md py-xs rounded-md text-on-surface-variant font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-secondary hover:text-on-surface">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="7" height="7" x="3" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="3" rx="1"></rect><rect width="7" height="7" x="14" y="14" rx="1"></rect><rect width="7" height="7" x="3" y="14" rx="1"></rect>
+            </svg>
+            <span data-design-text-token="label-lg">Dashboard</span>
+          </a>
+          <a href="#" class="inline-flex items-center gap-sm px-md py-xs rounded-md text-on-surface-variant font-label text-label-lg transition-colors duration-state-change ease-state-change hover:bg-secondary hover:text-on-surface">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+            </svg>
+            <span data-design-text-token="label-lg">Inboxes</span>
+          </a>
+          <a href="#" aria-current="page" class="inline-flex items-center gap-sm px-md py-xs rounded-md bg-primary text-on-primary font-label text-label-lg">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span data-design-text-token="label-lg">Conversations</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Right Shell Controls -->
+      <div class="flex items-center gap-md">
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-sm px-md py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-secondary">
+          <span class="w-2 h-2 rounded-full bg-primary" aria-hidden="true"></span>
+          <span data-design-text-token="label-md">KOIOSOFT</span>
+          <svg class="w-3.5 h-3.5 text-on-surface-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m7 15 5 5 5-5"></path><path d="m7 9 5-5 5 5"></path>
+          </svg>
+        </button>
+
+        <!-- Global Availability Profile Dropdown -->
+        <div class="relative">
+          <button id="availability-trigger" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" aria-haspopup="menu" aria-expanded="false" class="inline-flex items-center gap-xs px-sm py-xs rounded-md text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-secondary hover:text-on-surface">
+            <span id="availability-dot" class="w-2 h-2 rounded-full bg-emerald-dot" aria-hidden="true"></span>
+            <span data-design-text-token="label-md">KOIOSOFT Admin</span>
+            <svg class="w-3.5 h-3.5 text-on-surface-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m6 9 6 6 6-6"></path>
+            </svg>
+          </button>
+
+          <ul id="availability-menu" data-component-id="list-interactive-2" data-component-type="list" data-component-variant="interactive" role="menu" hidden class="absolute right-0 mt-xs w-44 divide-y divide-border border border-border rounded-md bg-surface z-30 overflow-hidden">
+            <li role="none">
+              <button role="menuitem" type="button" data-status="Available" class="w-full flex items-center gap-sm px-md py-sm text-left text-on-surface hover:bg-background">
+                <span class="w-2 h-2 rounded-full bg-emerald-dot" aria-hidden="true"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Available</span>
+              </button>
+            </li>
+            <li role="none">
+              <button role="menuitem" type="button" data-status="Busy" class="w-full flex items-center gap-sm px-md py-sm text-left text-on-surface hover:bg-background">
+                <span class="w-2 h-2 rounded-full bg-mercadolibre-brand" aria-hidden="true"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Busy</span>
+              </button>
+            </li>
+            <li role="none">
+              <button role="menuitem" type="button" data-status="Offline" class="w-full flex items-center gap-sm px-md py-sm text-left text-on-surface hover:bg-background">
+                <span class="w-2 h-2 rounded-full bg-on-surface-subtle" aria-hidden="true"></span>
+                <span data-design-text-token="label-md" class="font-label text-label-md">Offline</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-sm px-md py-xs rounded-md bg-surface border border-border text-on-surface font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-secondary">
+          <svg class="w-3.5 h-3.5 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" x2="9" y1="12" y2="12"></line>
+          </svg>
+          <span data-design-text-token="label-md">Log out</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="flex-1 flex flex-col bg-surface">
+
+      <!-- ROW 1 BELOW NAVBAR: Inbox Scope Ribbon (~40px) -->
+      <section aria-label="Inbox scope" class="h-[40px] px-2xl border-b border-border bg-surface flex items-center justify-between gap-lg shrink-0">
+        <div class="flex items-center gap-xs flex-wrap">
+          <!-- Pill 1: WhatsApp / Ventas -->
+          <span data-component-id="chip-input" data-component-type="chip" data-component-variant="input" class="inbox-scope-chip inline-flex items-center gap-xs pl-sm pr-xs py-xs rounded-full bg-background border border-border text-on-surface font-label text-label-md">
+            <svg class="w-3.5 h-3.5 text-whatsapp-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+            </svg>
+            <span data-design-text-token="label-md">WhatsApp / Ventas</span>
+            <button type="button" aria-label="Remove WhatsApp / Ventas inbox" class="dismiss-inbox-chip inline-flex items-center justify-center w-4 h-4 rounded-full text-on-surface-subtle hover:text-on-surface">
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"></path>
+              </svg>
+            </button>
+          </span>
+
+          <!-- Pill 2: Instagram / Tienda -->
+          <span data-component-id="chip-input" data-component-type="chip" data-component-variant="input" class="inbox-scope-chip inline-flex items-center gap-xs pl-sm pr-xs py-xs rounded-full bg-background border border-border text-on-surface font-label text-label-md">
+            <svg class="w-3.5 h-3.5 text-instagram-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+            </svg>
+            <span data-design-text-token="label-md">Instagram / Tienda</span>
+            <button type="button" aria-label="Remove Instagram / Tienda inbox" class="dismiss-inbox-chip inline-flex items-center justify-center w-4 h-4 rounded-full text-on-surface-subtle hover:text-on-surface">
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"></path>
+              </svg>
+            </button>
+          </span>
+
+          <!-- Pill 3: MercadoLibre / Repuestos -->
+          <span data-component-id="chip-input" data-component-type="chip" data-component-variant="input" class="inbox-scope-chip inline-flex items-center gap-xs pl-sm pr-xs py-xs rounded-full bg-background border border-border text-on-surface font-label text-label-md">
+            <svg class="w-3.5 h-3.5 text-mercadolibre-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path>
+            </svg>
+            <span data-design-text-token="label-md">MercadoLibre / Repuestos</span>
+            <button type="button" aria-label="Remove MercadoLibre / Repuestos inbox" class="dismiss-inbox-chip inline-flex items-center justify-center w-4 h-4 rounded-full text-on-surface-subtle hover:text-on-surface">
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"></path>
+              </svg>
+            </button>
+          </span>
+
+          <!-- Overflow Popover Trigger: +2 more -->
+          <div class="relative" id="inbox-overflow-wrapper">
+            <button id="inbox-overflow-trigger" data-component-id="chip-action" data-component-type="chip" data-component-variant="action" type="button" aria-haspopup="true" aria-expanded="false" class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface">
+              <span id="inbox-overflow-label" data-design-text-token="label-md">+2 more</span>
+              <svg class="w-3 h-3 text-on-surface-subtle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"></path>
+              </svg>
+            </button>
+
+            <div id="inbox-overflow-popover" hidden class="absolute left-0 mt-xs w-64 p-md rounded-md bg-surface border border-border z-30 flex flex-col gap-sm">
+              <div class="flex flex-col gap-xs">
+                <span data-component-id="chip-input" data-component-type="chip" data-component-variant="input" class="inbox-scope-chip inline-flex items-center justify-between gap-xs px-sm py-xs rounded-full bg-background border border-border text-on-surface font-label text-label-md">
+                  <span class="inline-flex items-center gap-xs">
+                    <svg class="w-3.5 h-3.5 text-livechat-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                    <span data-design-text-token="label-md">Live Chat / Test</span>
+                  </span>
+                  <button type="button" aria-label="Remove Live Chat / Test inbox" class="dismiss-inbox-chip inline-flex items-center justify-center w-4 h-4 rounded-full text-on-surface-subtle hover:text-on-surface">
+                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 6 6 18M6 6l12 12"></path>
+                    </svg>
+                  </button>
+                </span>
+
+                <span data-component-id="chip-input" data-component-type="chip" data-component-variant="input" class="inbox-scope-chip inline-flex items-center justify-between gap-xs px-sm py-xs rounded-full bg-background border border-border text-on-surface font-label text-label-md">
+                  <span class="inline-flex items-center gap-xs">
+                    <svg class="w-3.5 h-3.5 text-livechat-brand shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                    </svg>
+                    <span data-design-text-token="label-md">Email / Soporte</span>
+                  </span>
+                  <button type="button" aria-label="Remove Email / Soporte inbox" class="dismiss-inbox-chip inline-flex items-center justify-center w-4 h-4 rounded-full text-on-surface-subtle hover:text-on-surface">
+                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M18 6 6 18M6 6l12 12"></path>
+                    </svg>
+                  </button>
+                </span>
+              </div>
+
+              <div class="pt-xs border-t border-border flex items-center justify-end">
+                <button id="view-all-inboxes" type="button" class="font-label text-label-md text-on-surface-variant hover:text-on-surface">
+                  <span data-design-text-token="label-md">View all</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <span id="scope-thread-count" data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums">18 threads</span>
+      </section>
+
+      <!-- ROW 2: Operational Toolbar (~44px) -->
+      <section aria-label="Conversation filters and search" class="h-[44px] px-2xl border-b border-border bg-background flex items-center justify-between gap-lg shrink-0">
+        <!-- Left: Filters Button + Quick 1-click segmented tabs with counts -->
+        <div class="flex items-center gap-md">
+          <button id="filters-button" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-xs px-md py-xs rounded-md bg-surface border border-border text-on-surface font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-secondary">
+            <svg class="w-3.5 h-3.5 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+            </svg>
+            <span id="filters-count-label" data-design-text-token="label-md">Filters (2)</span>
+          </button>
+
+          <div data-component-id="tabs-horizontal" data-component-type="tabs" data-component-variant="horizontal">
+            <div role="tablist" aria-label="Conversation queues" class="inline-flex items-center p-xs rounded-md bg-secondary border border-border gap-xs">
+              <button role="tab" id="tab-open" aria-selected="true" tabindex="0" data-queue="open" class="queue-tab inline-flex items-center gap-xs px-md py-xs rounded-sm bg-surface text-on-surface border border-border font-label text-label-md transition-colors duration-state-change ease-state-change">
+                <span data-design-text-token="label-md" class="tabular-nums">Open (18)</span>
+              </button>
+              <button role="tab" id="tab-unassigned" aria-selected="false" tabindex="-1" data-queue="unassigned" class="queue-tab inline-flex items-center gap-xs px-md py-xs rounded-sm text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface">
+                <span data-design-text-token="label-md" class="tabular-nums">Unassigned (5)</span>
+              </button>
+              <button role="tab" id="tab-mine" aria-selected="false" tabindex="-1" data-queue="mine" class="queue-tab inline-flex items-center gap-xs px-md py-xs rounded-sm text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface">
+                <span data-design-text-token="label-md" class="tabular-nums">Mine (9)</span>
+              </button>
+              <button role="tab" id="tab-closed" aria-selected="false" tabindex="-1" data-queue="closed" class="queue-tab inline-flex items-center gap-xs px-md py-xs rounded-sm text-on-surface-variant font-label text-label-md transition-colors duration-state-change ease-state-change hover:text-on-surface">
+                <span data-design-text-token="label-md" class="tabular-nums">Closed (24)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Clean Wide Search Input -->
+        <div class="flex items-center">
+          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="relative flex items-center w-96">
+            <span class="sr-only font-label text-label-md" data-design-text-token="label-md">Search contact, message, or inbox</span>
+            <span aria-hidden="true" class="absolute left-md text-on-surface-subtle pointer-events-none flex items-center">
+              <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path>
+              </svg>
+            </span>
+            <input id="thread-search" type="search" placeholder="Search contact, message, or inbox..." class="w-full pl-9 pr-md py-xs rounded-md bg-surface border border-border text-body-sm text-on-surface placeholder:text-on-surface-subtle focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary">
+          </label>
+        </div>
+      </section>
+
+      <!-- 3. Full-Width High-Density Thread List -->
+      <section aria-label="Conversation threads" class="flex-1 overflow-y-auto bg-surface">
+        <ul id="thread-list" data-component-id="list-two-line" data-component-type="list" data-component-variant="two-line" class="divide-y divide-border w-full">
+          <!-- Row 1: Roger Zavala (Live Chat, Unread) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="roger zavala live chat test ticket 4821">
+            <!-- Left Zone: Avatar + Channel Badge + Contact Name + 1-line preview + Unread -->
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">RZ</span>
+                </div>
+                <span title="Live Chat" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-livechat-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Roger Zavala</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">2</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Es una prueba — necesito confirmar si el ticket #4821 ya fue asignado</p>
+              </div>
+            </div>
+
+            <!-- Center Zone: Handler Pill + Status + WhatsApp Window -->
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+            </div>
+
+            <!-- Right Zone: Inbox + Assigned Agent + Category + Timestamp -->
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Live Chat Test</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant truncate">KOIOSOFT Admin</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">General</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">2m</span>
+            </div>
+          </li>
+
+          <!-- Row 2: María González (WhatsApp, Sofía IA, 2h left, Unread — Active Hover State + Pop-out) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md bg-background hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="maria gonzalez whatsapp ventas repuesto valencia">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">MG</span>
+                </div>
+                <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">María González</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">1</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Hola, ¿tienen disponible el repuesto para entrega hoy en Valencia?</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-warning-container border border-warning-border text-on-warning-container font-label text-label-sm tabular-nums">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span data-design-text-token="label-sm">2h left</span>
+              </span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">WhatsApp Ventas</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Unassigned</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-surface border border-border text-on-surface-subtle font-label text-label-sm">Sales</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">6m</span>
+              <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Open María González in new tab" title="Open in new tab" class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-surface border border-border text-on-surface-variant hover:text-on-surface hover:bg-secondary transition-colors duration-state-change ease-state-change shrink-0">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 17 17 7"></path><path d="M7 7h10v10"></path>
+                </svg>
+              </button>
+            </div>
+          </li>
+
+          <!-- Row 3: Distribuidora Andina (WhatsApp, Human, Unread) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="distribuidora andina whatsapp ventas comprobante lote 1094">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">DA</span>
+                </div>
+                <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Distribuidora Andina</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">3</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Adjunto el comprobante de transferencia del lote #1094 para despacho.</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">WhatsApp Ventas</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant truncate">KOIOSOFT Admin</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Sales</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">14m</span>
+            </div>
+          </li>
+
+          <!-- Row 4: Carlos Méndez (MercadoLibre, Sofía IA, Pending, Read) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="carlos mendez mercadolibre repuestos mrw zoom maracaibo">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">CM</span>
+                </div>
+                <span title="MercadoLibre" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-mercadolibre-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="body-md" class="font-label text-body-md text-on-surface truncate">Carlos Méndez</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Pregunta en publicación: ¿Hacen envíos por MRW o Zoom a Maracaibo?</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-secondary border border-border text-on-surface-variant font-label text-label-sm">Pending</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">MercadoLibre Repuestos</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Unassigned</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Sales</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">27m</span>
+            </div>
+          </li>
+
+          <!-- Row 5: Clínica del Este (WhatsApp, Human, 24h expired, Unread) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="clinica del este whatsapp ventas webhook citas soporte">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">CE</span>
+                </div>
+                <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface truncate">Clínica del Este</span>
+                  <span data-design-text-token="label-sm" class="inline-flex items-center justify-center min-w-[20px] h-5 px-xs rounded-full bg-unread-badge text-on-unread-badge font-label text-label-sm tabular-nums">1</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface truncate">Necesitamos soporte técnico con la integración del webhook de citas.</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-expired-container border border-expired-border text-on-expired-container font-label text-label-sm tabular-nums">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span data-design-text-token="label-sm">24h expired</span>
+              </span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">WhatsApp Ventas</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant truncate">KOIOSOFT Admin</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Support</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">41m</span>
+            </div>
+          </li>
+
+          <!-- Row 6: Tienda Caracas (Instagram, Sofía IA, Read) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="tienda caracas instagram tienda precio cajas termicas">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">TC</span>
+                </div>
+                <span title="Instagram" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-instagram-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="20" height="20" x="2" y="2" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="body-md" class="font-label text-body-md text-on-surface truncate">Tienda Caracas</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Respondió a tu historia: Precio al mayor de las cajas térmicas por favor.</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Instagram Tienda</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Unassigned</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Sales</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">1h</span>
+            </div>
+          </li>
+
+          <!-- Row 7: Valentina Rojas (Live Chat, Human, Pending, Read) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="valentina rojas live chat test codigo seguimiento">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">VR</span>
+                </div>
+                <span title="Live Chat" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-livechat-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="body-md" class="font-label text-body-md text-on-surface truncate">Valentina Rojas</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Ya recibí el código de seguimiento, muchas gracias por la atención.</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-secondary border border-border text-on-surface-variant font-label text-label-sm">Pending</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Live Chat Test</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant truncate">KOIOSOFT Admin</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Support</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">16:17</span>
+            </div>
+          </li>
+
+          <!-- Row 8: Inversiones Bolívar C.A. (WhatsApp, Sofía IA, Read) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="inversiones bolivar whatsapp ventas rif factura">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">IB</span>
+                </div>
+                <span title="WhatsApp" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-whatsapp-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="body-md" class="font-label text-body-md text-on-surface truncate">Inversiones Bolívar C.A.</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Por favor actualizar los datos fiscales del RIF en la factura pendiente.</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">WhatsApp Ventas</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Unassigned</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">General</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">15:42</span>
+            </div>
+          </li>
+
+          <!-- Row 9: Andrés Salazar (MercadoLibre, Sofía IA, Pending, Read) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="andres salazar mercadolibre repuestos pago movil zelle">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">AS</span>
+                </div>
+                <span title="MercadoLibre" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-mercadolibre-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"></path><path d="M3 6h18"></path><path d="M16 10a4 4 0 0 1-8 0"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="body-md" class="font-label text-body-md text-on-surface truncate">Andrés Salazar</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">¿Aceptan pago móvil o Zelle para retiro personal en tienda?</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-ai-container border border-ai-border text-on-ai-container font-label text-label-sm">
+                <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"></path>
+                </svg>
+                <span data-design-text-token="label-sm">Sofía IA</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-secondary border border-border text-on-surface-variant font-label text-label-sm">Pending</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">MercadoLibre Repuestos</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Unassigned</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Sales</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">14:05</span>
+            </div>
+          </li>
+
+          <!-- Row 10: Farmacia San Ignacio (Email, Human, Read) -->
+          <li class="thread-row group grid grid-cols-12 items-center gap-md px-2xl py-md hover:bg-background transition-colors duration-state-change ease-state-change cursor-pointer" data-search="farmacia san ignacio email soporte pedido semanal guia">
+            <div class="col-span-5 flex items-center gap-md min-w-0">
+              <div class="relative shrink-0">
+                <div class="w-9 h-9 rounded-full bg-secondary border border-border flex items-center justify-center font-title text-label-md text-on-surface">
+                  <span data-design-text-token="label-md">FS</span>
+                </div>
+                <span title="Email" class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-livechat-brand text-on-primary ring-2 ring-surface flex items-center justify-center">
+                  <svg class="w-2.5 h-2.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                  </svg>
+                </span>
+              </div>
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-sm">
+                  <span data-design-text-token="body-md" class="font-label text-body-md text-on-surface truncate">Farmacia San Ignacio</span>
+                </div>
+                <p data-design-text-token="body-sm" class="text-body-sm text-on-surface-subtle truncate">Confirmado el pedido semanal, quedamos atentos a la guía de despacho.</p>
+              </div>
+            </div>
+
+            <div class="col-span-3 flex items-center gap-xs flex-wrap">
+              <span class="inline-flex items-center gap-xs px-sm py-xs rounded-full bg-secondary border border-border text-on-surface font-label text-label-sm">
+                <svg class="w-3 h-3 text-on-surface-variant" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle>
+                </svg>
+                <span data-design-text-token="label-sm">Human</span>
+              </span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-full bg-surface border border-border text-on-surface font-label text-label-sm">Open</span>
+            </div>
+
+            <div class="col-span-4 flex items-center justify-end gap-md text-right">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle truncate">Email Soporte</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant truncate">KOIOSOFT Admin</span>
+              <span data-design-text-token="label-sm" class="inline-flex items-center px-sm py-xs rounded-sm bg-background border border-border text-on-surface-subtle font-label text-label-sm">Support</span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums w-10 text-right">11:30</span>
+            </div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- Slim Sticky List Footer -->
+      <footer aria-label="Pagination" class="sticky bottom-0 px-2xl py-sm border-t border-border bg-surface flex items-center justify-between shrink-0 z-10">
+        <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-subtle tabular-nums">Showing 1–10 of 42 conversations</span>
+        <div class="flex items-center gap-xs">
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" disabled class="inline-flex items-center gap-xs px-md py-xs rounded-md bg-surface border border-border text-on-surface-subtle font-label text-label-md opacity-50 cursor-not-allowed">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m15 18-6-6 6-6"></path>
+            </svg>
+            <span data-design-text-token="label-md">Previous</span>
+          </button>
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center gap-xs px-md py-xs rounded-md bg-surface border border-border text-on-surface font-label text-label-md transition-colors duration-state-change ease-state-change hover:bg-secondary">
+            <span data-design-text-token="label-md">Next</span>
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="m9 18 6-6-6-6"></path>
+            </svg>
+          </button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Agent availability dropdown
+      var trigger = document.getElementById('availability-trigger');
+      var menu = document.getElementById('availability-menu');
+      var label = document.getElementById('availability-label');
+      var dot = document.getElementById('availability-dot');
+
+      if (trigger && menu) {
+        trigger.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var expanded = trigger.getAttribute('aria-expanded') === 'true';
+          trigger.setAttribute('aria-expanded', String(!expanded));
+          menu.hidden = expanded;
+        });
+
+        menu.querySelectorAll('[role="menuitem"]').forEach(function (item) {
+          item.addEventListener('click', function () {
+            var status = item.getAttribute('data-status');
+            if (label) label.textContent = status;
+            if (dot) {
+              dot.classList.remove('bg-emerald-dot', 'bg-mercadolibre-brand', 'bg-on-surface-subtle');
+              if (status === 'Available') dot.classList.add('bg-emerald-dot');
+              else if (status === 'Busy') dot.classList.add('bg-mercadolibre-brand');
+              else dot.classList.add('bg-on-surface-subtle');
+            }
+            trigger.setAttribute('aria-expanded', 'false');
+            menu.hidden = true;
+          });
+        });
+
+        document.addEventListener('click', function () {
+          trigger.setAttribute('aria-expanded', 'false');
+          menu.hidden = true;
+        });
+      }
+
+      // Queue tabs switching
+      var tabs = document.querySelectorAll('.queue-tab');
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          tabs.forEach(function (t) {
+            t.setAttribute('aria-selected', 'false');
+            t.setAttribute('tabindex', '-1');
+            t.classList.remove('bg-surface', 'text-on-surface', 'border', 'border-border');
+            t.classList.add('text-on-surface-variant');
+          });
+          tab.setAttribute('aria-selected', 'true');
+          tab.setAttribute('tabindex', '0');
+          tab.classList.add('bg-surface', 'text-on-surface', 'border', 'border-border');
+          tab.classList.remove('text-on-surface-variant');
+        });
+      });
+
+      // Inbox scope overflow popover + dismissible inbox chips
+      var overflowTrigger = document.getElementById('inbox-overflow-trigger');
+      var overflowPopover = document.getElementById('inbox-overflow-popover');
+      var overflowLabel = document.getElementById('inbox-overflow-label');
+      var scopeThreadCount = document.getElementById('scope-thread-count');
+      var viewAllBtn = document.getElementById('view-all-inboxes');
+
+      function updateInboxScopeState() {
+        var remaining = document.querySelectorAll('.inbox-scope-chip').length;
+        var popoverRemaining = overflowPopover ? overflowPopover.querySelectorAll('.inbox-scope-chip').length : 0;
+        if (overflowTrigger) {
+          overflowTrigger.hidden = popoverRemaining === 0;
+        }
+        if (overflowLabel && popoverRemaining > 0) {
+          overflowLabel.textContent = '+' + popoverRemaining + ' more';
+        }
+        if (scopeThreadCount) {
+          scopeThreadCount.textContent = remaining === 0 ? 'All inboxes · 42 threads' : '18 threads';
+        }
+      }
+
+      if (overflowTrigger && overflowPopover) {
+        overflowTrigger.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var expanded = overflowTrigger.getAttribute('aria-expanded') === 'true';
+          overflowTrigger.setAttribute('aria-expanded', String(!expanded));
+          overflowPopover.hidden = expanded;
+        });
+
+        overflowPopover.addEventListener('click', function (e) {
+          e.stopPropagation();
+        });
+
+        document.addEventListener('click', function () {
+          overflowTrigger.setAttribute('aria-expanded', 'false');
+          overflowPopover.hidden = true;
+        });
+      }
+
+      document.querySelectorAll('.dismiss-inbox-chip').forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var chip = btn.closest('.inbox-scope-chip');
+          if (chip) chip.remove();
+          updateInboxScopeState();
+        });
+      });
+
+      if (viewAllBtn) {
+        viewAllBtn.addEventListener('click', function () {
+          document.querySelectorAll('.inbox-scope-chip').forEach(function (chip) {
+            chip.remove();
+          });
+          if (overflowTrigger && overflowPopover) {
+            overflowTrigger.setAttribute('aria-expanded', 'false');
+            overflowPopover.hidden = true;
+          }
+          updateInboxScopeState();
+        });
+      }
+
+      // Live search filter
+      var searchInput = document.getElementById('thread-search');
+      if (searchInput) {
+        searchInput.addEventListener('input', function () {
+          var q = searchInput.value.trim().toLowerCase();
+          document.querySelectorAll('.thread-row').forEach(function (row) {
+            var hay = (row.getAttribute('data-search') || '') + ' ' + row.textContent.toLowerCase();
+            row.hidden = q.length > 0 && hay.indexOf(q) === -1;
+          });
+        });
+      }
+    })();
+  </script>
+
+
+</body></html>
