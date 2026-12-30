@@ -268,7 +268,8 @@ func ApplyBaseConversationFilters(ctx context.Context, q *db.Query, filters Conv
 			return g.WhereRaw("ct.name ILIKE ? ESCAPE ?", pattern, `\`).
 				OrWhereRaw("ct.email ILIKE ? ESCAPE ?", pattern, `\`).
 				OrWhereRaw("ct.phone ILIKE ? ESCAPE ?", pattern, `\`).
-				OrWhereRaw("c.subject ILIKE ? ESCAPE ?", pattern, `\`)
+				OrWhereRaw("c.subject ILIKE ? ESCAPE ?", pattern, `\`).
+				OrWhereRaw("EXISTS (SELECT 1 FROM messages AS m WHERE m.tenant_id = c.tenant_id AND m.conversation_id = c.id AND m.body ILIKE ? ESCAPE ?)", pattern, `\`)
 		})
 	}
 

@@ -2272,7 +2272,7 @@ func TestConversationsIndexAndShowCombinedFiltersTabCountsAndFilteredTotal(t *te
 		}
 		convClosedUUID = conv6.UUID
 
-		// Message body must NOT be matched by q search.
+		// Message body is matched by q search.
 		bodyOnlyMsg := models.Message{
 			TenantID:       tenant.ID,
 			UUID:           "00000000-0000-4000-8000-000000006501",
@@ -2394,7 +2394,7 @@ func TestConversationsIndexAndShowCombinedFiltersTabCountsAndFilteredTotal(t *te
 		t.Fatalf("window=expiring&ai_state=human returned %v, want [%s]", gotExp, convMineOpenUUID)
 	}
 
-	// 5. q escapes literal % and _ and excludes messages.body.
+	// 5. q escapes literal % and _ and matches messages.body.
 	qLiteralRes := authed.Get("/conversations?q=" + url.QueryEscape("VIP_Customer 50%")).AssertOK()
 	var pQLiteral conversationsInertiaPayload
 	if err := json.Unmarshal([]byte(qLiteralRes.Body), &pQLiteral); err != nil {
@@ -2410,8 +2410,11 @@ func TestConversationsIndexAndShowCombinedFiltersTabCountsAndFilteredTotal(t *te
 	if err := json.Unmarshal([]byte(qBodyRes.Body), &pQBody); err != nil {
 		t.Fatalf("unmarshal pQBody: %v", err)
 	}
-	assertTabCounts(t, pQBody, 0, 0, 0, 0)
-	assertFilteredTotalMatchesPagination(t, pQBody, 0)
+	assertTabCounts(t, pQBody, 0, 0, 0, 1)
+	gotQBody := assertFilteredTotalMatchesPagination(t, pQBody, 1)
+	if gotQBody[0] != convClosedUUID {
+		t.Fatalf("body q returned %v, want [%s]", gotQBody, convClosedUUID)
+	}
 
 	// 6. assigned_agent_uuid for an inactive agent produces consistent tab_counts and filtered_total / pagination.total.
 	inactiveAgentRes := authed.Get("/conversations?assigned_agent_uuid=" + url.QueryEscape(inactiveHumanAgentUUID)).AssertOK()

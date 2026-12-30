@@ -178,6 +178,24 @@ func seedFilterConversation(t *testing.T, txCtx context.Context, tenantID int64,
 	return conv
 }
 
+func seedFilterMessage(t *testing.T, txCtx context.Context, tenantID, conversationID int64, body string) models.Message {
+	t.Helper()
+
+	msg := models.Message{
+		TenantID:       tenantID,
+		UUID:           str.UUID7(),
+		ConversationID: conversationID,
+		Direction:      models.MessageDirectionInbound,
+		SenderType:     models.MessageSenderTypeContact,
+		Body:           body,
+		DeliveryStatus: models.MessageDeliveryStatusSent,
+	}
+	if err := model.Create(txCtx, &msg); err != nil {
+		t.Fatalf("create message: %v", err)
+	}
+	return msg
+}
+
 func queryFilteredConversationUUIDs(
 	t *testing.T,
 	ctx context.Context,
@@ -680,6 +698,144 @@ func TestConversationFiltersQSearchEscapesWildcards(t *testing.T) {
 		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{Q: `path\to`}, fix.user.ID),
 		[]string{convSlashSubject},
 	)
+}
+
+func TestConversationFiltersQSearchMatchesMessageBody(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedFilterTenantFixture(t, client, "q-msg-body")
+	otherTenant := seedFilterTenantFixture(t, client, "q-msg-body-other")
+
+	var (
+		inbPrimaryUUID     string
+		convBodyPercent    string
+		convBodyUnder      string
+		convBodySlash      string
+		convBodyOtherInbox string
+		convBodyMultiHit   string
+		otherConvUUID      string
+	)
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		inbPrimary := seedFilterInbox(t, txCtx, fix.tenant.ID, "Primary", models.InboxChannelEmail, "support")
+		inbSecondary := seedFilterInbox(t, txCtx, fix.tenant.ID, "Secondary", models.InboxChannelWhatsApp, "sales")
+		inbPrimaryUUID = inbPrimary.UUID
+
+		contact := seedFilterContact(t, txCtx, fix.tenant.ID, "Plain Contact", filterStrPtr("plain@example.test"), filterStrPtr("+15550000000"))
+
+		cPercent := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject A"),
+		})
+		convBodyPercent = cPercent.UUID
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cPercent.ID, "discount 100% applied")
+
+		cPercentDecoy := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject B"),
+		})
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cPercentDecoy.ID, "discount 1000 applied")
+
+		cUnder := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject C"),
+		})
+		convBodyUnder = cUnder.UUID
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cUnder.ID, "tier vip_gold active")
+
+		cUnderDecoy := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject D"),
+		})
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cUnderDecoy.ID, "tier vipXgold active")
+
+		cSlash := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject E"),
+		})
+		convBodySlash = cSlash.UUID
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cSlash.ID, `see folder C:\invoices\2026`)
+
+		cSlashDecoy := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject F"),
+		})
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cSlashDecoy.ID, "see folder C:invoices2026")
+
+		cOtherInbox := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbSecondary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject G"),
+		})
+		convBodyOtherInbox = cOtherInbox.UUID
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cOtherInbox.ID, "discount 100% other inbox")
+
+		cMulti := seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID: inbPrimary.ID, ContactID: contact.ID, Subject: filterStrPtr("Unrelated subject H"),
+		})
+		convBodyMultiHit = cMulti.UUID
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cMulti.ID, "first multi_hit_token message")
+		seedFilterMessage(t, txCtx, fix.tenant.ID, cMulti.ID, "second multi_hit_token message")
+
+		return nil
+	}); err != nil {
+		t.Fatalf("seed message body fixture: %v", err)
+	}
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, otherTenant.tenant.ID, otherTenant.user.ID, func(txCtx context.Context) error {
+		inb := seedFilterInbox(t, txCtx, otherTenant.tenant.ID, "Other Inbox", models.InboxChannelEmail, "support")
+		contact := seedFilterContact(t, txCtx, otherTenant.tenant.ID, "Other Contact", nil, nil)
+		conv := seedFilterConversation(t, txCtx, otherTenant.tenant.ID, filterConversationSpec{
+			InboxID: inb.ID, ContactID: contact.ID, Subject: filterStrPtr("Other tenant subject"),
+		})
+		otherConvUUID = conv.UUID
+		seedFilterMessage(t, txCtx, otherTenant.tenant.ID, conv.ID, "discount 100% and unique_cross_tenant_token")
+		return nil
+	}); err != nil {
+		t.Fatalf("seed other tenant message body fixture: %v", err)
+	}
+
+	assertFilterUUIDSetEqual(t, "message body literal % across inboxes (tenant isolated)",
+		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{Q: "100%"}, fix.user.ID),
+		[]string{convBodyPercent, convBodyOtherInbox},
+	)
+	assertFilterUUIDSetEqual(t, "message body literal % scoped to inbox_uuids",
+		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{
+			InboxUUIDs: []string{inbPrimaryUUID},
+			Q:          "100%",
+		}, fix.user.ID),
+		[]string{convBodyPercent},
+	)
+	assertFilterUUIDSetEqual(t, "message body case-insensitive literal _",
+		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{Q: "VIP_GOLD"}, fix.user.ID),
+		[]string{convBodyUnder},
+	)
+	assertFilterUUIDSetEqual(t, "message body literal backslash",
+		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{Q: `C:\invoices`}, fix.user.ID),
+		[]string{convBodySlash},
+	)
+	assertFilterUUIDSetEqual(t, "cross-tenant message body not visible to primary tenant",
+		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{Q: "unique_cross_tenant_token"}, fix.user.ID),
+		nil,
+	)
+	assertFilterUUIDSetEqual(t, "cross-tenant message body visible only to owning tenant",
+		queryFilteredConversationUUIDs(t, ctx, otherTenant, conversations.ConversationFilters{Q: "unique_cross_tenant_token"}, otherTenant.user.ID),
+		[]string{otherConvUUID},
+	)
+	assertFilterUUIDSetEqual(t, "multiple matching messages do not duplicate conversation",
+		queryFilteredConversationUUIDs(t, ctx, fix, conversations.ConversationFilters{Q: "multi_hit_token"}, fix.user.ID),
+		[]string{convBodyMultiHit},
+	)
+
+	var multiCounts conversations.ConversationTabCountsProp
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		var err error
+		multiCounts, err = conversations.LoadConversationTabCounts(txCtx, fix.tenant.ID, fix.user.ID, conversations.ConversationFilters{Q: "multi_hit_token"})
+		return err
+	}); err != nil {
+		t.Fatalf("LoadConversationTabCounts for multi_hit_token: %v", err)
+	}
+	wantMultiCounts := conversations.ConversationTabCountsProp{
+		Open:       1,
+		Unassigned: 1,
+		Mine:       0,
+		Closed:     0,
+	}
+	if multiCounts != wantMultiCounts {
+		t.Errorf("multi_hit_token tab counts = %+v, want %+v", multiCounts, wantMultiCounts)
+	}
 }
 
 func TestConversationFiltersWindowBoundaries(t *testing.T) {
