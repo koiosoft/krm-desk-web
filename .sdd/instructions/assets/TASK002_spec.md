@@ -1,2 +1,6 @@
 ## Specification: TASK002
 Inspect the auth.Session[models.User] integration and change an explicit user-column selection, if present, from omitting locale to including locale in its owning source file. If the guard already hydrates all model fields, leave its implementation unchanged; models.CurrentUser(r) must expose the preference on the next authenticated request without a separate locale query.
+
+Ownership (verified): the guard is registered in `bootstrap/app.go` as `m.Web.Append(auth.Session[models.User]{})` (around line 35), beside the `inertia.Middleware{Share: share}` append. Locate the `go.laravel.com/auth` `Session` implementation to determine whether it builds an explicit column list or selects all fields. If it selects an explicit column set, the single owning source file for the change is that guard's column-selection site; if it selects all fields, no source change is required and the ACK must state that explicitly.
+
+Also note `models.User` currently carries no `db:` tags (unlike `models.Tenant`); confirm the new `Locale *string` field hydrates by column name regardless of that convention. The end-to-end pinning test is INT002 in `handlers/locale/update_test.go` — this task does not close without that test passing.

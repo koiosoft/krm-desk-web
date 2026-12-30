@@ -19,7 +19,7 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 
 - TASK001 [ ] Add locale preference fields to the user and tenant models. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, auth-and-authorization]
-- TASK002 [ ] Ensure authenticated sessions hydrate the persisted user locale. [CONTEXT_REQUIRED: The application session-guard configuration or explicit user-column selection path was not supplied; identify the single owning source file and whether any change is necessary.] [ASSET: ./assets/TASK002_spec.md]
+- TASK002 [ ] Ensure authenticated sessions hydrate the persisted user locale. [CONTEXT_REQUIRED: The guard is registered in bootstrap/app.go as m.Web.Append(auth.Session[models.User]{}); inspect the go.laravel.com/auth Session implementation to determine whether it uses an explicit column list or selects all fields, and change the single owning column-selection site only if locale is omitted.] [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, auth-and-authorization, database-and-models]
 - TASK003 [ ] Add and register the additive locale-preferences migration. [ASSET: ./assets/TASK003_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
@@ -39,15 +39,15 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
 - TASK011 [ ] Update human takeover and return-to-AI notes while preserving pause audit history. [ASSET: ./assets/TASK011_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
-- TASK012 [ ] Add structured metadata to inactivity-abandonment notes. [CONTEXT_REQUIRED: The source path owning inactivity_abandoned system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK012_spec.md]
+- TASK012 [ ] Add structured metadata to inactivity-abandonment notes. [CONTEXT_REQUIRED: The single owning producer is services/automation_inactivity.go; confirm the notes there are created inline with existing automation_event and previous_status keys before merging system_event/system_params.] [ASSET: ./assets/TASK012_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
-- TASK013 [ ] Add structured metadata to human-to-bot reopening notes. [CONTEXT_REQUIRED: The source path owning reopen_human_to_bot system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK013_spec.md]
+- TASK013 [ ] Add structured metadata to human-to-bot reopening notes. [CONTEXT_REQUIRED: This producer has TWO owning files, jobs/process_incoming_message.go (createReopenBounceSystemNote) and handlers/conversations/actions.go (createSimulatedReopenBounceSystemNote); both must receive the identical additive merge so the two reopening paths cannot drift.] [ASSET: ./assets/TASK013_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
-- TASK014 [ ] Add structured metadata to JEV handoff notes. [CONTEXT_REQUIRED: The source path owning jev_handoff system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK014_spec.md]
+- TASK014 [ ] Add structured metadata to JEV handoff notes. [CONTEXT_REQUIRED: The body is decided in services/ai_supervisor.go but the note is created in services/ai_turn_persistence.go (createHandoffSystemNote); the additive merge belongs in the single creator so JEV, media-policy, and AI-fallback handoffs cannot drift.] [ASSET: ./assets/TASK014_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
-- TASK015 [ ] Add structured metadata to media-policy handoff notes. [CONTEXT_REQUIRED: The source path owning media_policy_handoff system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK015_spec.md]
+- TASK015 [ ] Add structured metadata to media-policy handoff notes. [CONTEXT_REQUIRED: The reason is decided in services/ai_preturn.go (PreTurnReasonMediaHandoffHuman) but the note is created in services/ai_turn_persistence.go (createHandoffSystemNote); the additive merge belongs in the single creator and this producer's catalogue code must stay media_policy_handoff.] [ASSET: ./assets/TASK015_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
-- TASK016 [ ] Add structured metadata to AI fallback handoff notes. [CONTEXT_REQUIRED: The source path owning ai_fallback_handoff system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK016_spec.md]
+- TASK016 [ ] Add structured metadata to AI fallback handoff notes. [CONTEXT_REQUIRED: The body is decided in services/ai_supervisor.go (defaultJEVFallbackHandoffSystemNote) but the note is created in services/ai_turn_persistence.go (createHandoffSystemNote); AITurnLogOutcomeFallbackHandoff must map to catalogue code ai_fallback_handoff rather than reusing jev_handoff.] [ASSET: ./assets/TASK016_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
 - TASK017 [ ] Project safe structured system-note fields without changing the existing metadata contract. [ASSET: ./assets/TASK017_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend]
@@ -119,7 +119,7 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 - TASK002:
     - ACK003 [ ] A persisted users.locale value is available through models.CurrentUser(r) on a fresh authenticated request.
     - ACK004 [ ] Existing authentication and session behavior remains unchanged.
-    - ACK005 [ ] Any required source change is confined to the single identified guard integration file.
+    - ACK005 [ ] Any required source change is confined to the single guard column-selection site identified in TASK002, or no source change is made and that is stated explicitly.
 - TASK003:
     - ACK006 [ ] The migration applies to a database at 000190 and to a fresh database.
     - ACK007 [ ] Invalid locale values fail database constraints, existing tenants default to es, and users may retain null preferences.
@@ -160,23 +160,23 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 - TASK012:
     - ACK034 [ ] New inactivity-abandonment notes contain the matching system_event and safe parameters.
     - ACK035 [ ] Existing note text, control metadata, and publication behavior remain unchanged.
-    - ACK036 [ ] The implementation modifies only the identified producer file.
+    - ACK036 [ ] The implementation modifies only services/automation_inactivity.go, the single identified producer file.
 - TASK013:
     - ACK037 [ ] New human-to-bot reopening notes contain the correct structured event.
     - ACK038 [ ] Existing note text and control-transition semantics remain unchanged.
-    - ACK039 [ ] The implementation modifies only the identified producer file.
+    - ACK039 [ ] The implementation modifies only the two identified reopening producer files, jobs/process_incoming_message.go and handlers/conversations/actions.go.
 - TASK014:
     - ACK040 [ ] New JEV handoff notes expose the correct language-independent event code.
     - ACK041 [ ] Reasons are sanitized and existing note content and metadata remain intact.
-    - ACK042 [ ] The implementation modifies only the identified producer file.
+    - ACK042 [ ] The implementation modifies only the identified handoff producer files, services/ai_supervisor.go and services/ai_turn_persistence.go.
 - TASK015:
     - ACK043 [ ] New media-policy handoff notes contain the correct system_event.
     - ACK044 [ ] Structured parameters contain no disk paths, secrets, or internal identifiers.
-    - ACK045 [ ] Existing note content is preserved and only the identified producer file is modified.
+    - ACK045 [ ] Existing note content is preserved and only the identified handoff producer files, services/ai_preturn.go and services/ai_turn_persistence.go, are modified.
 - TASK016:
     - ACK046 [ ] New AI fallback notes contain the matching structured event.
     - ACK047 [ ] Sensitive diagnostic content does not cross into the new parameters.
-    - ACK048 [ ] Existing transition behavior remains unchanged and only the identified producer file is modified.
+    - ACK048 [ ] Existing transition behavior remains unchanged and only the identified handoff producer files, services/ai_supervisor.go and services/ai_turn_persistence.go, are modified.
 - TASK017:
     - ACK049 [ ] Valid system notes expose the new additive fields with only permitted sanitized parameters.
     - ACK050 [ ] Missing, malformed, or unknown event metadata does not break message projection.
