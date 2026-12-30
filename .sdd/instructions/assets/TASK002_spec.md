@@ -1,6 +1,14 @@
 ## Specification: TASK002
-Inspect the auth.Session[models.User] integration and change an explicit user-column selection, if present, from omitting locale to including locale in its owning source file. If the guard already hydrates all model fields, leave its implementation unchanged; models.CurrentUser(r) must expose the preference on the next authenticated request without a separate locale query.
+Verify — and leave unchanged — that `auth.Session[models.User]` hydrates the persisted `locale`. **Verified against go.laravel.com v0.4.0: it already does.**
 
-Ownership (verified): the guard is registered in `bootstrap/app.go` as `m.Web.Append(auth.Session[models.User]{})` (around line 35), beside the `inertia.Middleware{Share: share}` append. Locate the `go.laravel.com/auth` `Session` implementation to determine whether it builds an explicit column list or selects all fields. If it selects an explicit column set, the single owning source file for the change is that guard's column-selection site; if it selects all fields, no source change is required and the ACK must state that explicitly.
+Hydration path (verified, no `Select` narrowing anywhere on it):
 
-Also note `models.User` currently carries no `db:` tags (unlike `models.Tenant`); confirm the new `Locale *string` field hydrates by column name regardless of that convention. The end-to-end pinning test is INT002 in `handlers/locale/update_test.go` — this task does not close without that test passing.
+1. `bootstrap/app.go:35` — `m.Web.Append(auth.Session[models.User]{})`. The repo registers no custom `ModelUsers` provider, so the default applies.
+2. `auth/guard.go:388` — `guard.load` reads the session user id and calls `g.users.Find(ctx, id)`.
+3. `auth/users.go:73` — `ModelUsers.Find` → `model.Find[U](ctx, id)`.
+4. `model/write.go:27` → `Builder.Find` → `Builder.one` (`model/query.go:658`) → `db.Query.First[T]`.
+5. `db/read.go:223-224` — `if len(q.columns) == 0 { sb.WriteByte('*') }` → the emitted SQL is `select *`.
+
+Consequence: adding `Locale *string` with `db:"locale"` to `models.User` (TASK001) is sufficient; **no guard or session change is required**. `models.User` carries no `db:` tags today, which is fine — the scan maps by column name.
+
+Do not invent a column list, do not add a `ModelUsers` override, and do not add a per-request locale query. The end-to-end pinning test is INT002 in `handlers/locale/update_test.go`; it stands as a regression guard, not as a blocker.

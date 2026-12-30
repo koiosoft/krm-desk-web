@@ -1,3 +1,3 @@
 ## Specification: TASK001
-Add Locale *string to models/user.go, changing the user model from having no locale preference to representing nullable users.locale. Inspect the existing field-mapping convention because this model currently has no db tags; do not assume session hydration automatically includes the new field.
+Add Locale *string to models/user.go, changing the user model from having no locale preference to representing nullable users.locale. Add the tag `db:"locale"`. This model currently has no `db:` tags at all, which is fine — the scan maps by column name. Session hydration is settled (see TASK002): the guard loads the user with `select *`, so no guard change and no per-request locale query are needed.
 Add DefaultLocale string with db:"default_locale" to models/tenant.go, changing the tenant model from having no locale default to exposing tenants.default_locale.

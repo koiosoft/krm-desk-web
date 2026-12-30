@@ -19,7 +19,7 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 
 - TASK001 [ ] Add locale preference fields to the user and tenant models. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, auth-and-authorization]
-- TASK002 [ ] Ensure authenticated sessions hydrate the persisted user locale. [CONTEXT_REQUIRED: The guard is registered in bootstrap/app.go as m.Web.Append(auth.Session[models.User]{}); inspect the go.laravel.com/auth Session implementation to determine whether it uses an explicit column list or selects all fields, and change the single owning column-selection site only if locale is omitted.] [ASSET: ./assets/TASK002_spec.md]
+- TASK002 [ ] Ensure authenticated sessions hydrate the persisted user locale. [CONTEXT_REQUIRED: Verified against go.laravel.com v0.4.0 — guard.load calls ModelUsers.Find then model.Find then db.Query.First, and db/read.go:223-224 emits select * when no columns are set, so the new locale field hydrates with no guard change; add the db:"locale" tag in TASK001 and pin it with the INT002 end-to-end test.] [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, auth-and-authorization, database-and-models]
 - TASK003 [ ] Add and register the additive locale-preferences migration. [ASSET: ./assets/TASK003_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
@@ -119,7 +119,7 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 - TASK002:
     - ACK003 [ ] A persisted users.locale value is available through models.CurrentUser(r) on a fresh authenticated request.
     - ACK004 [ ] Existing authentication and session behavior remains unchanged.
-    - ACK005 [ ] Any required source change is confined to the single guard column-selection site identified in TASK002, or no source change is made and that is stated explicitly.
+    - ACK005 [ ] No guard or session change is made, because the verified select * path already hydrates the new locale field.
 - TASK003:
     - ACK006 [ ] The migration applies to a database at 000190 and to a fresh database.
     - ACK007 [ ] Invalid locale values fail database constraints, existing tenants default to es, and users may retain null preferences.

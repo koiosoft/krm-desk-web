@@ -52,7 +52,8 @@ Beneficia a: agentes humanos del tenant (timeline de `/conversations` traducible
   - El patrón Inertia del repo es `r.Header.Get("X-Inertia") != "" && !r.ExpectsJSON()` → `303 SeeOther` + `inertia.ClearHistory` (visto en `handlers/conversations/control.go:241`, `messages.go:379`, `read_test.go:211`).
   - `config/` registra configuración propia vía `appconfig.RegisterAutomation(app)` + `AutomationFrom(ctx)` (`config/automation.go:172,187`) y `RegisterMedia` + `MediaFrom` (`config/media.go:292,308`). `APP_LOCALE` **debe** seguir ese mismo patrón.
   - Precedente de auditoría unificada: `handlers/conversations/messages.go:518-525` (`StoreMessage`) ya condiciona `ai_paused_at` y `ai_pause_reason`.
-- **Riesgo abierto (verificación obligatoria en implementación):** `models/user.go` **no** tiene tags `db:` (a diferencia de `models/tenant.go`) y hoy no tiene `Locale`. Queda por confirmar si `auth.Session[models.User]` hace `SELECT *` o columnas explícitas. Es el **Bloque 0** bloqueante y está pinneado con test E2E (ver §7.4 y §8).
+- **Guard hydration — VERIFICADO (go.laravel.com v0.4.0):** `auth.Session[models.User]` (registrado en `bootstrap/app.go:35`, sin `ModelUsers` custom en el repo) carga el usuario vía `guard.load` → `users.Find` → `auth.ModelUsers.Find` → `model.Find[U]` → `Builder.Find` → `Builder.one` → `db.Query.First[T]`. Ese camino **no fija `Select`**: en `db/read.go:223-224`, `if len(q.columns) == 0 { sb.WriteByte('*') }` emite `select *`. Como `users` no tiene columnas generadas/ocultas y `models.User` no declara tags `db:`, el nuevo `Locale *string` con tag `db:"locale"` se hidrata por nombre en el siguiente request autenticado. **No se requiere cambio en el guard.** El test E2E (§7.4) queda como pinna de regresión, no como bloqueo.
+- **Merge de `inertia.Props` — VERIFICADO (go.laravel.com v0.4.0):** `inertia/resolve.go:136-137` hace `all := maps.Clone(shared); maps.Copy(all, props)` → `maps.Copy` sobrescribe ante colisión de clave. La doc del propio `Middleware.Share` (`inertia/inertia.go:52-55`) y `docs/inertia.md:426,484` lo confirman: "A page's own prop replaces a shared prop of the same name". Por tanto el `locale` de página (3 niveles) **sobrescribe** el de `share()` (2 niveles) sin necesidad de merge especial ni de `inertia.DeepMerge`.
 - **Dependencias externas:** ninguna. Tests 100% offline; prohibido `FlushDB` en Redis DB 0.
 - **`FOLLOW_UP.md`:** confirmado vacío (0 ítems abiertos). Nada que incorporar.
 
@@ -242,7 +243,7 @@ flowchart LR
 | # | Decisión | Estado |
 |---|---|---|
 | D1 | `share(r)` resuelve **2 niveles** (`user.locale → APP_LOCALE`) y expone `supported_locales`. Las páginas con tenant sobreescriben `locale` con la **precedencia de 3 niveles** ya dentro de `WithTenantTx` (0 queries extra, 0 lectura de `tenants` fuera de RLS). Handlers obligados: `/dashboard`, `/inboxes`, `/conversations`, `/conversations/{uuid}`. | **Cerrada** |
-| D2 | `models.User` gana `Locale *string`; verificación explícita en implementación de si el guard hidrata la columna (test E2E `POST /locale → siguiente request`). Bloque 0 bloqueante. | **Riesgo abierto, con test pinna** |
+| D2 | `models.User` gana `Locale *string` con tag `db:"locale"`. El guard `auth.Session[models.User]` emite `select *` (verificado en `db/read.go:223-224`), por lo que **no requiere cambio**; el test E2E actúa como pinna de regresión. | **Cerrada (verificada)** |
 | D3 | `MessageProp.ChannelMetadata` **no se toca**; `system_event`/`system_params` son campos nuevos con whitelist explícita (`agent_name`, `reason`). | Cerrada |
 | D4 | `TakeControl` emite **solo** `human_takeover`; `POST /assign` emite **solo** `agent_assigned`. Una acción = una nota = un código. | Cerrada |
 | D5 | **Regla unificada de auditoría de pausa IA**: `ai_paused_at` y `ai_pause_reason` son condicionales en `TakeControl` y `Assign` (idéntico a `StoreMessage`). Escribir `&now` / `'human_takeover'` solo si vacíos/nulos. | Cerrada |
@@ -638,7 +639,7 @@ func chunkTitleFallback(chunkIndex int) string {
 - [ ] `git diff --name-only -- resources/js/` confirma **0 cambios en archivos de producción** bajo `resources/js/**` (solo `*.test.ts(x)`).
 - [ ] `run_ui: true` en el frontmatter de `.sdd/plans/FEATURE.md`; pruebas UI ejecutadas **únicamente** en `npx vitest run` (`jsdom`).
 - [ ] Test vitest: `Conversations/Index.tsx` e `Inboxes/Index.tsx` renderizan limpiamente con los props aditivos (`locale`, `supported_locales`, `inboxes[].open_count`, `ai_turn_traces[].retrieved_chunks[].item_title`, `messages[].system_event`, `messages[].system_params`), sin errores de consola, **sin `any`**.
-- [ ] Test E2E `POST /locale → siguiente request autenticado` confirma que `models.CurrentUser(r)` hidrata `Locale` (riesgo abierto D2 / Bloque 0).
+- [ ] Test E2E `POST /locale → siguiente request autenticado` confirma que `models.CurrentUser(r)` hidrata `Locale` (pinna de regresión de D2, ya verificado en `db/read.go:223-224`).
 
 ### 7.5. Suites completas
 
@@ -659,7 +660,7 @@ func chunkTitleFallback(chunkIndex int) string {
 
 Propuesta de slicing (no checklist fija):
 
-1. **Bloque 0 — Riesgo abierto D2 (FIRST, bloqueante).** Verificar si `auth.Session[models.User]` hidrata `Locale` (`SELECT *` vs columnas explícitas; `models.User` no tiene tags `db:` hoy). Si selecciona columnas explícitas, ajustar `models.User` / guard antes de todo lo demás. Escribir el test E2E `POST /locale → siguiente request` que lo pinna. **Bloquea el resto de localization.**
+1. **Bloque 0 — D2 ya verificado, sin bloqueo.** `auth.Session[models.User]` no fija `Select` y `db/read.go:223-224` emite `select *`: el `Locale` nuevo se hidrata sin tocar el guard. Solo queda añadir el tag `db:"locale"` en TASK001 y el test E2E `POST /locale → siguiente request` como pinna de regresión.
 2. **Bloque 1 — Migración `000200` + `models/locale.go` + `config/locale.go` (`RegisterLocale`/`LocaleFrom`) + `APP_LOCALE` en `.env.example` y `bootstrap/app.go`.** Independiente de lo demás. Registro en `database/migrations/migrations.go`.
 3. **Bloque 2 — `POST /locale` + shared `PageProps` (2 niveles) + override 3 niveles en los 4 handlers con tenant.** Depende de Bloque 0 y 1. Handlers obligatorios: `/dashboard`, `/inboxes`, `/conversations`, `/conversations/{uuid}`. Login/Welcome heredan.
 4. **Bloque 3 — `system_event` en notas internas.** Independiente de locales. Orden: (a) `models` catálogo cerrado + whitelist, (b) threading por `createControlSystemNote` y sus 3 hermanas **agregando** `system_event`/`system_params` sin tocar `control_event`, (c) proyección `MessageProp` + whitelist, (d) todos los tests de notas existentes deben seguir verdes (`body` + `control_event` intactos).
@@ -679,4 +680,4 @@ Propuesta de slicing (no checklist fija):
 - **`open_count`:** mapear sobre los `inbox_id` **ya cargados** (`loadInboxes` trae solo activos `deleted_at IS NULL`). `WhereIn` sobre esos IDs basta.
 - **Cero cambios en `ws/`:** los 4 builders ya existen.
 - **`models/locale.go` normalization:** `NormalizeLocale("")` → `("", false)`; el fallback `'es'` cae en `ResolveLocale`, no en el validador de `POST /locale`.
-- **Orden de merge Inertia:** el `locale` de página (3 niveles) debe sobreescribir el de `share()` (2 niveles) — confirmar el comportamiento de merge de `inertia.Props` en `go.laravel.com v0.4.0` antes de asumir el override.
+- **Merge Inertia — VERIFICADO:** `inertia/resolve.go:136-137` (`maps.Clone(shared)` + `maps.Copy(all, props)`) sobrescribe la clave compartida con la de página; `inertia/inertia.go:52-55` y `docs/inertia.md:426,484` lo documentan ("A page's own prop replaces a shared prop of the same name"). El `locale` de página (3 niveles) sobreescribe el de `share()` (2 niveles) sin merge especial.
