@@ -68,7 +68,7 @@ Ola 1 builds the **foundations** that the modular redesign of `/conversations` (
 - **Assumption (ratified):** `AgentAvailability` is **not** wired into `AvailabilityUpdatedEvent.availability` or `Membership.availability` in this wave; they stay `string` so `Dashboard.tsx` L23–L28 and `Index.tsx` L432–L442 keep compiling untouched.
 - **Assumption (ratified):** the 6 new `ConversationFilters` fields are optional; `ConversationsPageProps.filters` therefore stays backward-compatible with every existing fixture.
 - **Assumption (ratified):** `--emerald-dot` and `--unread-badge` are Layer-2 **fixed** operational tokens; they are never derived from the tenant's `--primary`.
-- **Assumption (to validate before execution):** the 24 `.dark` values proposed in §2 are an unratified proposal — they must be approved (or replaced) before `app.css` is written.
+- **Assumption (ratified):** the 24 `.dark` values in §2.1 are **approved** (2026-12-30, reviewer sign-off). They are no longer a proposal and `app.css` may be written against them as-is — no further approval gate.
 - **Dependency:** `.sdd/core/specs/FRONTEND_UI.md` is updated inside this same wave (§6) — the token doctrine is what makes the naming decision normative rather than a code comment.
 - **Dependency:** `lucide-react` and `class-variance-authority` are already installed; the 9 primitives consume both exactly like the existing 7.
 - **Dependency:** `vitest.config.ts` aliases `@` → `resources/js` and includes `resources/js/**/*.test.{ts,tsx}`; new test files need no config change.
@@ -82,7 +82,7 @@ No database surface is touched (0 migrations, 0 Go). "Data model" here is the **
 
 Block placement: 24 declarations appended at the end of the existing `:root { … }` block; 24 at the end of the existing `.dark { … }` block; 24 `--color-*` mappings appended inside the existing `@theme inline { … }` block. No existing declaration is reordered, renamed, or removed.
 
-| Token (`:root`) | `:root` value (design system) | `.dark` value **(proposed, needs approval)** | `@theme inline` mapping | Used by (later waves) |
+| Token (`:root`) | `:root` value (design system) | `.dark` value **(approved)** | `@theme inline` mapping | Used by (later waves) |
 |---|---|---|---|---|
 | `--surface` | `#FFFFFF` | `#141414` | `--color-surface: var(--surface)` | workspace surfaces |
 | `--border-strong` | `#CBD5E1` | `#3F3F46` | `--color-border-strong` | active row / focused divider |
@@ -97,9 +97,9 @@ Block placement: 24 declarations appended at the end of the existing `:root { �
 | `--expired-container` | `#FEF2F2` | `#450A0A` | `--color-expired-container` | `24h expired` bg |
 | `--on-expired-container` | `#B91C1C` | `#FCA5A5` | `--color-on-expired-container` | expired text |
 | `--expired-border` | `#FECACA` | `#7F1D1D` | `--color-expired-border` | expired border |
-| `--note-container` | `#FEFCE8` | `#422006` | `--color-note-container` | internal note / JEV handoff |
+| `--note-container` | `#FEFCE8` | `#3F2E00` | `--color-note-container` | internal note / JEV handoff (distinct from `--warning-container` in dark) |
 | `--on-note-container` | `#854D0E` | `#FDE68A` | `--color-on-note-container` | note text |
-| `--note-border` | `#FEF08A` | `#713F12` | `--color-note-border` | note border |
+| `--note-border` | `#FEF08A` | `#854D0E` | `--color-note-border` | note border (reads against `#3F2E00`) |
 | `--unread-badge` | `#2563EB` | `#2563EB` | `--color-unread-badge` | unread counter bg (Layer-2 fixed) |
 | `--on-unread-badge` | `#FFFFFF` | `#FFFFFF` | `--color-on-unread-badge` | unread counter text |
 | `--emerald-dot` | `#10B981` | `#10B981` | `--color-emerald-dot` | online / Reverb connected dot (Layer-2 fixed) |
@@ -289,6 +289,7 @@ flowchart LR
 | D15 | `AITurnTrace` is typed with all **13** fields from `handlers/conversations/ai_turn_traces.go :: AITurnTraceProp`, not the 4 the contract doc implies | `docs/architecture/contracts/inertia-and-http.md` names only `retrieved_chunks` and never enumerates the trace fields; the Go struct is the only authoritative source. Typing 4 of 13 would force reopening `types/conversation.ts` in Ola 4 when the `(i)` panel renders `jev_verdict`, `retrieval_mode`, `total_tokens`, `total_latency_ms`, `agent_name`. |
 | D16 | `updateUserLocale` hardens against `response.redirected` and a non-JSON `content-type`, not just `!response.ok` | An expired session can answer `200` with an HTML login page; `!response.ok` is false there and `response.json()` would throw a raw `SyntaxError` instead of the typed `LocaleUpdateError`. |
 | D17 | `updatePresenceAvailability` wraps its `fetch` in `try/catch` with an optional `onError`, matching `postPresenceJson` | Without it a network failure or an invalid JSON body rejects the promise, contradicting the documented convention of resolving to `null` and reporting through a callback. |
+| D18 | The 24 `.dark` values in §2.1 are **approved** and are the contract for `app.css`; `--note-container` is `#3F2E00` (not `#422006`) and `--note-border` is `#854D0E`, so the note pill stays distinguishable from the warning pill in dark mode | Reviewer sign-off 2026-12-30. Without the deviation, `--note-container` and `--warning-container` would share `#422006` and the two states would differ only by border. |
 
 ### Code patterns to follow
 
@@ -549,6 +550,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 
 **B1 — Tokens**
 - [ ] `resources/css/app.css` declares all **24** Layer-2 tokens in `:root` with the design-system hexes **and** a `.dark` variant for each, and maps each as a `--color-*` entry inside the existing `@theme inline` block.
+- [ ] The `.dark` block matches the approved values in §2.1 verbatim — including the two deviations recorded in D18: `--note-container: #3F2E00` and `--note-border: #854D0E`.
 - [ ] `git diff resources/css/app.css` shows **zero** modified or removed lines inside the existing `:root` / `.dark` / `@theme inline` declarations; the only changes are additions.
 - [ ] `grep -n -- '--primary\|--primary-foreground\|--accent' resources/css/app.css` finds those three names only in their pre-existing Layer-1 declarations — no Layer-2 token name collides.
 - [ ] `--emerald-dot` and `--unread-badge` hold the same value in `:root` and `.dark` (Layer-2 fixed, per §2.1).
@@ -576,7 +578,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 - [ ] `systemEvent.*` covers the **8 exact** backend codes; each has an `es` and an `en` string; the whitelist is exactly `agent_name` and `reason`.
 - [ ] `formatSystemEvent` returns `fallbackBody` verbatim for a `null`, empty, or unrecognized code, interpolates `agent_name`/`reason` for a recognized code, and never returns a raw `systemEvent.*` key.
 - [ ] `resolveLocale` returns `'es'` for `null`, `undefined`, `''`, `'fr'`, `'ES'` (case-insensitive accept), and never reads `navigator`, `localStorage`, or `document` (asserted by a test that stubs `navigator.language = 'en-US'` and still resolves `'es'`).
-- [ ] `updateUserLocale` issues exactly one `POST /locale` with `Accept: application/json`, `Content-Type: application/json`, `credentials: 'same-origin'`, and CSRFF headers — asserted by a spy on `fetch` — and throws `LocaleUpdateError` when `!response.ok`, when `response.redirected` is true (an expired session returning an HTML login page with `200`), or when `content-type` is not `application/json`.
+- [ ] `updateUserLocale` issues exactly one `POST /locale` with `Accept: application/json`, `Content-Type: application/json`, `credentials: 'same-origin'`, and CSRF headers — asserted by a spy on `fetch` — and throws `LocaleUpdateError` when `!response.ok`, when `response.redirected` is true (an expired session returning an HTML login page with `200`), or when `content-type` is not `application/json`.
 - [ ] `updateUserLocale` performs **zero** `fetch` calls when `isBrowser()` is false (SSR guard asserted).
 - [ ] No production component under `resources/js/pages/` or `resources/js/layouts/` or `resources/js/components/` imports `@/i18n`.
 
@@ -604,7 +606,7 @@ Theme tokens are normative in exactly two layers, and the layers MUST NOT be mer
 
 > A proposed sequence, not a fixed checklist. The ordering exists because each step removes a dependency from the next.
 
-1. **CSS tokens → `FRONTEND_UI.md`.** Tokens first because the primitives and the future screens reference the utilities, and the spec text is what makes the naming decision normative. The 24 `.dark` values in §2.1 need sign-off before this step starts. Gate: `vp check` + `vp build` still exit `0` on a file whose only change is additive CSS.
+1. **CSS tokens → `FRONTEND_UI.md`.** Tokens first because the primitives and the future screens reference the utilities, and the spec text is what makes the naming decision normative. The 24 `.dark` values in §2.1 are already approved, so this step has no external gate. Gate: `vp check` + `vp build` still exit `0` on a file whose only change is additive CSS.
 2. **Types.** Land the contract delta **before** any code consumes it. Nothing in this wave imports the new types yet, so this is the cheapest place to absorb a naming error. Gate: `npm run types:check` — this alone proves the delta is additive, because the protected files compile untouched.
 3. **Primitives.** Nine files, one pass. `sheet.tsx`, `select.tsx`, and `dialog.tsx` are the only ones with real logic; `separator.tsx`, `textarea.tsx`, and `checkbox.tsx` are thin. Gate: `npm run check` with `denyWarnings: true` — the strictest signal in the repo, and it is unforgiving.
 4. **i18n.** Dictionary keys before wiring, `es.ts` then `en.ts` then `index.ts`. The parity guarantee is a compile error, so it is verified by `types:check`, not by reading. Gate: `npm run types:check` + the new `i18n.test.ts`.
