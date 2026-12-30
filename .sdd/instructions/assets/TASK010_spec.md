@@ -1,3 +1,4 @@
 ## Specification: TASK010
-Add CloseAbandonedConversationsJob, RecoverStuckOutboundMessagesJob, and ReconcileMissedAITurnsJob to var All = []any{...} in jobs/jobs.go without removing existing registrations.
-Add schedule registrations in commands/schedule.go using EveryTenMinutes() for CloseAbandonedConversationsJob and EveryMinute() for both RecoverStuckOutboundMessagesJob and ReconcileMissedAITurnsJob; follow go.laravel.com v0.4.0 scheduling conventions.
+Create models/system_event.go with constants and SanitizeSystemEventCode validation for exactly inactivity_abandoned, reopen_human_to_bot, human_takeover, return_to_ai, agent_assigned, jev_handoff, media_policy_handoff, and ai_fallback_handoff.
+Add reusable system-parameter sanitization in models/system_event.go that permits only agent_name and reason, trims values, caps each value at 200 runes, and applies trace/error-style sensitive-text sanitization to reason.
+Provide additive metadata construction in models/system_event.go so system_event and sanitized system_params are merged into existing metadata without replacing body, control_event, or ai_pause_reason; exclude identifiers, encrypted values, webhook secrets, disk paths, and other sensitive data from the new parameters.

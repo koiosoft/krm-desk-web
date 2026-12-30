@@ -1,0 +1,5 @@
+## Specification: TASK018
+Add ItemTitle string with json:"item_title" to AITurnTraceChunkProp in handlers/conversations/ai_turn_traces.go, changing the HTTP projection from chunks without titles to chunks with resolved or fallback titles.
+Implement title enrichment in handlers/conversations/ai_turn_traces.go using deduplicated nonempty item_uuid values, a defensive lookup cap within 500–1000 unique values across all traces, and one grouped knowledge_items query under the existing tenant transaction and RLS; stop collection globally at the cap.
+Sanitize resolved knowledge-item titles to 160 runes in handlers/conversations/ai_turn_traces.go and fall back to fmt.Sprintf("Snippet #%d", chunk.ChunkIndex+1), or "Snippet" when ChunkIndex < 0, for missing or unusable titles.
+Wire title enrichment into handlers/conversations/index.go without enriching stored ai_turn_logs.retrieved_chunks; the existing db.JSON[[]AITurnTraceChunkProp] persistence must not gain resolved titles.

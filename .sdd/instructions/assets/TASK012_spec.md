@@ -1,5 +1,3 @@
 ## Specification: TASK012
-Add mark-read handling in handlers/conversations/read.go using WithTenantTx: change unread_count > 0 to unread_count = 0 and updated_at = date.Now(ctx), leave an already-read conversation unchanged, and return RLS-safe 404 when absent.
-Return {"uuid": ..., "unread_count": 0} from handlers/conversations/read.go when r.ExpectsJSON(); otherwise use the Inertia redirect convention established by UpdateStatus.
-Publish .conversation.updated through ws.Broadcaster after commit in handlers/conversations/read.go only when unread_count changed from positive to zero, with UpdatedFields exactly ["unread_count"].
-Add POST /conversations/{uuid}/take-control, POST /conversations/{uuid}/return-to-ai, and POST /conversations/{uuid}/read in routes/web.go under both auth.Authenticate{} and middleware.TenantContextTx{}.
+In the identified inactivity-abandonment producer file, change new internal system notes from legacy-only metadata to additive system_event="inactivity_abandoned" plus sanitized system_params, preserving the existing body and metadata keys.
+Apply the shared closed-catalogue and agent_name/reason sanitization in that producer file without backfilling historical messages or changing its existing event-publication mechanism.

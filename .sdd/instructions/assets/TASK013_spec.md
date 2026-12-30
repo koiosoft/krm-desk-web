@@ -1,4 +1,3 @@
 ## Specification: TASK013
-Change StoreMessage in its existing defining Go file, whose path must be identified, to reset unread_count = 0 for human outbound messages while leaving internal_note behavior unchanged and preserving existing validation and authorization errors.
-Add takeover handling in that same StoreMessage file when the conversation is AI-assigned, unassigned, or paused without a human assignment: set assigned_agent_id = humanAgent.ID and ai_paused = true, using ai_pause_reason = 'human_takeover' when the reason is unset.
-Publish takeover .conversation.assigned and .conversation.updated events through ws.Broadcaster strictly after commit in that same file; use UpdatedFields exactly ["ai_paused", "ai_paused_at", "ai_pause_reason", "assigned_agent_id", "unread_count", "last_message_at"] and supply the persisted unread_count.
+In the identified reopening producer file, change new internal system notes from legacy-only metadata to additive system_event="reopen_human_to_bot" plus sanitized system_params, preserving the existing body, control_event, ai_pause_reason, and other metadata.
+Use the shared closed-catalogue and parameter sanitizer in that producer file without changing historical notes or the existing transition behavior.

@@ -1,0 +1,5 @@
+## Specification: TASK022
+Replace the unconditional online target in handlers/presence/presence.go::Heartbeat with one effectiveAvailability derived from member.Availability: preserve online and away, and promote offline to online.
+Change availabilityChanged and updates["availability"] in handlers/presence/presence.go to use effectiveAvailability instead of availabilityOnline while preserving existing last_active_at throttling.
+Replace Availability: availabilityOnline with Availability: effectiveAvailability in both SetPresence calls in handlers/presence/presence.go: the availabilityChanged || shouldUpdateLastActive branch and the else-if !touched Redis cache-miss branch.
+Keep heartbeat cache writes and availability events in handlers/presence/presence.go within the existing post-commit mechanism and use date.Now(ctx) for timestamps.

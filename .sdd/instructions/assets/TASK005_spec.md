@@ -1,4 +1,4 @@
 ## Specification: TASK005
-Change SimulateInbound in handlers/conversations/actions.go from leaving unread_count unchanged to unread_count = unread_count + 1 atomically inside its ingest transaction.
-Change updateSimulatedConversationOnInbound in handlers/conversations/actions.go (both the non-WhatsApp branch and the WhatsApp CASE expression) from reopening only abandoned to reopening both abandoned and resolved (CASE WHEN status IN ('abandoned', 'resolved') THEN 'open' ELSE status END), and mirror the same terminal-state Human-to-Bot bounce behavior (clear ai_paused*, assign active inbox.default_ai_agent_id, insert system internal_note, emit post-COMMIT events + DispatchAITurn) matching ProcessIncomingMessageJob and the 5-row B3 decision matrix.
-Change SimulateInbound's event construction in handlers/conversations/actions.go to use the persisted post-COMMIT unread_count for .message.received and .conversation.updated, with all ws.Broadcaster calls occurring after a successful commit.
+Create config/locale.go with RegisterLocale(app *laravel.Registrar) error and LocaleFrom(ctx context.Context) *Locale, following the existing config/automation.go and config/media.go registration and context-resolution patterns instead of direct os.Getenv access.
+Load APP_LOCALE through app.Env() in config/locale.go, replacing absent, empty, or unsupported configuration with es.
+Add APP_LOCALE=es to .env.example as the application locale default.

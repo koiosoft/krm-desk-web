@@ -1,4 +1,4 @@
 ## Specification: TASK003
-Add UnreadCount to the conversation model and safeConversation serialization in models/conversation.go, changing the safe JSON contract to include unread_count without exposing internal BIGINT identifiers or secrets.
-Extend the applicable message-received and conversation-updated payloads in conversation/events.go to include unread_count; require emitters to supply the persisted post-COMMIT value rather than a pre-update snapshot.
-Preserve snake_case and existing additive event compatibility in models/conversation.go and conversation/events.go; do not expose id, agent_id, user_id, default_ai_agent_id, ai_profile_id, encrypted configuration, credentials, raw vectors, private disk paths, or unsanitized last_error.
+Create database/migrations/2024_01_01_000200_add_locale_preferences.go and register it in database/migrations/migrations.go, advancing the migration set from 000190 to 000200.
+Add tenants.default_locale as TEXT NOT NULL DEFAULT 'es' CHECK (default_locale IN ('es','en')) and users.locale as TEXT NULL CHECK (locale IS NULL OR locale IN ('es','en')) in database/migrations/2024_01_01_000200_add_locale_preferences.go.
+Keep database/migrations/2024_01_01_000200_add_locale_preferences.go limited to the locale column additions: create no tables, foreign keys, SECURITY DEFINER functions, RLS changes, or mass UPDATE backfills; retain the existing tenant SELECT policy and leave users without RLS.

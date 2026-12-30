@@ -1,6 +1,3 @@
 ## Specification: TASK008
-Add services/outbound_recovery.go and jobs/recover_stuck_outbound_messages_job.go to enumerate active webhook tenants and process each through WithTenantOnlyTx, selecting outbound messages still processing beyond OUTBOUND_PROCESSING_TIMEOUT_MINUTES using date.Now(ctx).
-Use bounded FOR UPDATE SKIP LOCKED claims in services/outbound_recovery.go; change expired processing messages with attempts < OUTBOUND_MAX_RECOVERY_ATTEMPTS to pending and return their dispatch intents for execution after commit.
-Change expired processing messages with attempts >= OUTBOUND_MAX_RECOVERY_ATTEMPTS to failed in services/outbound_recovery.go and set last_error to the exact constant "delivery failed: processing timeout exceeded"; never copy their previous last_error or pass it through sanitizeDeliveryError.
-Dispatch SendOutgoingMessageJob for recovered pending messages and publish .message.sent for exhausted messages strictly after commit in jobs/recover_stuck_outbound_messages_job.go; propagate errors explicitly and continue processing independent tenants.
-Treat attempts as total SendOutgoingMessageJob claims in services/outbound_recovery.go, not recovery-loop counts; do not alter the existing processing-claim timestamp behavior, which already sets updated_at = date.Now(ctx).
+Add page-level locale to the Dashboard response in handlers/dashboard/dashboard.go, replacing reliance on shared two-level resolution with user.locale → activeTenant.DefaultLocale → APP_LOCALE inside the existing tenant transaction.
+Add page-level locale to the Inboxes/Index response in handlers/inboxes/index.go using the same three-level resolution and the already loaded tenant; introduce no additional locale queries or tenant reads outside RLS.

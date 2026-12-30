@@ -1,4 +1,5 @@
 ## Specification: TASK006
-Change PersistAITurn in its existing defining Go file, whose path must be identified, to reset unread_count to 0 for outcome = 'sent' or 'ask_text' within the AI-turn persistence transaction.
-Change PersistAITurn in that same file to preserve unread_count for 'handoff_human' and 'fallback_handoff', raising a zero value to at least 1 so a human operator is alerted.
-Change PersistAITurn's applicable conversation event construction in that same file to publish the persisted post-COMMIT unread_count through ws.Broadcaster without emitting on rollback.
+Add appconfig.RegisterLocale(app) in bootstrap/app.go beside RegisterMedia and RegisterAutomation, using the same registration error-handling pattern.
+Add locale and supported_locales to share(r) in bootstrap/app.go, changing shared PageProps from having neither field to resolving user.locale → APP_LOCALE and exposing ["es", "en"]. Read application configuration through appconfig.LocaleFrom(ctx).
+Keep bootstrap/app.go shared locale resolution independent of tenant reads and browser state; Login and Welcome must inherit the shared two-level resolution without page-specific changes.
+Confirm the installed go.laravel.com v0.4.0 Inertia merge behavior while wiring bootstrap/app.go so page-level locale overrides shared locale rather than being overwritten.

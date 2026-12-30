@@ -8,177 +8,208 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Complete tenant-isolated inbox automation and recovery, unread tracking, human/AI control endpoints, and additive Inertia/Reverb contracts without production frontend changes.
+Provide SSR-safe backend locale preferences, structured system-note metadata, conversation projection enhancements, manual human-agent assignment, and explicit availability with consistent database and Redis state.
 
 ## Key Artifacts (to focus on)
-- **Files**: database/migrations/2024_01_01_000190_add_conversation_unread_count_and_automation_indexes.go, database/migrations/migrations.go, models/conversation.go, conversation/events.go, config/automation.go, .env.example, jobs/process_incoming_message.go, services/automation_inactivity.go, jobs/close_abandoned_conversations_job.go, services/outbound_recovery.go, jobs/recover_stuck_outbound_messages_job.go, services/ai_turn_reconciler.go, jobs/reconcile_missed_ai_turns_job.go, jobs/jobs.go, commands/schedule.go, handlers/conversations/control.go, handlers/conversations/read.go, handlers/conversations/index.go, handlers/conversations/filters.go, handlers/conversations/ai_turn_traces.go, routes/web.go, ws/recording_broadcaster_test.go, .sdd/inputs/FOLLOW_UP.md, tests/feature/inertia_hardening_regression_test.go, tests/feature/conversation_automation_test.go, tests/feature/conversation_controls_test.go, tests/feature/conversation_filters_test.go, tests/feature/ai_turn_traces_test.go, services/automation_inactivity_test.go, services/outbound_recovery_test.go, services/ai_turn_reconciler_test.go, config/automation_test.go, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Inboxes/Index.additive-contracts.test.tsx
-- **Classes/Interfaces**: LoadAutomation, ProcessIncomingMessageJob, CloseAbandonedConversationsJob, RecoverStuckOutboundMessagesJob, ReconcileMissedAITurnsJob, ConversationProp, conversationRow, safeConversation, AITurnTraceProp, ws.Broadcaster, ws.RecordingBroadcaster
-- **Configuration**: AUTOMATION_ABANDONED_AFTER_HOURS, OUTBOUND_PROCESSING_TIMEOUT_MINUTES, OUTBOUND_MAX_RECOVERY_ATTEMPTS, AI_RECONCILE_WINDOW_MINUTES, AI_RECONCILE_GRACE_SECONDS
+- **Files**: database/migrations/2024_01_01_000200_add_locale_preferences.go, database/migrations/migrations.go, models/user.go, models/tenant.go, models/locale.go, models/system_event.go, config/locale.go, .env.example, bootstrap/app.go, handlers/locale/update.go, handlers/dashboard/dashboard.go, handlers/inboxes/index.go, handlers/conversations/index.go, handlers/conversations/control.go, handlers/conversations/assign.go, handlers/conversations/ai_turn_traces.go, handlers/presence/presence.go, handlers/presence/availability.go, routes/web.go, models/locale_test.go, models/system_event_test.go, config/locale_test.go, handlers/locale/update_test.go, handlers/conversations/control_test.go, handlers/conversations/assign_test.go, handlers/conversations/index_test.go, handlers/conversations/ai_turn_traces_test.go, handlers/presence/presence_test.go, handlers/presence/availability_test.go, resources/js/pages/Conversations/Index.additive-props.test.tsx, resources/js/pages/Inboxes/Index.additive-props.test.tsx
+- **Classes/Interfaces**: models.User, models.Tenant, config.Locale, MessageProp, ConversationInboxProp, AITurnTraceChunkProp, services.AgentCache, services.AgentPresence, ws.Broadcaster, ws.RecordingBroadcaster
+- **Configuration**: APP_LOCALE=es
 
 ## Task List
 
-- TASK001 [ ] Add and register the forward-only unread counter and operational indexes. [ASSET: ./assets/TASK001_spec.md]
-## SKILLS_REQUIRED: [database-and-models, writing-laravel-go-apps]
-- TASK002 [ ] Implement validated automation configuration and environment defaults. [CONTEXT_REQUIRED: Existing configuration bootstrap and LoadAutomation registration convention were not supplied; identify the supported loading mechanism without expanding this task beyond config/automation.go and .env.example.] [ASSET: ./assets/TASK002_spec.md]
+- TASK001 [ ] Add locale preference fields to the user and tenant models. [ASSET: ./assets/TASK001_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, auth-and-authorization]
+- TASK002 [ ] Ensure authenticated sessions hydrate the persisted user locale. [CONTEXT_REQUIRED: The application session-guard configuration or explicit user-column selection path was not supplied; identify the single owning source file and whether any change is necessary.] [ASSET: ./assets/TASK002_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, auth-and-authorization, database-and-models]
+- TASK003 [ ] Add and register the additive locale-preferences migration. [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
+- TASK004 [ ] Implement deterministic locale validation and resolution in models/locale.go. [ASSET: ./assets/TASK004_spec.md]
 ## SKILLS_REQUIRED: [writing-laravel-go-apps]
-- TASK003 [ ] Expose unread counters in safe model serialization and realtime event contracts. [CONTEXT_REQUIRED: The contents of conversation/events.go and current event constructors were not supplied; confirm the event types carrying conversation snapshots.] [ASSET: ./assets/TASK003_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK004 [ ] Implement transactional inbound unread tracking and the coordinated terminal-conversation reopen bounce in jobs/process_incoming_message.go. [ASSET: ./assets/TASK004_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK005 [ ] Apply unread tracking to simulated inbound messages. [CONTEXT_REQUIRED: The source file defining SimulateInbound and its current transaction/event implementation were not supplied.] [ASSET: ./assets/TASK005_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK006 [ ] Implement smart-silence unread transitions during AI turn persistence. [CONTEXT_REQUIRED: The source file defining PersistAITurn and its existing post-commit event path were not supplied.] [ASSET: ./assets/TASK006_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK007 [ ] Implement tenant-isolated inactivity closure and its periodic job. [CONTEXT_REQUIRED: Confirm the existing ListActiveWebhookTenants helper location and the project's bounded-batch convention; no batch-size constant was supplied.] [ASSET: ./assets/TASK007_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK008 [ ] Implement stuck-outbound recovery and its periodic job. [CONTEXT_REQUIRED: Confirm existing outbound dispatch APIs, bounded-batch conventions, and the current total-claim cap implementation; the SendOutgoingMessageJob source was not supplied.] [ASSET: ./assets/TASK008_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK009 [ ] Implement the missed-AI-turn reconciler and its periodic job. [CONTEXT_REQUIRED: Supply DispatchAITurn's existing uniqueness/claim semantics and ai_turn_logs insertion timing. An append-only witness alone does not establish exactly-once dispatch before a queued turn writes its log; resolve how repeated and concurrent scans are deduplicated without adding a table or premature witness.] [ASSET: ./assets/TASK009_spec.md]
-## SKILLS_REQUIRED: [database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK010 [ ] Register the periodic automation and resilience jobs with their required schedules. [ASSET: ./assets/TASK010_spec.md]
-## SKILLS_REQUIRED: [queues-and-workflows, writing-laravel-go-apps]
-- TASK011 [ ] Implement human takeover and return-to-AI handlers in the new handlers/conversations/control.go file. [CONTEXT_REQUIRED: Confirm the existing handler receiver, dependency injection, and system-note helpers before defining the new handlers.] [ASSET: ./assets/TASK011_spec.md]
-## SKILLS_REQUIRED: [auth-and-authorization, database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK012 [ ] Implement idempotent mark-read handling and register the three control routes. [CONTEXT_REQUIRED: Confirm the existing handler receiver and UpdateStatus response conventions.] [ASSET: ./assets/TASK012_spec.md]
-## SKILLS_REQUIRED: [auth-and-authorization, database-and-models, inertia-frontend, queues-and-workflows, writing-laravel-go-apps]
-- TASK013 [ ] Implement automatic human takeover when StoreMessage sends an outbound reply. [CONTEXT_REQUIRED: The source file defining StoreMessage and its current agent-resolution/event logic were not supplied.] [ASSET: ./assets/TASK013_spec.md]
-## SKILLS_REQUIRED: [auth-and-authorization, database-and-models, queues-and-workflows, writing-laravel-go-apps]
-- TASK014 [ ] Implement combined inbox filter parsing and shared query predicates in a new handlers/conversations/filters.go file. [CONTEXT_REQUIRED: Confirm current query-builder signatures and agent-join behavior, especially exclusion of inactive or deleted human agents.] [ASSET: ./assets/TASK014_spec.md]
-## SKILLS_REQUIRED: [validation-and-input, database-and-models, writing-laravel-go-apps]
-- TASK015 [ ] Wire additive conversation props, shared filters, and aggregate counts into handlers/conversations/index.go. [ASSET: ./assets/TASK015_spec.md]
-## SKILLS_REQUIRED: [database-and-models, inertia-frontend, writing-laravel-go-apps]
-- TASK016 [ ] Implement sanitized AI trace projection and attach it only to conversation detail responses. [ASSET: ./assets/TASK016_spec.md]
-## SKILLS_REQUIRED: [database-and-models, inertia-frontend, writing-laravel-go-apps]
+- TASK005 [ ] Introduce registered application locale configuration and its environment default. [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK006 [ ] Register locale configuration and expose SSR-safe shared Inertia locale props. [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, auth-and-authorization]
+- TASK007 [ ] Implement the authenticated locale preference update handler. [ASSET: ./assets/TASK007_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, validation-and-input, auth-and-authorization, database-and-models, inertia-frontend]
+- TASK008 [ ] Add tenant-aware locale overrides to Dashboard and Inboxes page responses. [ASSET: ./assets/TASK008_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, database-and-models]
+- TASK009 [ ] Add tenant-aware locale resolution to conversation list and detail responses. [ASSET: ./assets/TASK009_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend, database-and-models]
+- TASK010 [ ] Implement the closed system-event catalogue and safe metadata construction. [ASSET: ./assets/TASK010_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps]
+- TASK011 [ ] Update human takeover and return-to-AI notes while preserving pause audit history. [ASSET: ./assets/TASK011_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK012 [ ] Add structured metadata to inactivity-abandonment notes. [CONTEXT_REQUIRED: The source path owning inactivity_abandoned system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK012_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK013 [ ] Add structured metadata to human-to-bot reopening notes. [CONTEXT_REQUIRED: The source path owning reopen_human_to_bot system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK013_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK014 [ ] Add structured metadata to JEV handoff notes. [CONTEXT_REQUIRED: The source path owning jev_handoff system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK014_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK015 [ ] Add structured metadata to media-policy handoff notes. [CONTEXT_REQUIRED: The source path owning media_policy_handoff system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK015_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK016 [ ] Add structured metadata to AI fallback handoff notes. [CONTEXT_REQUIRED: The source path owning ai_fallback_handoff system-note creation was not supplied; identify its single owning producer file.] [ASSET: ./assets/TASK016_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK017 [ ] Project safe structured system-note fields without changing the existing metadata contract. [ASSET: ./assets/TASK017_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, inertia-frontend]
+- TASK018 [ ] Enrich retrieved trace chunks with tenant-isolated knowledge-item titles. [ASSET: ./assets/TASK018_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
+- TASK019 [ ] Add always-present open conversation counts to projected inboxes. [ASSET: ./assets/TASK019_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models]
+- TASK020 [ ] Implement manual assignment to an active human agent using existing control-transition helpers. [ASSET: ./assets/TASK020_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, auth-and-authorization, validation-and-input, database-and-models, queues-and-workflows, inertia-frontend]
+- TASK021 [ ] Implement explicit availability updates with post-commit cache synchronization. [ASSET: ./assets/TASK021_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, auth-and-authorization, validation-and-input, database-and-models, queues-and-workflows]
+- TASK022 [ ] Preserve away status in every heartbeat database and cache update path. [ASSET: ./assets/TASK022_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, database-and-models, queues-and-workflows]
+- TASK023 [ ] Register the new locale, assignment, and availability routes with their required middleware. [ASSET: ./assets/TASK023_spec.md]
+## SKILLS_REQUIRED: [writing-laravel-go-apps, auth-and-authorization]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] Add config/automation_test.go coverage for all five defaults, valid overrides, malformed values, zero and negative values, and the minimum recovery-attempt cap.
-- UNIT002 [ ] Add services/automation_inactivity_test.go coverage for deterministic cutoff calculation using date.Now(ctx), null last_message_at fallback, and immunity to unrelated recent updated_at changes.
-- UNIT003 [ ] Add services/outbound_recovery_test.go coverage for below-cap recovery versus at-cap failure and the exact fixed error literal; verify original last_error content is never reused.
-- UNIT004 [ ] Add services/ai_turn_reconciler_test.go coverage for reconciliation window/grace boundaries, all witnessed outcomes, attachment-policy exclusions, and any existing dispatch deduplication adapter identified during context resolution.
-- UNIT005 [ ] Add handlers/conversations/filters_test.go coverage for list/CSV inbox parsing, supported-channel validation, combined predicates, AI-control precedence, literal percent/underscore escaping, and deterministic four-hour window boundaries.
-- UNIT006 [ ] Add handlers/conversations/ai_turn_traces_test.go coverage for public-field projection and sanitization of reasons, retrieval sources, internal identifiers, private paths, vectors, and secret-bearing values.
-- UNIT007 [ ] Extend the existing model and event serialization tests, locating their paths from the repository, to verify safeConversation unread_count, snake_case compatibility, persisted-count payload construction, and exclusion of prohibited identifiers and secrets.
-- UNIT008 [ ] Update TestRecordingBroadcasterSnapshotIsolation in ws/recording_broadcaster_test.go to mutate nested updated_fields using []any after JSON round-trip and assert that recorded snapshots and subsequent snapshots remain deeply isolated.
-- UNIT009 [ ] Add jobs/automation_registration_test.go coverage for registry membership and the ten-minute inactivity versus one-minute recovery/reconciliation schedules using the framework's established inspection facilities.
+- UNIT001 [ ] In models/locale_test.go, verify supported locale ordering, trim/lowercase normalization, rejection of empty and unsupported inputs, nil preferences, and every user-to-tenant-to-application fallback combination.
+- UNIT002 [ ] In config/locale_test.go, verify registrar/context configuration resolution and safe es fallback for absent, empty, and unsupported APP_LOCALE values without direct environment reads.
+- UNIT003 [ ] In models/system_event_test.go, verify the exact eight-code catalogue, rejection of unknown codes, additive metadata merging, agent_name/reason whitelisting, Unicode-aware 200-rune limits, and removal of sensitive reason content.
+- UNIT004 [ ] In handlers/conversations/index_test.go, verify system-note projection for valid, missing, unknown, and malformed metadata; reject nonstring or forbidden parameters, preserve the existing ChannelMetadata contract, and omit new fields for historical notes.
+- UNIT005 [ ] In handlers/conversations/index_test.go, verify inbox projection serializes open_count even when zero and maps grouped results to the correct existing inboxes.
+- UNIT006 [ ] In handlers/conversations/ai_turn_traces_test.go, verify UUID deduplication, the defensive cap across multiple traces, empty-input query avoidance, 160-rune title sanitization, and exact Snippet #<n> or Snippet fallbacks.
+- UNIT007 [ ] In handlers/conversations/control_test.go, replace the previous overwrite expectations around the existing frozen timestamp, human_takeover reason, updated fields, and preseeded audit fixture with conditional preservation expectations; retain ReturnToAI clearing assertions.
+- UNIT008 [ ] In handlers/conversations/assign_test.go, verify agent UUID validation, conditional pause-audit initialization, preservation of existing root causes, unread reset, the single agent_assigned note, and the exact control-transition updatedFields contract.
+- UNIT009 [ ] In handlers/presence/presence_test.go, verify effective availability preserves online and away and promotes offline to online in both database update planning and cache-write branches.
+- UNIT010 [ ] In handlers/presence/availability_test.go and handlers/locale/update_test.go, verify canonical input validation, sanitized errors, handler method handling where specified, and absence of mutation for invalid input.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] Verify migration application from the preceding schema and from a fresh database, including unread default/check constraints, all three index predicates, 19 tenant-scoped tables with ENABLE and FORCE RLS, unchanged composite tenant foreign keys, zero SECURITY DEFINER functions, and least-privilege krm_app behavior.
-- INT002 [ ] Add tests/feature/conversation_automation_test.go coverage for real inbound ingestion and SimulateInbound increments, AI sent/ask_text resets, positive and zero-count handoffs, human action resets, transaction rollback, and committed unread_count values in .message.received and .conversation.updated.
-- INT003 [ ] In tests/feature/conversation_automation_test.go, use client.TravelTo(t) to exercise inactivity closure, null last_message_at, recent updated_at, tenant isolation, active-tenant enumeration, atomic system notes, post-commit events with UpdatedFields ["status"], and continued processing after an independent tenant fails.
-- INT004 [ ] In tests/feature/conversation_automation_test.go, cover abandoned and resolved reopen cases for both pause states plus all three protected open-state cases; assert same UUID, no new conversation, most-recent-match precedence, external-thread fallback, a window at least 24 hours ahead, default-AI eligibility, system notes, exact bounce UpdatedFields, and post-commit AI dispatch.
-- INT005 [ ] Add services/outbound_recovery_concurrency_test.go using a real disposable migrated database following the existing pool_concurrency_test.go pattern, not RefreshDatabase or synchronous queue behavior; race recovery workers and verify SKIP LOCKED prevents duplicate claims and dispatches.
-- INT006 [ ] Exercise E6 with recent processing messages, stale processing messages below/at/above the total claim cap, non-outbound messages, transaction rollback, post-commit dispatch failures, exact failed error text, safe .message.sent payloads, and isolation across active tenants. Record the verified E6 resolution in .sdd/inputs/FOLLOW_UP.md as a release follow-up, not a source implementation task.
-- INT007 [ ] Add services/automation_inactivity_concurrency_test.go against a disposable migrated database to verify bounded SKIP LOCKED workers cannot duplicate closure notes or events and that all broadcasts observe committed state.
-- INT008 [ ] Add services/ai_turn_reconciler_integration_test.go with real tenant RLS and controllable asynchronous dispatch: an eligible orphan dispatches once, repeated and concurrent scans do not redispatch even before worker completion, and successful execution appends the ai_turn_logs witness. Block acceptance until the existing dispatch uniqueness semantics support this contract without an added table.
-- INT009 [ ] In services/ai_turn_reconciler_integration_test.go, verify no reconciliation before the 120-second grace, outside the 15-minute window, for any existing witness including error/skipped_preturn/discarded_race, or for pending analyze_with_ai attachments; verify rollback causes no dispatch and post-commit dispatch failures are observable.
-- INT010 [ ] Add tests/feature/conversation_controls_test.go for authentication, tenant isolation, sanitized 403 without an active human agent, take-control persistence, return-to-AI sanitized 422 conditions, missing-conversation 404, atomic notes, exact UpdatedFields, and no events on rollback.
-- INT011 [ ] In tests/feature/conversation_controls_test.go, verify mark-read JSON and Inertia redirect responses, positive-to-zero publication, already-zero timestamp/event idempotence, and StoreMessage automatic takeover for AI, unassigned, and paused non-human assignments without changing internal-note behavior or existing validation failures.
-- INT012 [ ] Add tests/feature/conversation_filters_test.go for combined inbox/channel/tab/AI/window/category/search filters, inactive or deleted human-agent handoffs in unassigned, current-user mine scoping, no message-body search, tab-independent counts from one aggregate query, filtered_total = pagination.total, and Index/Show parity.
-- INT013 [ ] Add tests/feature/ai_turn_traces_test.go with real trigger and response messages, missing joins, more than 50 turns, and malicious/private trace content; assert joined public UUIDs, bounded ordering, allowlisted sanitized fields, tenant isolation, and ai_turn_traces presence on Show only.
-- INT014 [ ] Audit production Go code outside ws/ while excluding *_test.go and require zero direct ws.Publish calls; preserve excluded calls in tests/feature/inertia_hardening_regression_test.go. If a production violation exists, identify its exact source path before assigning a bounded implementation correction.
-- INT015 [ ] Run the required backend gates: go build ./..., go vet ./..., make test, env -i PATH HOME DATABASE_URL=$DB_TEST_URL go test -count=1 ./..., and DATABASE_URL=$DB_TEST_URL go test -race ./ws/... ./services/... ./jobs/... ./handlers/...; require every command to exit successfully.
+- INT001 [ ] Apply migration 000200 using make migrate against both a fresh database and a database at 000190; verify locale defaults and CHECK constraints, 19 tenant-scoped tables with ENABLE and FORCE RLS, 28 existing composite foreign keys, no improper simple foreign keys, and no SECURITY DEFINER functions.
+- INT002 [ ] In handlers/locale/update_test.go, use a real authenticated session to POST /locale and make a fresh authenticated request; assert models.CurrentUser(r).Locale and returned PageProps reflect the persisted preference, covering the unresolved session hydration risk.
+- INT003 [ ] In handlers/locale/update_test.go, cover JSON and form requests, valid normalized es/en values, invalid or empty input without mutation, non-POST handler rejection, authentication enforcement, and successful updates without active tenant membership.
+- INT004 [ ] In handlers/locale/update_test.go, verify JSON/XHR returns 200 with locale while X-Inertia without ExpectsJSON returns a back redirect with 303 SeeOther and inertia.ClearHistory; assert no tenant event publication.
+- INT005 [ ] Exercise Dashboard, Inboxes/Index, and both conversation routes with conflicting user, tenant, and application preferences; verify three-level precedence overrides shared props without extra locale queries. Exercise Login and Welcome to verify two-level shared resolution.
+- INT006 [ ] Exercise every system-note producer and assert all eight event codes are persisted with sanitized parameters while existing bodies, control_event, and ai_pause_reason metadata remain intact. Include historical notes without structured metadata and retain existing messaging sensitive-key regression coverage.
+- INT007 [ ] In handlers/conversations/ai_turn_traces_test.go, use isolated KOIOSOFT and DEMO Tenant data to verify one grouped title lookup under RLS, deterministic fallback for deleted or inaccessible items, the global lookup cap, and unchanged persisted retrieved_chunks JSON.
+- INT008 [ ] In handlers/conversations/index_test.go, verify open_count across active inboxes with open and non-open conversations, explicit zero counts, deleted inbox exclusion, tenant isolation, and one grouped count query.
+- INT009 [ ] In handlers/conversations/assign_test.go, verify successful reassignment to an active same-tenant human, unread reset, conditional audit preservation, single agent_assigned note, and JSON/Inertia response parity with existing control endpoints.
+- INT010 [ ] In handlers/conversations/assign_test.go, verify malformed, missing, inactive, AI, and other-tenant agent targets return sanitized 422 responses without mutation; missing and other-tenant conversations return sanitized 404 responses.
+- INT011 [ ] In handlers/conversations/assign_test.go, use ws.RecordingBroadcaster and event recording to assert conversation.assigned, conversation.updated, and internal_note.created occur in order after commit and never on rollback.
+- INT012 [ ] In handlers/conversations/control_test.go, exercise existing JEV or media-policy audit values through TakeControl and Assign and compare their preservation behavior with unchanged StoreMessage semantics; verify ReturnToAI still clears audit fields.
+- INT013 [ ] In handlers/presence/availability_test.go, exercise online, away, and offline transitions against database and isolated Redis state; verify matching last_active_at, post-commit synchronization, change-only broadcaster publication, invalid-input nonmutation, and existing membership rejection behavior.
+- INT014 [ ] In handlers/presence/presence_test.go, verify away remains away in both database and Redis for the primary cache-write branch and the !touched cache-miss branch with a throttled last_active_at update; also verify offline promotion and online continuity.
+- INT015 [ ] Run all integration coverage offline using isolated database and Redis fixtures; never FlushDB on Redis DB 0. Verify route names, middleware boundaries, rollback behavior, and sanitized errors across the new endpoints.
+- INT016 [ ] Validate the complete backend with go build ./..., go vet ./..., make test, env -i PATH="$PATH" HOME="$HOME" DATABASE_URL="$DB_TEST_URL" go test -count=1 ./..., and DATABASE_URL="$DB_TEST_URL" go test -race ./ws/... ./services/... ./jobs/... ./handlers/...; require exit zero with no failures or skips.
+- INT017 [ ] Check the source diff and publication boundary: no ws/ changes, no direct ws.Publish calls outside ws/ in production Go code, no production resources/js/** changes, and no changes to conversation category or historical-note backfills.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] Extend resources/js/pages/Conversations/Index.hardening-regression.test.tsx under Vitest/jsdom to render legacy props and the new unread_count, pause/control state, tab_counts, filtered_total, and detail-only sanitized ai_turn_traces; assert clean rendering without production component changes.
-- UIT002 [ ] Extend resources/js/pages/Conversations/Index.pagination-errors.test.tsx under Vitest/jsdom to verify existing pagination/error behavior remains compatible with combined-filter response props and filtered_total equal to pagination.total.
-- UIT003 [ ] Add resources/js/pages/Inboxes/Index.additive-contracts.test.tsx using existing frontend test conventions to confirm Inboxes/Index.tsx remains compatible with the additive backend and realtime contracts without implementing the deferred inbox or realtime refactor.
-- UIT004 [ ] Run npx vitest run using jsdom only; do not introduce or invoke Playwright, Cypress, or Puppeteer. Require all compatibility tests to pass.
-- UIT005 [ ] Require npm run types:check, npm run check, npm run build, and npm run build:ssr to succeed, with zero check errors or warnings; verify the production resources/js/** diff is empty after excluding *.test.ts and *.test.tsx.
+- UIT001 [ ] In resources/js/pages/Conversations/Index.additive-props.test.tsx, use Vitest with jsdom to render the existing conversation page with locale, supported_locales, inbox open_count including zero, retrieved chunk item_title, and system_event/system_params. Assert clean rendering without console errors, including historical notes that retain body fallback. Use local test types or narrow casts without any.
+- UIT002 [ ] In resources/js/pages/Inboxes/Index.additive-props.test.tsx, use Vitest with jsdom to render the existing inbox page with additive locale and inbox-count props; assert clean rendering without console errors using local test types or narrow casts without any.
+- UIT003 [ ] Execute UI tests exclusively with npx vitest run in jsdom; do not use Playwright, Cypress, or Puppeteer. Require npm run types:check, npm run check with zero errors and warnings, npm run build, and npm run build:ssr to exit zero, confirming shared locale props remain SSR-safe without production frontend or type-file changes.
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] The migration applies to a database at the preceding migration and to a fresh database.
-    - ACK002 [ ] Existing conversations receive unread_count = 0, and negative values are rejected.
-    - ACK003 [ ] All three indexes have the specified columns and predicates.
-    - ACK004 [ ] Tenant isolation and least-privilege krm_app access remain unchanged.
+    - ACK001 [ ] User records represent null, es, and en locale preferences without changing existing fields.
+    - ACK002 [ ] Tenant records hydrate default_locale through the explicit database field mapping.
 - TASK002:
-    - ACK005 [ ] Unset variables produce all five specified defaults.
-    - ACK006 [ ] Malformed and out-of-range values fail during configuration loading rather than silently falling back.
-    - ACK007 [ ] Configuration is available to the periodic services through the project's established configuration mechanism.
+    - ACK003 [ ] A persisted users.locale value is available through models.CurrentUser(r) on a fresh authenticated request.
+    - ACK004 [ ] Existing authentication and session behavior remains unchanged.
+    - ACK005 [ ] Any required source change is confined to the single identified guard integration file.
 - TASK003:
-    - ACK008 [ ] Safe conversation JSON includes unread_count with its persisted integer value.
-    - ACK009 [ ] Both relevant realtime contracts support the committed unread count.
-    - ACK010 [ ] Existing public fields remain compatible and prohibited fields remain absent.
+    - ACK006 [ ] The migration applies to a database at 000190 and to a fresh database.
+    - ACK007 [ ] Invalid locale values fail database constraints, existing tenants default to es, and users may retain null preferences.
+    - ACK008 [ ] The existing tenant-scoped table count, RLS enforcement, and foreign-key inventory remain unchanged.
 - TASK004:
-    - ACK011 [ ] Each newly ingested inbound message increments unread_count once within its transaction.
-    - ACK012 [ ] Abandoned and resolved conversations reopen with the same UUID, no additional conversation, and a window at least 24 hours beyond the deterministic current time.
-    - ACK013 [ ] Both terminal pause states bounce, while all three open-state cases retain their protected behavior.
-    - ACK014 [ ] No broadcast or AI dispatch occurs before commit or after a rolled-back ingestion.
-    - ACK015 [ ] Most-recent matching conversation precedence remains unchanged.
+    - ACK009 [ ] Normalization accepts supported locale codes after trimming and lowercasing and rejects empty or unsupported values.
+    - ACK010 [ ] Resolution deterministically follows user, tenant, application, and safe-default precedence.
+    - ACK011 [ ] SupportedLocales returns es followed by en.
 - TASK005:
-    - ACK016 [ ] A successful simulated inbound increments the counter once and emits the committed value.
-    - ACK017 [ ] A rolled-back simulated ingestion changes neither unread_count nor realtime state.
+    - ACK012 [ ] Locale configuration is resolved through the established registrar and context mechanism.
+    - ACK013 [ ] Unset, empty, and unsupported APP_LOCALE values resolve safely to es.
+    - ACK014 [ ] The example environment contains APP_LOCALE=es.
 - TASK006:
-    - ACK018 [ ] Sent and ask_text outcomes clear unread messages.
-    - ACK019 [ ] Both handoff outcomes retain positive counts and change zero to at least one.
-    - ACK020 [ ] Concurrent ingestion and AI persistence cannot produce a negative counter or an event containing a stale pre-update count.
+    - ACK015 [ ] Authenticated and unauthenticated Inertia responses expose a supported locale and the stable supported_locales list.
+    - ACK016 [ ] Shared props require no tenant query and remain safe during SSR.
+    - ACK017 [ ] Tenant-page locale values take precedence over the shared value.
 - TASK007:
-    - ACK021 [ ] Idle open conversations close even when last_message_at is null or updated_at was recently changed.
-    - ACK022 [ ] Recent and non-open conversations remain unchanged.
-    - ACK023 [ ] Concurrent workers do not close or announce the same claimed conversation twice.
-    - ACK024 [ ] A failed tenant does not prevent another active tenant from being processed.
-    - ACK025 [ ] System notes and state changes commit together, and events occur only afterward.
+    - ACK018 [ ] Valid JSON and form submissions persist the authenticated user's preference.
+    - ACK019 [ ] Invalid input leaves the database unchanged and exposes no sensitive error details.
+    - ACK020 [ ] JSON/XHR and Inertia requests receive their specified response formats.
+    - ACK021 [ ] The handler emits no tenant events.
 - TASK008:
-    - ACK026 [ ] Only stale processing outbound messages are selected.
-    - ACK027 [ ] Messages below the cap become pending and receive one post-commit redispatch per successful recovery claim.
-    - ACK028 [ ] Messages at or above the cap become failed with the exact fixed error and a post-commit .message.sent event.
-    - ACK029 [ ] Concurrent recovery workers do not double-dispatch the same claim.
-    - ACK030 [ ] No recovery event exposes an original delivery error or tenant data from another transaction.
+    - ACK022 [ ] Dashboard and Inboxes responses honor user preference before tenant default before application default.
+    - ACK023 [ ] Neither handler adds database queries solely to resolve locale.
+    - ACK024 [ ] Existing page props remain unchanged.
 - TASK009:
-    - ACK031 [ ] An eligible unwitnessed inbound message produces exactly one AI-job dispatch, including repeated and concurrent scans under the confirmed dispatch contract.
-    - ACK032 [ ] Messages younger than the grace period, outside the reconciliation window, or already witnessed produce no dispatch.
-    - ACK033 [ ] Pending analyze_with_ai attachments produce no dispatch.
-    - ACK034 [ ] Dispatch occurs after commit, never on rollback, and a dispatch failure remains observable.
-    - ACK035 [ ] The implementation adds no table and preserves append-only ai_turn_logs semantics.
+    - ACK025 [ ] Conversation list and detail responses use the specified three-level precedence.
+    - ACK026 [ ] The page locale overrides the shared locale without extra database queries.
 - TASK010:
-    - ACK036 [ ] All three jobs are resolvable through the existing queue registry.
-    - ACK037 [ ] Schedule inspection shows the exact required frequencies with no duplicate registrations.
-    - ACK038 [ ] Existing scheduled work remains registered.
+    - ACK027 [ ] Only the eight catalogue codes are accepted.
+    - ACK028 [ ] Constructed parameters contain only sanitized string values for agent_name and reason.
+    - ACK029 [ ] Merging system metadata preserves all pre-existing metadata keys.
 - TASK011:
-    - ACK039 [ ] Take-control assigns only an active human agent belonging to the current user and tenant.
-    - ACK040 [ ] Return-to-AI rejects terminal conversations and missing, inactive, or non-AI defaults.
-    - ACK041 [ ] Each successful operation persists a system note atomically with the state change.
-    - ACK042 [ ] Events have exactly the required UpdatedFields and never precede commit.
-    - ACK043 [ ] Errors and payloads reveal no internal identifiers or secrets.
+    - ACK030 [ ] TakeControl preserves an existing pause timestamp and nonempty root-cause reason when already paused.
+    - ACK031 [ ] Missing audit values are initialized using date.Now(ctx) and human_takeover as specified.
+    - ACK032 [ ] Existing note bodies and control_event values remain unchanged.
+    - ACK033 [ ] ReturnToAI continues to clear pause fields.
 - TASK012:
-    - ACK044 [ ] All routes require authentication and active tenant context.
-    - ACK045 [ ] Read returns the specified JSON or redirect according to request expectations.
-    - ACK046 [ ] Repeated reads do not change updated_at or produce duplicate events.
-    - ACK047 [ ] Cross-tenant conversation UUIDs behave as not found.
+    - ACK034 [ ] New inactivity-abandonment notes contain the matching system_event and safe parameters.
+    - ACK035 [ ] Existing note text, control metadata, and publication behavior remain unchanged.
+    - ACK036 [ ] The implementation modifies only the identified producer file.
 - TASK013:
-    - ACK048 [ ] Human outbound messages clear unread_count.
-    - ACK049 [ ] AI-assigned, unassigned, and paused non-human conversations transfer to the sending human under the stated conditions.
-    - ACK050 [ ] An existing human assignment is not unnecessarily reassigned.
-    - ACK051 [ ] Internal notes do not trigger outbound takeover.
-    - ACK052 [ ] Existing error responses remain compatible and takeover events are post-commit.
+    - ACK037 [ ] New human-to-bot reopening notes contain the correct structured event.
+    - ACK038 [ ] Existing note text and control-transition semantics remain unchanged.
+    - ACK039 [ ] The implementation modifies only the identified producer file.
 - TASK014:
-    - ACK053 [ ] All supported filters compose on one tenant-scoped query.
-    - ACK054 [ ] The unassigned tab includes paused handoffs with missing, inactive, deleted, or non-human effective assignments.
-    - ACK055 [ ] Human classification takes precedence over the pause flag.
-    - ACK056 [ ] Expiring and expired boundaries use deterministic time and the exact four-hour threshold.
-    - ACK057 [ ] Search input cannot introduce wildcard expansion or SQL injection and never searches message bodies.
+    - ACK040 [ ] New JEV handoff notes expose the correct language-independent event code.
+    - ACK041 [ ] Reasons are sanitized and existing note content and metadata remain intact.
+    - ACK042 [ ] The implementation modifies only the identified producer file.
 - TASK015:
-    - ACK058 [ ] Index and Show return consistent filtered lists and additive conversation fields.
-    - ACK059 [ ] Tab counts respect every base filter but remain independent of the selected tab.
-    - ACK060 [ ] The four tab counts are calculated by one aggregate query.
-    - ACK061 [ ] filtered_total always equals pagination.total.
-    - ACK062 [ ] Existing frontend consumers remain compatible without production frontend changes.
+    - ACK043 [ ] New media-policy handoff notes contain the correct system_event.
+    - ACK044 [ ] Structured parameters contain no disk paths, secrets, or internal identifiers.
+    - ACK045 [ ] Existing note content is preserved and only the identified producer file is modified.
 - TASK016:
-    - ACK063 [ ] Show returns no more than the latest 50 turns with real joined message UUIDs where available.
-    - ACK064 [ ] Missing joined messages or agents do not remove the trace row.
-    - ACK065 [ ] Index responses omit ai_turn_traces rather than returning an empty placeholder.
-    - ACK066 [ ] Trace JSON contains only the allowlisted public fields and sanitized values.
+    - ACK046 [ ] New AI fallback notes contain the matching structured event.
+    - ACK047 [ ] Sensitive diagnostic content does not cross into the new parameters.
+    - ACK048 [ ] Existing transition behavior remains unchanged and only the identified producer file is modified.
+- TASK017:
+    - ACK049 [ ] Valid system notes expose the new additive fields with only permitted sanitized parameters.
+    - ACK050 [ ] Missing, malformed, or unknown event metadata does not break message projection.
+    - ACK051 [ ] Historical body rendering and existing sensitive-key assertions remain valid.
+    - ACK052 [ ] The existing ChannelMetadata contract is unchanged.
+- TASK018:
+    - ACK053 [ ] Every projected retrieved chunk has a deterministic item_title.
+    - ACK054 [ ] Nonempty title lookups use at most one grouped tenant-isolated query and respect the global defensive cap.
+    - ACK055 [ ] Deleted, unavailable, or out-of-tenant knowledge items use the fallback.
+    - ACK056 [ ] Persisted trace JSON is not enriched with resolved item titles.
+- TASK019:
+    - ACK057 [ ] Each projected active inbox includes an exact open_count, including explicit zero.
+    - ACK058 [ ] Counts exclude other tenants and non-open conversations.
+    - ACK059 [ ] Count loading uses one grouped query rather than per-inbox queries.
+- TASK020:
+    - ACK060 [ ] Valid assignment updates the target human agent, pauses AI, clears unread_count, and preserves existing root-cause audit data.
+    - ACK061 [ ] Invalid targets cannot change the conversation or create notes.
+    - ACK062 [ ] Exactly one agent_assigned note is persisted.
+    - ACK063 [ ] The three events are published in the required order only after commit.
+    - ACK064 [ ] Responses match TakeControl and ReturnToAI through controlResponse.
+- TASK021:
+    - ACK065 [ ] Each canonical state is persisted and reflected in Redis after a successful committed update.
+    - ACK066 [ ] Repeated submission of the same state does not emit an availability change event.
+    - ACK067 [ ] Invalid input produces no database or cache mutation.
+    - ACK068 [ ] No new tenant_users schema or ws/ implementation changes are introduced.
+- TASK022:
+    - ACK069 [ ] An away member remains away in the database and Redis after heartbeat.
+    - ACK070 [ ] An away member with a Redis cache miss is recreated as away even when the database timestamp update is throttled.
+    - ACK071 [ ] Offline heartbeat promotion and existing online heartbeat behavior remain intact.
+- TASK023:
+    - ACK072 [ ] All three named POST routes resolve to the intended handlers.
+    - ACK073 [ ] Locale updates require authentication but do not require an active tenant transaction.
+    - ACK074 [ ] Assignment and availability updates run within the existing tenant middleware boundary.
+    - ACK075 [ ] The conversation route enforces the UUID constraint.
 
 ## End Reviewer List

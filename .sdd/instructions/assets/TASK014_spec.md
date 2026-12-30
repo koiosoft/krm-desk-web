@@ -1,7 +1,3 @@
 ## Specification: TASK014
-Add filter parsing and reusable predicates in handlers/conversations/filters.go for inbox_uuids as a list or CSV of valid tenant inbox UUIDs, channels validated through models.IsSupportedInboxChannel, tab, ai_state, window, category, and q.
-Implement tab predicates in handlers/conversations/filters.go: open means status = 'open'; unassigned means open AND (assigned_agent_id IS NULL OR (ai_paused = true AND COALESCE(a.kind, '') <> 'human')); mine means open assigned to the current user's human agent; closed means status IN ('abandoned', 'resolved').
-Make the effective agent join in handlers/conversations/filters.go treat inactive or deleted human agents as non-human for the unassigned predicate so pending JEV handoffs remain visible.
-Implement AI-control classification in handlers/conversations/filters.go with precedence human for assigned_agent.kind = 'human', then ai_paused when paused, otherwise ai_active, including unassigned conversations; use the same classification for filtering and exposed ai_control_state.
-Add ConversationWindowExpiringThreshold = 4 * time.Hour in handlers/conversations/filters.go; define expiring as an active messaging window with at most four hours left and expired as messaging_window_expires_at <= date.Now(ctx).
-Implement category filtering and sanitized ILIKE search in handlers/conversations/filters.go over contacts.name, contacts.email, contacts.phone, and conversations.subject only; escape literal percent and underscore characters and exclude messages.body.
+In the identified JEV handoff producer file, change new internal system notes from legacy-only metadata to additive system_event="jev_handoff" plus sanitized system_params, preserving body and all existing control and pause-reason metadata.
+Sanitize any reason parameter in that producer file using the shared whitelist, sensitive-text filtering, trimming, and 200-rune limit; do not expose internal identifiers or secrets.

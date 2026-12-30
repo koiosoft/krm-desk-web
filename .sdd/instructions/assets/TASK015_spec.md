@@ -1,6 +1,3 @@
 ## Specification: TASK015
-Extend ConversationProp and conversationRow in handlers/conversations/index.go to expose unread_count, ai_paused, ai_pause_reason, and ai_control_state using snake_case and the shared human/paused/active classification.
-Replace the existing list-scope filtering in handlers/conversations/index.go with the shared combined-filter contract for both Index and Show through renderIndex, without removing existing pagination or props.
-Add tab_counts in handlers/conversations/index.go using one COUNT(*) FILTER (WHERE ...) aggregate query over the base scope containing tenant_id, inbox_uuids, channels, category, ai_state, window, and q, explicitly excluding the selected tab.
-Add filtered_total in handlers/conversations/index.go as an alias of pagination.total after all filters, including tab; preserve tab_counts keys open, unassigned, mine, and closed.
-Keep every additive prop in handlers/conversations/index.go free of BIGINT IDs, agent/user/profile identifiers, credentials, encrypted configuration, raw vectors, private disk paths, and unsanitized errors; make no production edits under resources/js/**.
+In the identified media-policy handoff producer file, change new internal system notes from legacy-only metadata to additive system_event="media_policy_handoff" plus sanitized system_params while preserving body and existing metadata.
+Apply the shared agent_name/reason whitelist and 200-rune limit in that producer file, removing sensitive reason content such as disk paths rather than projecting it into system_params.

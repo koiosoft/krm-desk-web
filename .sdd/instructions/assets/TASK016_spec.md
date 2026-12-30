@@ -1,5 +1,3 @@
 ## Specification: TASK016
-Add AITurnTraceProp and its projection in handlers/conversations/ai_turn_traces.go instead of serializing models.AITurnLog.MarshalJSON(); query the latest 50 tenant-scoped conversation turns using LEFT JOIN messages for trigger/response UUIDs and LEFT JOIN agents for agent_name.
-Expose only uuid, trigger_message_uuid, response_message_uuid, agent_name, outcome, jev_verdict, reason, retrieval_mode, retrieved_chunks, retry_count, total_tokens, total_latency_ms, and created_at in handlers/conversations/ai_turn_traces.go.
-Project retrieved_chunks in handlers/conversations/ai_turn_traces.go to item_uuid, collection_uuid, chunk_index, source, and score; sanitize free-text/source fields and omit internal identifiers, raw vectors, private disk paths, secrets, and unsanitized errors.
-Wire ai_turn_traces into handlers/conversations/index.go only when selectedUUID != "" through the Show/renderIndex detail path; omit the key entirely from Index responses.
+In the identified AI fallback producer file, change new internal system notes from legacy-only metadata to additive system_event="ai_fallback_handoff" plus sanitized system_params, preserving body and all existing control and pause-reason metadata.
+Use the shared reason sanitization in that producer file so structured fallback diagnostics contain no secrets, disk paths, internal identifiers, or other sensitive content.

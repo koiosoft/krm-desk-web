@@ -1,5 +1,5 @@
 ## Specification: TASK007
-Add services/automation_inactivity.go and jobs/close_abandoned_conversations_job.go to enumerate tenant_id and tenant_uuid from webhook_tenants WHERE is_active = true, processing each tenant independently with services.WithTenantOnlyTx.
-Implement inactivity selection in services/automation_inactivity.go using status = 'open' and COALESCE(last_message_at, created_at) beyond AUTOMATION_ABANDONED_AFTER_HOURS; use date.Now(ctx), not updated_at or a wall-clock call.
-Claim bounded batches using FOR UPDATE SKIP LOCKED in services/automation_inactivity.go, transition selected conversations from open to abandoned, and insert a system internal_note in the same tenant transaction.
-Publish the committed inactivity events through ws.Broadcaster in jobs/close_abandoned_conversations_job.go with UpdatedFields exactly ["status"]; continue independent tenant processing after errors and return the first encountered processing or publication error explicitly.
+Create handlers/locale/update.go with Update(r *web.Request) *web.Response, changing locale preferences from read-only defaults to persistent authenticated updates accepting JSON or form locale input.
+Validate locale in handlers/locale/update.go using the supported normalized es/en values; return sanitized 422 responses for empty or unsupported input without mutating users.locale, and return web.Abort(http.StatusMethodNotAllowed) for non-POST requests.
+Persist only the authenticated user's users.locale in handlers/locale/update.go without TenantContextTx or tenant-scoped events.
+Return 200 {"locale":"..."} for JSON/XHR in handlers/locale/update.go; when r.Header.Get("X-Inertia") != "" && !r.ExpectsJSON(), return 303 SeeOther redirect back with inertia.ClearHistory, matching the repository pattern.

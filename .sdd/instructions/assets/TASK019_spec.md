@@ -1,0 +1,4 @@
+## Specification: TASK019
+Add OpenCount int with json:"open_count" and no omitempty to ConversationInboxProp in handlers/conversations/index.go, changing inbox projections from no count field to an always-present integer defaulting to zero.
+Implement loadInboxOpenCounts in handlers/conversations/index.go using one conversations query grouped by inbox_id, filtered by tenant_id, status="open", and the already loaded active inbox IDs under the existing RLS transaction.
+Map grouped counts onto the existing active inbox projections in handlers/conversations/index.go; preserve loadInboxes filtering on deleted_at IS NULL and skip the count query when no inbox IDs exist.
