@@ -87,9 +87,9 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 - INT002 [ ] In handlers/locale/update_test.go, use a real authenticated session to POST /locale and make a fresh authenticated request; assert models.CurrentUser(r).Locale and returned PageProps reflect the persisted preference, covering the unresolved session hydration risk.
 - INT003 [ ] In handlers/locale/update_test.go, cover JSON and form requests, valid normalized es/en values, invalid or empty input without mutation, non-POST handler rejection, authentication enforcement, and successful updates without active tenant membership.
 - INT004 [ ] In handlers/locale/update_test.go, verify JSON/XHR returns 200 with locale while X-Inertia without ExpectsJSON returns a back redirect with 303 SeeOther and inertia.ClearHistory; assert no tenant event publication.
-- INT005 [ ] Exercise Dashboard, Inboxes/Index, and both conversation routes with conflicting user, tenant, and application preferences; verify three-level precedence overrides shared props without extra locale queries. Exercise Login and Welcome to verify two-level shared resolution.
+- INT005 [ ] Exercise Dashboard, Inboxes/Index, and both conversation routes with conflicting user, tenant, and application preferences, including the user-null plus tenant-default case that proves tenants.default_locale is actually read from the extended loadActiveTenants SELECT; verify three-level precedence overrides shared props without extra locale queries. Exercise Login and Welcome to verify two-level shared resolution.
 - INT006 [ ] Exercise every system-note producer and assert all eight event codes are persisted with sanitized parameters while existing bodies, control_event, and ai_pause_reason metadata remain intact. Include historical notes without structured metadata and retain existing messaging sensitive-key regression coverage.
-- INT007 [ ] In handlers/conversations/ai_turn_traces_test.go, use isolated KOIOSOFT and DEMO Tenant data to verify one grouped title lookup under RLS, deterministic fallback for deleted or inaccessible items, the global lookup cap, and unchanged persisted retrieved_chunks JSON.
+- INT007 [ ] In handlers/conversations/ai_turn_traces_test.go, use isolated KOIOSOFT and DEMO Tenant data to verify one grouped title lookup under RLS, deterministic fallback for deleted or inaccessible items and for a non-UUID item_uuid without a cast error, the global lookup cap, and unchanged persisted retrieved_chunks JSON.
 - INT008 [ ] In handlers/conversations/index_test.go, verify open_count across active inboxes with open and non-open conversations, explicit zero counts, deleted inbox exclusion, tenant isolation, and one grouped count query.
 - INT009 [ ] In handlers/conversations/assign_test.go, verify successful reassignment to an active same-tenant human, unread reset, conditional audit preservation, single agent_assigned note, and JSON/Inertia response parity with existing control endpoints.
 - INT010 [ ] In handlers/conversations/assign_test.go, verify malformed, missing, inactive, AI, and other-tenant agent targets return sanitized 422 responses without mutation; missing and other-tenant conversations return sanitized 404 responses.
@@ -142,12 +142,12 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
     - ACK020 [ ] JSON/XHR and Inertia requests receive their specified response formats.
     - ACK021 [ ] The handler emits no tenant events.
 - TASK008:
-    - ACK022 [ ] Dashboard and Inboxes responses honor user preference before tenant default before application default.
-    - ACK023 [ ] Neither handler adds database queries solely to resolve locale.
+    - ACK022 [ ] Dashboard and Inboxes responses honor user preference before tenant default before application default, with a seeded tenants.default_locale=null-user case proving the middle tier is actually read.
+    - ACK023 [ ] Neither handler adds database queries solely to resolve locale; both handlers' TenantProp, tenantRow and loadActiveTenants column list carry default_locale.
     - ACK024 [ ] Existing page props remain unchanged.
 - TASK009:
-    - ACK025 [ ] Conversation list and detail responses use the specified three-level precedence.
-    - ACK026 [ ] The page locale overrides the shared locale without extra database queries.
+    - ACK025 [ ] Conversation list and detail responses use the specified three-level precedence, with a seeded tenant-default case proving the middle tier is actually read.
+    - ACK026 [ ] The page locale overrides the shared locale without extra database queries, and TenantProp, tenantRow and loadActiveTenants carry default_locale exactly as in TASK008.
 - TASK010:
     - ACK027 [ ] Only the eight catalogue codes are accepted.
     - ACK028 [ ] Constructed parameters contain only sanitized string values for agent_name and reason.
@@ -185,12 +185,12 @@ Provide SSR-safe backend locale preferences, structured system-note metadata, co
 - TASK018:
     - ACK053 [ ] Every projected retrieved chunk has a deterministic item_title.
     - ACK054 [ ] Nonempty title lookups use at most one grouped tenant-isolated query and respect the global defensive cap.
-    - ACK055 [ ] Deleted, unavailable, or out-of-tenant knowledge items use the fallback.
+    - ACK055 [ ] Deleted, unavailable, out-of-tenant, and non-UUID item_uuid values use the fallback without failing the trace load.
     - ACK056 [ ] Persisted trace JSON is not enriched with resolved item titles.
 - TASK019:
     - ACK057 [ ] Each projected active inbox includes an exact open_count, including explicit zero.
     - ACK058 [ ] Counts exclude other tenants and non-open conversations.
-    - ACK059 [ ] Count loading uses one grouped query rather than per-inbox queries.
+    - ACK059 [ ] Count loading uses one grouped query via SelectRaw rather than per-inbox queries or an unbuildable Select with db.Raw.
 - TASK020:
     - ACK060 [ ] Valid assignment updates the target human agent, pauses AI, clears unread_count, and preserves existing root-cause audit data.
     - ACK061 [ ] Invalid targets cannot change the conversation or create notes.

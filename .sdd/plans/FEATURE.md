@@ -519,7 +519,8 @@ func loadInboxOpenCounts(ctx context.Context, tenantID int64, inboxIDs []int64) 
 		Count   int   `db:"count"`
 	}
 	rows, err := db.Table("conversations").
-		Select("inbox_id", db.Raw("COUNT(*) AS count")).
+		Select("inbox_id").
+		SelectRaw("COUNT(*) AS count").
 		WhereEq("tenant_id", tenantID).
 		WhereEq("status", "open").
 		WhereIn("inbox_id", inboxIDs).
@@ -549,7 +550,7 @@ func resolveChunkTitles(ctx context.Context, tenantID int64, traces []AITurnTrac
 	uuids := make([]string, 0, 128)
 	for _, t := range traces {
 		for _, c := range t.RetrievedChunks {
-			if c.ItemUUID == "" {
+			if c.ItemUUID == "" || !routing.UUID(c.ItemUUID) { // knowledge_items.uuid es UUID: un valor no-UUID haría fallar el cast
 				continue
 			}
 			if _, ok := seen[c.ItemUUID]; ok {
@@ -613,7 +614,7 @@ func chunkTitleFallback(chunkIndex int) string {
 - [ ] Tras `000200`: **19/19 tablas tenant-scoped** mantienen `ENABLE + FORCE ROW LEVEL SECURITY`, **0 FKs simples indebidas** (siguen 28 compuestas), **0 `SECURITY DEFINER`**.
 - [ ] `APP_LOCALE=es` documentado en `.env.example`; registrado con `config.RegisterLocale(app)` / `config.LocaleFrom(ctx)`; default `'es'`; valor vacío o no soportado → fallback `'es'`.
 - [ ] `share()` expone `locale` y `supported_locales = ["es","en"]` en respuestas autenticadas **y** en SSR (`npm run build:ssr`).
-- [ ] Precedencia respetada en **las 4 páginas con tenant** (`/dashboard`, `/inboxes`, `/conversations`, `/conversations/{uuid}`): `user.locale → activeTenant.default_locale → APP_LOCALE`. Login y Welcome heredan 2 niveles.
+- [ ] Precedencia respetada en **las 4 páginas con tenant** (`/dashboard`, `/inboxes`, `/conversations`, `/conversations/{uuid}`): `user.locale → activeTenant.default_locale → APP_LOCALE`. Login y Welcome heredan 2 niveles. **Debe existir un test que siembre `tenants.default_locale='en'` con `users.locale=NULL` y observe `locale='en'`** — es el guard contra el fallo silencioso de `loadActiveTenants` (que usa SQL crudo con columnas explícitas y no leería `default_locale` sin extender el SELECT + `tenantRow` + `TenantProp` en los 3 handlers).
 - [ ] `POST /locale` persiste `'es'`/`'en'` en `users.locale` y rechaza valores inválidos con `422` (sin mutar BD).
 - [ ] `POST /locale` responde `200 {"locale":"..."}` para JSON/XHR y `303 SeeOther` + `inertia.ClearHistory` para `X-Inertia`.
 
@@ -673,6 +674,9 @@ Propuesta de slicing (no checklist fija):
 
 - **`Heartbeat` invariant (D9) — los 3 sitios exactos:** `handlers/presence/presence.go` — (a) `availabilityChanged := member.Availability != availabilityOnline` → reescribir con `effectiveAvailability`; (b) `SetPresence(..., Availability: availabilityOnline)` en la rama principal; (c) `SetPresence(..., Availability: availabilityOnline)` en la rama `else if !touched` (cache miss de Redis). `effectiveAvailability` = `member.Availability` excepto si `offline` → `online`. Test obligatorio: `away` + cache miss.
 - **`loadActiveHumanAgent` (`handlers/conversations/messages.go:460`) es la plantilla para `Assign`** pero filtra por `user_id`; `assign` requiere `loadAssignableHumanAgent` por `agent_uuid` (parse UUID + query `agents` bajo RLS exigiendo `kind='human' AND is_active=true`), y **rechaza** `kind='ai'` con `422`.
+- **`loadActiveTenants` usa SQL crudo con lista EXPLÍCITA de columnas — hay que extenderlo en los 3 handlers (hallazgo de verificación):** `db.Select[tenantRow](ctx, "SELECT t.id, t.uuid, t.name, t.slug, t.brand_primary, t.brand_accent, t.logo_url FROM tenants t ...")` existe **duplicado** en `handlers/conversations/index.go:385`, `handlers/dashboard/dashboard.go:99` y `handlers/inboxes/index.go:166`, cada uno con su propio `tenantRow` (`index.go:134`, `dashboard.go:42`, `inboxes/index.go:66`) y su propio `TenantProp` (**ninguno tiene `DefaultLocale` hoy**). Para el override de 3 niveles, cada uno de los 3 debe: (a) añadir `t.default_locale` al SELECT, (b) añadir `DefaultLocale string \`db:"default_locale"\`` al `tenantRow`, (c) añadir `DefaultLocale string \`json:"default_locale"\`` al `TenantProp`, (d) mapear en la construcción del `prop`. Sin (a)-(d) el override compila pero siempre cae al siguiente nivel (0 queries extra, sí, pero sin leer el tenant).
+- **`item_uuid` puede no ser UUID — guard obligatorio antes del `WhereIn`:** `ai_turn_logs.retrieved_chunks` guarda `item_uuid` como string JSON y `sanitizeChunkUUID` (`ai_turn_traces.go:169`) **devuelve el texto tal cual** cuando falla `routing.UUID`. `knowledge_items.uuid` es columna `UUID` (`migrations:000170`), así que un valor no-UUID en un `WhereIn` provocaría un error de cast de PostgreSQL y rompería la carga de trazas. Filtrar con `routing.UUID(c.ItemUUID)` (mismo patrón que `handlers/attachment/show.go:45`, `conversations/index.go:241`, `messages.go:75`) antes de añadirlo a la lista.
+- **`Select` recibe `...string`, no `Expr`:** el ejemplo de `open_count` debe usar `Select("inbox_id").SelectRaw("COUNT(*) AS count")`; `db.Raw(...)` devuelve `db.Expr` (`db/query.go:175`) y **no compila** dentro de `Select(...string)` (`db/query.go:230`). `SelectRaw` está en `db/query.go:251`; `GroupBy` en `db/query.go:1129`; `WhereIn` en `db/query.go:657`; `db.Select`/`db.SelectOne` en `db/context.go:163,182`.
 - **`createControlSystemNote` ya acepta `metadata map[string]any`** — threading de `system_event`/`system_params` **no requiere firma nueva**. Mínimo diff.
 - **`control_event` se preserva (C3).** `control.go:91` y `:211` ya persisten `control_event`; `Assign` **no** lo escribe (`agent_assigned` es el código único de esa acción).
 - **`updatedFields` de `Assign`:** `[]string{"ai_paused", "ai_paused_at", "ai_pause_reason", "assigned_agent_id", "unread_count"}` — idéntico a `TakeControl` (`control.go:110`).
