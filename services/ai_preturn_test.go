@@ -480,6 +480,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			res.AIPauseReason == "" ||
 			!res.RequestSystemNote ||
 			strings.TrimSpace(res.SystemNoteBody) == "" ||
+			res.SystemNoteEvent != models.SystemEventMediaPolicyHandoff ||
 			res.OptionalMessage == nil || *res.OptionalMessage != configuredMsg ||
 			res.Snapshot == nil {
 			t.Fatalf("unexpected handoff_human result: %+v", res)
@@ -513,7 +514,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EvaluateAIPreTurn: %v", err)
 		}
-		if res.Decision != services.AIPreTurnDecisionHandoffHuman || !res.RequestSystemNote || res.OptionalMessage != nil {
+		if res.Decision != services.AIPreTurnDecisionHandoffHuman || !res.RequestSystemNote || res.SystemNoteEvent != models.SystemEventMediaPolicyHandoff || res.OptionalMessage != nil {
 			t.Fatalf("expected handoff_human with nil OptionalMessage, got %+v", res)
 		}
 	})
@@ -552,6 +553,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			res.ShouldWaitAttachment ||
 			res.TokensUsed != 0 ||
 			res.RequestSystemNote ||
+			res.SystemNoteEvent != "" ||
 			res.OptionalMessage == nil || *res.OptionalMessage != askMsg {
 			t.Fatalf("unexpected ask_text result: %+v", res)
 		}
@@ -601,6 +603,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 			res.ShouldCallLLM ||
 			res.TokensUsed != 0 ||
 			!res.RequestSystemNote ||
+			res.SystemNoteEvent != models.SystemEventMediaPolicyHandoff ||
 			res.OptionalMessage == nil || *res.OptionalMessage != fallbackMsg {
 			t.Fatalf("unexpected non-vision fallback result: %+v", res)
 		}
@@ -704,6 +707,7 @@ func TestEvaluateAIPreTurnMediaPoliciesAndAttachmentReadiness(t *testing.T) {
 		if services.PreTurnReasonMediaAttachmentFailed != "attachment_failed_fallback" ||
 			failedRes.Decision != services.AIPreTurnDecisionHandoffHuman ||
 			failedRes.Reason != services.PreTurnReasonMediaAttachmentFailed ||
+			failedRes.SystemNoteEvent != models.SystemEventMediaPolicyHandoff ||
 			failedRes.TokensUsed != 0 ||
 			failedRes.ShouldWaitAttachment ||
 			failedRes.ShouldCallLLM {

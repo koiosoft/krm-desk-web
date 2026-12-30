@@ -15,6 +15,7 @@ type User struct {
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 	Password        string     `json:"-"`
 	RememberToken   *string    `json:"-"`
+	Locale          *string    `json:"locale" db:"locale"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }

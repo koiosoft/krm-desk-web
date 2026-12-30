@@ -689,10 +689,14 @@ func createSimulatedReopenBounceSystemNote(
 		SenderAgentID:  nil,
 		Body:           "Conversation reopened by inbound message and returned to AI automation.",
 		DeliveryStatus: models.MessageDeliveryStatusSent,
-		ChannelMetadata: db.NewJSON(map[string]any{
-			"automation_event": "reopen_bounce",
-			"previous_status":  previousStatus,
-		}),
+		ChannelMetadata: db.NewJSON(models.MergeSystemEventMetadata(
+			map[string]any{
+				"automation_event": "reopen_bounce",
+				"previous_status":  previousStatus,
+			},
+			models.SystemEventReopenHumanToBot,
+			nil,
+		)),
 		CreatedAt: now,
 		UpdatedAt: now,
 	}

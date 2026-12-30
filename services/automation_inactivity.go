@@ -231,10 +231,14 @@ func closeAbandonedBatch(
 				SenderAgentID:  nil,
 				Body:           InactivityAbandonedNoteBody,
 				DeliveryStatus: models.MessageDeliveryStatusSent,
-				ChannelMetadata: db.NewJSON(map[string]any{
-					"automation_event": "inactivity_abandoned",
-					"previous_status":  models.ConversationStatusOpen,
-				}),
+				ChannelMetadata: db.NewJSON(models.MergeSystemEventMetadata(
+					map[string]any{
+						"automation_event": "inactivity_abandoned",
+						"previous_status":  models.ConversationStatusOpen,
+					},
+					models.SystemEventInactivityAbandoned,
+					nil,
+				)),
 				CreatedAt: now,
 				UpdatedAt: now,
 			}

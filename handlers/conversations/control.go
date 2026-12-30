@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"go.laravel.com/date"
@@ -69,15 +70,20 @@ func TakeControl(r *web.Request) *web.Response {
 		}
 
 		now := date.Now(txCtx).UTC()
-		pauseReason := humanTakeoverPauseReason
-		if err := model.Update(txCtx, &conv, db.Values{
+		updates := db.Values{
 			"assigned_agent_id": humanAgent.ID,
 			"ai_paused":         true,
-			"ai_paused_at":      &now,
-			"ai_pause_reason":   &pauseReason,
 			"unread_count":      0,
 			"updated_at":        now,
-		}); err != nil {
+		}
+		if !conv.AIPaused || conv.AIPausedAt == nil {
+			updates["ai_paused_at"] = &now
+		}
+		if conv.AIPauseReason == nil || strings.TrimSpace(*conv.AIPauseReason) == "" {
+			pauseReason := humanTakeoverPauseReason
+			updates["ai_pause_reason"] = &pauseReason
+		}
+		if err := model.Update(txCtx, &conv, updates); err != nil {
 			return err
 		}
 
@@ -87,10 +93,16 @@ func TakeControl(r *web.Request) *web.Response {
 			activeTenantID,
 			conv.ID,
 			takeControlSystemNoteBody,
-			map[string]any{
-				"control_event":   "human_takeover",
-				"ai_pause_reason": humanTakeoverPauseReason,
-			},
+			models.MergeSystemEventMetadata(
+				map[string]any{
+					"control_event":   "human_takeover",
+					"ai_pause_reason": humanTakeoverPauseReason,
+				},
+				models.SystemEventHumanTakeover,
+				map[string]any{
+					models.SystemParamAgentName: humanAgent.DisplayName,
+				},
+			),
 			now,
 		)
 		if noteErr != nil {
@@ -207,9 +219,15 @@ func ReturnToAI(r *web.Request) *web.Response {
 			activeTenantID,
 			conv.ID,
 			returnToAISystemNoteBody,
-			map[string]any{
-				"control_event": "return_to_ai",
-			},
+			models.MergeSystemEventMetadata(
+				map[string]any{
+					"control_event": "return_to_ai",
+				},
+				models.SystemEventReturnToAI,
+				map[string]any{
+					models.SystemParamAgentName: aiAgent.DisplayName,
+				},
+			),
 			now,
 		)
 		if noteErr != nil {

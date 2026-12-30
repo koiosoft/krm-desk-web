@@ -251,6 +251,7 @@ type JEVSupervisionResult struct {
 	HandoffMessage     *string
 	RequestSystemNote  bool
 	SystemNoteBody     string
+	SystemNoteEvent    string
 	DecisionModelID    int64
 	DecisionModelUUID  string
 	DecisionCreditTier string
@@ -495,6 +496,7 @@ func SuperviseResponse(ctx context.Context, input JEVSupervisionInput) (JEVSuper
 		result.HandoffMessage = cloneStringPtr(snapshot.HandoffMessage)
 		result.RequestSystemNote = true
 		result.SystemNoteBody = defaultJEVHandoffSystemNote
+		result.SystemNoteEvent = models.SystemEventJEVHandoff
 	case JEVVerdictRetry:
 		if input.RetryCount >= models.AITurnLogRetryOnce {
 			result.Action = SupervisorActionHandoffHuman
@@ -502,6 +504,7 @@ func SuperviseResponse(ctx context.Context, input JEVSupervisionInput) (JEVSuper
 			result.HandoffMessage = cloneStringPtr(snapshot.HandoffMessage)
 			result.RequestSystemNote = true
 			result.SystemNoteBody = defaultJEVRetryLimitHandoffSystemNote
+			result.SystemNoteEvent = models.SystemEventAIFallbackHandoff
 			result.FallbackApplied = true
 			result.FallbackAction = models.AIProfileJEVFallbackActionHandoffHuman
 			result.RetryLimitReached = true
@@ -599,6 +602,7 @@ type JEVTurnResult struct {
 	HandoffMessage         *string
 	RequestSystemNote      bool
 	SystemNoteBody         string
+	SystemNoteEvent        string
 	TotalPrimaryUsage      llm.TokenUsage
 	TotalPrimaryLatencyMS  int
 	TotalDecisionUsage     llm.TokenUsage
@@ -798,6 +802,7 @@ func buildCompletedJEVTurnResult(
 		HandoffMessage:         cloneStringPtr(supervision.HandoffMessage),
 		RequestSystemNote:      supervision.RequestSystemNote,
 		SystemNoteBody:         supervision.SystemNoteBody,
+		SystemNoteEvent:        supervision.SystemNoteEvent,
 		TotalPrimaryUsage:      totalPrimaryUsage,
 		TotalPrimaryLatencyMS:  totalPrimaryLatencyMS,
 		TotalDecisionUsage:     totalDecisionUsage,
@@ -1013,6 +1018,7 @@ func applyJEVFallback(
 	result.HandoffMessage = cloneStringPtr(snapshot.HandoffMessage)
 	result.RequestSystemNote = true
 	result.SystemNoteBody = defaultJEVFallbackHandoffSystemNote
+	result.SystemNoteEvent = models.SystemEventAIFallbackHandoff
 	result.Reason = sanitizeSupervisorReason("jev_fallback_handoff_human: " + reasonSummary)
 }
 

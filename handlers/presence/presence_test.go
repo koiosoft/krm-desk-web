@@ -254,6 +254,132 @@ func TestPresenceAuthenticatedIdentitySelectionAndDebounce(t *testing.T) {
 	}
 }
 
+func TestPresenceHeartbeatPreservesAwayAcrossDBDebounceAndCachePaths(t *testing.T) {
+	client, mr := newPresenceUnitClient(t)
+	ctx := client.Context()
+	recorder := useRecordingBroadcaster(t)
+
+	t0 := time.Date(2026, 12, 30, 16, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	user := seedPresenceUnitUser(t, client, "Away Heartbeat Agent", "unit-away-hb@example.test")
+	tenant := seedPresenceUnitTenant(t, ctx, "Away Heartbeat Tenant", "unit-away-hb")
+	seedPresenceUnitMembership(t, ctx, tenant.ID, user.ID, "away", nil)
+	seedPresenceUnitAgent(t, ctx, tenant.ID, user.ID, "Away Heartbeat Agent")
+
+	grantPresenceUnitPrivileges(t, ctx)
+
+	authed := client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant.ID})
+
+	// 1. Initial heartbeat when away acquires debounce, updates last_active_at, writes away to cache, and does not broadcast.
+	res1 := authed.PostJSON("/presence/heartbeat", map[string]any{
+		"socket_id": "sock-away-1",
+	})
+	res1.AssertOK()
+
+	var body1 map[string]any
+	if err := json.Unmarshal([]byte(res1.Body), &body1); err != nil {
+		t.Fatalf("unmarshal initial away heartbeat: %v", err)
+	}
+	if body1["availability"] != "away" || !sameInstant(body1["last_active_at"], t0.Format(time.RFC3339Nano)) {
+		t.Fatalf("unexpected initial away heartbeat body: %v", body1)
+	}
+
+	member1 := loadPresenceUnitMembership(t, ctx, tenant.ID, user.ID)
+	if member1.Availability != "away" || member1.LastActiveAt == nil || !member1.LastActiveAt.UTC().Equal(t0) {
+		t.Fatalf("member1 = %+v, want availability=away last_active_at=%v", member1, t0)
+	}
+
+	cached1, found, err := (services.AgentCache{}).GetPresence(ctx, tenant.ID, user.ID)
+	if err != nil || !found {
+		t.Fatalf("GetPresence after initial away heartbeat found=%v err=%v", found, err)
+	}
+	if cached1.Availability != "away" || !cached1.LastActiveAt.UTC().Equal(t0) {
+		t.Fatalf("cached1 = %+v, want availability=away last_active_at=%v", cached1, t0)
+	}
+	if !mr.Exists(ws.AgentSocketsKey(tenant.ID, user.ID)) {
+		t.Fatalf("expected socket ZSET key for away agent")
+	}
+
+	// 2. Debounced heartbeat within 30s (cache hit) touches cache and preserves away & throttled last_active_at.
+	t1 := t0.Add(10 * time.Second)
+	client.TravelTo(t1)
+	res2 := authed.PostJSON("/presence/heartbeat", map[string]any{
+		"socket_id": "sock-away-1",
+	})
+	res2.AssertOK()
+
+	var body2 map[string]any
+	if err := json.Unmarshal([]byte(res2.Body), &body2); err != nil {
+		t.Fatalf("unmarshal debounced away heartbeat: %v", err)
+	}
+	if body2["availability"] != "away" || !sameInstant(body2["last_active_at"], t0.Format(time.RFC3339Nano)) {
+		t.Fatalf("unexpected debounced away heartbeat body: %v", body2)
+	}
+
+	cached2, found, err := (services.AgentCache{}).GetPresence(ctx, tenant.ID, user.ID)
+	if err != nil || !found {
+		t.Fatalf("GetPresence after debounced away heartbeat found=%v err=%v", found, err)
+	}
+	if cached2.Availability != "away" || !cached2.LastActiveAt.UTC().Equal(t0) {
+		t.Fatalf("cached2 = %+v, want availability=away last_active_at=%v", cached2, t0)
+	}
+
+	// 3. Debounced heartbeat after cache miss (!touched branch) repopulates cache with away, not online.
+	if err := (services.AgentCache{}).ForgetPresence(ctx, tenant.ID, user.ID); err != nil {
+		t.Fatalf("ForgetPresence: %v", err)
+	}
+	t2 := t0.Add(20 * time.Second)
+	client.TravelTo(t2)
+	res3 := authed.PostJSON("/presence/heartbeat", map[string]any{
+		"socket_id": "sock-away-1",
+	})
+	res3.AssertOK()
+
+	var body3 map[string]any
+	if err := json.Unmarshal([]byte(res3.Body), &body3); err != nil {
+		t.Fatalf("unmarshal cache-miss away heartbeat: %v", err)
+	}
+	if body3["availability"] != "away" || !sameInstant(body3["last_active_at"], t0.Format(time.RFC3339Nano)) {
+		t.Fatalf("unexpected cache-miss away heartbeat body: %v", body3)
+	}
+
+	cached3, found, err := (services.AgentCache{}).GetPresence(ctx, tenant.ID, user.ID)
+	if err != nil || !found {
+		t.Fatalf("GetPresence after cache-miss away heartbeat found=%v err=%v", found, err)
+	}
+	if cached3.Availability != "away" || !cached3.LastActiveAt.UTC().Equal(t0) {
+		t.Fatalf("cached3 = %+v, want availability=away last_active_at=%v", cached3, t0)
+	}
+
+	// 4. Heartbeat after debounce window expires updates last_active_at in DB and cache while preserving away.
+	t3 := t0.Add(31 * time.Second)
+	client.TravelTo(t3)
+	res4 := authed.PostJSON("/presence/heartbeat", map[string]any{
+		"socket_id": "sock-away-1",
+	})
+	res4.AssertOK()
+
+	member4 := loadPresenceUnitMembership(t, ctx, tenant.ID, user.ID)
+	if member4.Availability != "away" || member4.LastActiveAt == nil || !member4.LastActiveAt.UTC().Equal(t3) {
+		t.Fatalf("member4 = %+v, want availability=away last_active_at=%v", member4, t3)
+	}
+
+	cached4, found, err := (services.AgentCache{}).GetPresence(ctx, tenant.ID, user.ID)
+	if err != nil || !found {
+		t.Fatalf("GetPresence after post-debounce away heartbeat found=%v err=%v", found, err)
+	}
+	if cached4.Availability != "away" || !cached4.LastActiveAt.UTC().Equal(t3) {
+		t.Fatalf("cached4 = %+v, want availability=away last_active_at=%v", cached4, t3)
+	}
+
+	if events := recorder.Events(); len(events) != 0 {
+		t.Fatalf("expected 0 AvailabilityUpdated broadcasts while away, got %+v", events)
+	}
+}
+
 func TestPresenceDisconnectJobsWithRemainingAndFinalSockets(t *testing.T) {
 	client, _ := newPresenceUnitClient(t)
 	ctx := client.Context()

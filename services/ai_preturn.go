@@ -352,6 +352,7 @@ type AIPreTurnResult struct {
 	AIPauseReason        string
 	RequestSystemNote    bool
 	SystemNoteBody       string
+	SystemNoteEvent      string
 	OptionalMessage      *string
 	PendingAttachmentIDs []int64
 	TurnLog              *models.AITurnLog
@@ -846,6 +847,7 @@ func handoffHumanMediaResult(reason, systemNote string, snapshot *AIPreTurnSnaps
 		AIPauseReason:     reason,
 		RequestSystemNote: true,
 		SystemNoteBody:    systemNote,
+		SystemNoteEvent:   models.SystemEventMediaPolicyHandoff,
 		OptionalMessage:   optionalMsg,
 		Snapshot:          snapshot,
 	}

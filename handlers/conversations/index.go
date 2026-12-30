@@ -15,6 +15,7 @@ import (
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
 
+	appconfig "app/config"
 	"app/middleware"
 	"app/models"
 	"app/services"
@@ -30,12 +31,13 @@ type UserProp struct {
 
 // TenantProp represents a tenant workspace exposed to Inertia pages.
 type TenantProp struct {
-	UUID         string  `json:"uuid"`
-	Name         string  `json:"name"`
-	Slug         string  `json:"slug"`
-	BrandPrimary string  `json:"brand_primary"`
-	BrandAccent  string  `json:"brand_accent"`
-	LogoURL      *string `json:"logo_url"`
+	UUID          string  `json:"uuid"`
+	Name          string  `json:"name"`
+	Slug          string  `json:"slug"`
+	BrandPrimary  string  `json:"brand_primary"`
+	BrandAccent   string  `json:"brand_accent"`
+	LogoURL       *string `json:"logo_url"`
+	DefaultLocale string  `json:"default_locale"`
 }
 
 // MembershipProp represents the user's membership in the active tenant.
@@ -54,6 +56,7 @@ type ConversationInboxProp struct {
 	Category  string     `json:"category"`
 	IsActive  bool       `json:"is_active"`
 	DeletedAt *time.Time `json:"deleted_at"`
+	OpenCount int        `json:"open_count"`
 }
 
 // ContactProp represents the public contact summary serialized in conversations.
@@ -110,19 +113,21 @@ type AttachmentProp struct {
 
 // MessageProp represents a sanitized message within a selected conversation.
 type MessageProp struct {
-	UUID              string           `json:"uuid"`
-	Direction         string           `json:"direction"`
-	SenderType        string           `json:"sender_type"`
-	SenderAgent       *AgentProp       `json:"sender_agent"`
-	Body              string           `json:"body"`
-	DeliveryStatus    string           `json:"delivery_status"`
-	ExternalMessageID *string          `json:"external_message_id"`
-	ChannelMetadata   map[string]any   `json:"channel_metadata"`
-	Attempts          int64            `json:"attempts"`
-	LastError         *string          `json:"last_error"`
-	Attachments       []AttachmentProp `json:"attachments"`
-	CreatedAt         time.Time        `json:"created_at"`
-	UpdatedAt         time.Time        `json:"updated_at"`
+	UUID              string            `json:"uuid"`
+	Direction         string            `json:"direction"`
+	SenderType        string            `json:"sender_type"`
+	SenderAgent       *AgentProp        `json:"sender_agent"`
+	Body              string            `json:"body"`
+	DeliveryStatus    string            `json:"delivery_status"`
+	ExternalMessageID *string           `json:"external_message_id"`
+	ChannelMetadata   map[string]any    `json:"channel_metadata"`
+	SystemEvent       *string           `json:"system_event,omitempty"`
+	SystemParams      map[string]string `json:"system_params,omitempty"`
+	Attempts          int64             `json:"attempts"`
+	LastError         *string           `json:"last_error"`
+	Attachments       []AttachmentProp  `json:"attachments"`
+	CreatedAt         time.Time         `json:"created_at"`
+	UpdatedAt         time.Time         `json:"updated_at"`
 }
 
 // ConversationDetailProp represents the selected conversation and its ordered messages.
@@ -132,13 +137,14 @@ type ConversationDetailProp struct {
 }
 
 type tenantRow struct {
-	ID           int64   `db:"id"`
-	UUID         string  `db:"uuid"`
-	Name         string  `db:"name"`
-	Slug         string  `db:"slug"`
-	BrandPrimary string  `db:"brand_primary"`
-	BrandAccent  string  `db:"brand_accent"`
-	LogoURL      *string `db:"logo_url"`
+	ID            int64   `db:"id"`
+	UUID          string  `db:"uuid"`
+	Name          string  `db:"name"`
+	Slug          string  `db:"slug"`
+	BrandPrimary  string  `db:"brand_primary"`
+	BrandAccent   string  `db:"brand_accent"`
+	LogoURL       *string `db:"logo_url"`
+	DefaultLocale string  `db:"default_locale"`
 }
 
 type conversationRow struct {
@@ -174,12 +180,18 @@ type conversationRow struct {
 }
 
 type inboxRow struct {
+	ID        int64      `db:"id"`
 	UUID      string     `db:"uuid"`
 	Name      string     `db:"name"`
 	Channel   string     `db:"channel"`
 	Category  string     `db:"category"`
 	IsActive  bool       `db:"is_active"`
 	DeletedAt *time.Time `db:"deleted_at"`
+}
+
+type inboxOpenCountRow struct {
+	InboxID int64 `db:"inbox_id"`
+	Count   int   `db:"count"`
 }
 
 type agentRow struct {
@@ -355,6 +367,12 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		return web.Fail(err)
 	}
 
+	appDefault := ""
+	if localeCfg := appconfig.LocaleFrom(r); localeCfg != nil {
+		appDefault = localeCfg.Default
+	}
+	tenantDefault := activeTenant.DefaultLocale
+
 	props := inertia.Props{
 		"auth.user": UserProp{
 			Name:  user.Name,
@@ -372,6 +390,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		"agents":                agents,
 		"contacts":              contacts,
 		"can_simulate_inbound":  canSimulateInbound,
+		"locale":                models.ResolveLocale(user.Locale, &tenantDefault, appDefault),
 	}
 	if selectedUUID != "" {
 		props["ai_turn_traces"] = aiTurnTraces
@@ -382,7 +401,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 
 func loadActiveTenants(ctx context.Context, userID, activeTenantID int64) ([]TenantProp, TenantProp, bool, error) {
 	rows, err := db.Select[tenantRow](ctx, `
-		SELECT t.id, t.uuid, t.name, t.slug, t.brand_primary, t.brand_accent, t.logo_url
+		SELECT t.id, t.uuid, t.name, t.slug, t.brand_primary, t.brand_accent, t.logo_url, t.default_locale
 		FROM tenants t
 		INNER JOIN tenant_users tu ON tu.tenant_id = t.id
 		WHERE tu.user_id = ?
@@ -399,12 +418,13 @@ func loadActiveTenants(ctx context.Context, userID, activeTenantID int64) ([]Ten
 
 	for _, row := range rows {
 		prop := TenantProp{
-			UUID:         row.UUID,
-			Name:         row.Name,
-			Slug:         row.Slug,
-			BrandPrimary: row.BrandPrimary,
-			BrandAccent:  row.BrandAccent,
-			LogoURL:      row.LogoURL,
+			UUID:          row.UUID,
+			Name:          row.Name,
+			Slug:          row.Slug,
+			BrandPrimary:  row.BrandPrimary,
+			BrandAccent:   row.BrandAccent,
+			LogoURL:       row.LogoURL,
+			DefaultLocale: row.DefaultLocale,
 		}
 		tenants = append(tenants, prop)
 		if row.ID == activeTenantID {
@@ -536,6 +556,7 @@ func conversationPaginationProp(p *pagination.Paginator[ConversationProp]) (map[
 func loadInboxes(ctx context.Context, tenantID int64) ([]ConversationInboxProp, error) {
 	rows, err := db.Table("inboxes").
 		Select(
+			"id",
 			"uuid",
 			"name",
 			"channel",
@@ -552,7 +573,9 @@ func loadInboxes(ctx context.Context, tenantID int64) ([]ConversationInboxProp, 
 	}
 
 	inboxes := make([]ConversationInboxProp, 0, len(rows))
+	inboxIDs := make([]int64, 0, len(rows))
 	for _, row := range rows {
+		inboxIDs = append(inboxIDs, row.ID)
 		inboxes = append(inboxes, ConversationInboxProp{
 			UUID:      row.UUID,
 			Name:      row.Name,
@@ -563,7 +586,41 @@ func loadInboxes(ctx context.Context, tenantID int64) ([]ConversationInboxProp, 
 		})
 	}
 
+	counts, err := loadInboxOpenCounts(ctx, tenantID, inboxIDs)
+	if err != nil {
+		return nil, err
+	}
+
+	for i, row := range rows {
+		inboxes[i].OpenCount = counts[row.ID]
+	}
+
 	return inboxes, nil
+}
+
+func loadInboxOpenCounts(ctx context.Context, tenantID int64, inboxIDs []int64) (map[int64]int, error) {
+	if len(inboxIDs) == 0 {
+		return map[int64]int{}, nil
+	}
+
+	rows, err := db.Table("conversations").
+		Select("inbox_id").
+		SelectRaw("COUNT(*) AS count").
+		WhereEq("tenant_id", tenantID).
+		WhereEq("status", models.ConversationStatusOpen).
+		WhereIn("inbox_id", inboxIDs).
+		GroupBy("inbox_id").
+		Get[inboxOpenCountRow](ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	counts := make(map[int64]int, len(rows))
+	for _, row := range rows {
+		counts[row.InboxID] = row.Count
+	}
+
+	return counts, nil
 }
 
 func loadAgents(ctx context.Context, tenantID int64) ([]AgentProp, error) {
@@ -717,6 +774,8 @@ func loadSelectedConversationWithID(ctx context.Context, tenantID int64, convUUI
 			attachments = []AttachmentProp{}
 		}
 
+		systemEvent, systemParams := projectSystemNote(msg.Direction, msg.SenderType, msg.ChannelMetadata.V)
+
 		messages = append(messages, MessageProp{
 			UUID:              msg.UUID,
 			Direction:         msg.Direction,
@@ -726,6 +785,8 @@ func loadSelectedConversationWithID(ctx context.Context, tenantID int64, convUUI
 			DeliveryStatus:    msg.DeliveryStatus,
 			ExternalMessageID: msg.ExternalMessageID,
 			ChannelMetadata:   normalizeMetadata(msg.ChannelMetadata.V),
+			SystemEvent:       systemEvent,
+			SystemParams:      systemParams,
 			Attempts:          msg.Attempts,
 			LastError:         sanitizeLastError(msg.LastError),
 			Attachments:       attachments,
@@ -809,6 +870,22 @@ func normalizeMetadata(meta map[string]any) map[string]any {
 	}
 
 	return meta
+}
+
+func projectSystemNote(direction, senderType string, metadata map[string]any) (*string, map[string]string) {
+	if direction != models.MessageDirectionInternalNote || senderType != models.MessageSenderTypeSystem {
+		return nil, nil
+	}
+
+	systemEvent, systemParams := models.ExtractSystemEvent(metadata)
+	if systemEvent == nil {
+		return nil, nil
+	}
+	if len(systemParams) == 0 {
+		systemParams = nil
+	}
+
+	return systemEvent, systemParams
 }
 
 // Raw last_error can carry upstream error bodies, stack traces, internal IDs, and credentials, so clients only ever receive a fixed safe message...

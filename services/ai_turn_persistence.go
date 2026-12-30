@@ -190,6 +190,7 @@ type resolvedTurnPersistencePlan struct {
 	responseText     string
 	handoffMessage   *string
 	systemNoteBody   string
+	systemEvent      string
 	aiPauseReason    string
 	turnLogTemplate  models.AITurnLog
 	alreadyPersisted *models.AITurnLog
@@ -417,7 +418,15 @@ func PersistAITurn(ctx context.Context, input AITurnPersistenceInput) (AITurnPer
 				pauseReason = &fallback
 			}
 
-			systemNote, err := createHandoffSystemNote(txCtx, plan.tenantID, conv.ID, plan.systemNoteBody, *pauseReason, now)
+			systemNote, err := createHandoffSystemNote(
+				txCtx,
+				plan.tenantID,
+				conv.ID,
+				plan.systemNoteBody,
+				*pauseReason,
+				plan.systemEvent,
+				now,
+			)
 			if err != nil {
 				return err
 			}
@@ -727,6 +736,7 @@ func resolveTurnPersistencePlan(input AITurnPersistenceInput) (resolvedTurnPersi
 	handoffMessage := resolveHandoffMessage(input, snapshot)
 	systemNoteBody := resolveSystemNoteBody(input, outcome)
 	aiPauseReason := resolveAIPauseReason(input, entry.Reason, outcome)
+	systemEvent := resolveHandoffSystemEvent(input, outcome, aiPauseReason)
 
 	return resolvedTurnPersistencePlan{
 		tenantID:         tenantID,
@@ -740,6 +750,7 @@ func resolveTurnPersistencePlan(input AITurnPersistenceInput) (resolvedTurnPersi
 		responseText:     responseText,
 		handoffMessage:   handoffMessage,
 		systemNoteBody:   systemNoteBody,
+		systemEvent:      systemEvent,
 		aiPauseReason:    aiPauseReason,
 		turnLogTemplate:  entry,
 	}, nil
@@ -975,6 +986,58 @@ func resolveAIPauseReason(input AITurnPersistenceInput, turnReason *string, outc
 	return models.AITurnLogOutcomeHandoffHuman
 }
 
+func resolveHandoffSystemEvent(input AITurnPersistenceInput, outcome, pauseReason string) string {
+	switch outcome {
+	case models.AITurnLogOutcomeHandoffHuman, models.AITurnLogOutcomeFallbackHandoff:
+	default:
+		return ""
+	}
+
+	if outcome == models.AITurnLogOutcomeFallbackHandoff {
+		return models.SystemEventAIFallbackHandoff
+	}
+
+	if input.JEVTurn != nil {
+		if code, ok := models.SanitizeSystemEventCode(input.JEVTurn.SystemNoteEvent); ok {
+			return code
+		}
+		return models.SystemEventJEVHandoff
+	}
+
+	if input.PreTurn != nil {
+		if code, ok := models.SanitizeSystemEventCode(input.PreTurn.SystemNoteEvent); ok {
+			return code
+		}
+		if input.PreTurn.Decision == AIPreTurnDecisionHandoffHuman {
+			return models.SystemEventMediaPolicyHandoff
+		}
+	}
+
+	if isMediaPolicyHandoffReason(pauseReason) {
+		return models.SystemEventMediaPolicyHandoff
+	}
+
+	switch strings.TrimSpace(input.SystemNoteBody) {
+	case defaultJEVFallbackHandoffSystemNote, defaultJEVRetryLimitHandoffSystemNote, defaultFallbackHandoffNote:
+		return models.SystemEventAIFallbackHandoff
+	case defaultJEVHandoffSystemNote:
+		return models.SystemEventJEVHandoff
+	}
+
+	return ""
+}
+
+func isMediaPolicyHandoffReason(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case PreTurnReasonMediaHandoffHuman,
+		PreTurnReasonMediaVisionUnsupported,
+		PreTurnReasonMediaAttachmentFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 func shouldCheckTurnRace(outcome string) bool {
 	switch outcome {
 	case models.AITurnLogOutcomeSent,
@@ -1080,29 +1143,40 @@ func createAIOutboundMessage(
 	return msg, nil
 }
 
+func buildHandoffSystemNoteMetadata(reason, systemEvent string) map[string]any {
+	return models.MergeSystemEventMetadata(
+		map[string]any{
+			"ai_handoff": true,
+			"reason":     reason,
+		},
+		systemEvent,
+		map[string]any{
+			models.SystemParamReason: reason,
+		},
+	)
+}
+
 func createHandoffSystemNote(
 	ctx context.Context,
 	tenantID int64,
 	conversationID int64,
 	body string,
 	reason string,
+	systemEvent string,
 	now time.Time,
 ) (models.Message, error) {
 	msg := models.Message{
-		TenantID:       tenantID,
-		UUID:           str.UUID7(),
-		ConversationID: conversationID,
-		Direction:      models.MessageDirectionInternalNote,
-		SenderType:     models.MessageSenderTypeSystem,
-		SenderAgentID:  nil,
-		Body:           body,
-		DeliveryStatus: models.MessageDeliveryStatusSent,
-		ChannelMetadata: db.NewJSON(map[string]any{
-			"ai_handoff": true,
-			"reason":     reason,
-		}),
-		CreatedAt: now,
-		UpdatedAt: now,
+		TenantID:        tenantID,
+		UUID:            str.UUID7(),
+		ConversationID:  conversationID,
+		Direction:       models.MessageDirectionInternalNote,
+		SenderType:      models.MessageSenderTypeSystem,
+		SenderAgentID:   nil,
+		Body:            body,
+		DeliveryStatus:  models.MessageDeliveryStatusSent,
+		ChannelMetadata: db.NewJSON(buildHandoffSystemNoteMetadata(reason, systemEvent)),
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
 	if err := model.Create(ctx, &msg); err != nil {
 		return models.Message{}, fmt.Errorf("ai turn persistence: create handoff system note: %w", err)

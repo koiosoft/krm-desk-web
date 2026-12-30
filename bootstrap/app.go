@@ -55,7 +55,10 @@ func Options() laravel.Options {
 			if err := appconfig.RegisterMedia(app); err != nil {
 				return err
 			}
-			return appconfig.RegisterAutomation(app)
+			if err := appconfig.RegisterAutomation(app); err != nil {
+				return err
+			}
+			return appconfig.RegisterLocale(app)
 		},
 		Services: laravel.BuildServices(services.New),
 	}
@@ -68,16 +71,25 @@ type sharedUser struct {
 
 func share(r *web.Request) (inertia.Props, error) {
 	var authUser any
+	var userLocale *string
 	if user := models.CurrentUser(r); user != nil {
 		authUser = sharedUser{
 			Name:  user.Name,
 			Email: user.Email,
 		}
+		userLocale = user.Locale
+	}
+
+	appDefault := ""
+	if localeCfg := appconfig.LocaleFrom(r); localeCfg != nil {
+		appDefault = localeCfg.Default
 	}
 
 	return inertia.Props{
-		"name":      config.From(r).App.Name,
-		"auth.user": authUser,
-		"status":    r.Session().Get("status"),
+		"name":              config.From(r).App.Name,
+		"auth.user":         authUser,
+		"status":            r.Session().Get("status"),
+		"locale":            models.ResolveLocale(userLocale, nil, appDefault),
+		"supported_locales": models.SupportedLocales(),
 	}, nil
 }

@@ -261,6 +261,7 @@ func TestCloseAbandonedConversationsForTenantSelectionCoalesceBatchesAndIsolatio
 			item.SystemNote.SenderAgentID != nil {
 			t.Fatalf("closed[%d] invalid system note: %+v", i, item.SystemNote)
 		}
+		assertInactivitySystemNoteMetadata(t, item.SystemNote)
 	}
 
 	if res.Closed[0].ConversationUpdated.UnreadCount != 3 {
@@ -290,6 +291,7 @@ func TestCloseAbandonedConversationsForTenantSelectionCoalesceBatchesAndIsolatio
 			if len(notes) != 1 || notes[0].SenderType != models.MessageSenderTypeSystem {
 				t.Fatalf("conversation %d notes = %+v, want 1 system note", id, notes)
 			}
+			assertInactivitySystemNoteMetadata(t, notes[0])
 		}
 
 		freshReloaded, err := model.Query[models.Conversation]().WhereEq("id", freshLastMsg.ID).First(txCtx)
@@ -403,5 +405,35 @@ func TestCloseAbandonedConversationsForTenantGuards(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatalf("transaction guard test err = %v", err)
+	}
+}
+
+func assertInactivitySystemNoteMetadata(t *testing.T, note models.Message) {
+	t.Helper()
+
+	if note.Body != services.InactivityAbandonedNoteBody {
+		t.Fatalf("note.Body = %q, want %q", note.Body, services.InactivityAbandonedNoteBody)
+	}
+
+	meta := note.ChannelMetadata.V
+	if meta["automation_event"] != "inactivity_abandoned" {
+		t.Fatalf("automation_event = %v, want %q", meta["automation_event"], "inactivity_abandoned")
+	}
+	if meta["previous_status"] != models.ConversationStatusOpen {
+		t.Fatalf("previous_status = %v, want %q", meta["previous_status"], models.ConversationStatusOpen)
+	}
+	if meta["system_event"] != models.SystemEventInactivityAbandoned {
+		t.Fatalf("raw system_event = %v, want %q", meta["system_event"], models.SystemEventInactivityAbandoned)
+	}
+	if _, exists := meta["system_params"]; exists {
+		t.Fatalf("unexpected system_params in inactivity note metadata: %v", meta["system_params"])
+	}
+
+	gotEvent, gotParams := models.ExtractSystemEvent(meta)
+	if gotEvent == nil || *gotEvent != models.SystemEventInactivityAbandoned {
+		t.Fatalf("ExtractSystemEvent code = %v, want %q", gotEvent, models.SystemEventInactivityAbandoned)
+	}
+	if len(gotParams) != 0 {
+		t.Fatalf("ExtractSystemEvent params = %v, want empty map", gotParams)
 	}
 }

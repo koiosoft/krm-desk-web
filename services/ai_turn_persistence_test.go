@@ -752,6 +752,18 @@ func TestPersistAITurnZeroTokenHandoffAndFallbackHandoff(t *testing.T) {
 			persisted.SystemNote.DeliveryStatus != models.MessageDeliveryStatusSent {
 			t.Fatalf("unexpected system note: %+v", persisted.SystemNote)
 		}
+		if persisted.SystemNote.ChannelMetadata.V["ai_handoff"] != true ||
+			persisted.SystemNote.ChannelMetadata.V["reason"] != services.PreTurnReasonMediaHandoffHuman ||
+			persisted.SystemNote.ChannelMetadata.V["system_event"] != models.SystemEventMediaPolicyHandoff {
+			t.Fatalf("unexpected media handoff note metadata: %+v", persisted.SystemNote.ChannelMetadata.V)
+		}
+		code, params := models.ExtractSystemEvent(persisted.SystemNote.ChannelMetadata.V)
+		if code == nil || *code != models.SystemEventMediaPolicyHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventMediaPolicyHandoff)
+		}
+		if len(params) != 1 || params[models.SystemParamReason] != services.PreTurnReasonMediaHandoffHuman {
+			t.Fatalf("ExtractSystemEvent params = %v", params)
+		}
 
 		if persisted.OutgoingMessage.Direction != models.MessageDirectionOutbound ||
 			persisted.OutgoingMessage.Body != configuredHandoff ||
@@ -939,6 +951,11 @@ func TestPersistAITurnZeroTokenHandoffAndFallbackHandoff(t *testing.T) {
 			persisted.TurnLog.DecisionCreditTier == nil || *persisted.TurnLog.DecisionCreditTier != models.AIModelCreditTier1x ||
 			persisted.TurnLog.PrimaryCreditTier == nil || *persisted.TurnLog.PrimaryCreditTier != models.AIModelCreditTier5x {
 			t.Fatalf("unexpected fallback_handoff result: %+v", persisted)
+		}
+		if persisted.SystemNote.ChannelMetadata.V["ai_handoff"] != true ||
+			persisted.SystemNote.ChannelMetadata.V["reason"] != fbReason ||
+			persisted.SystemNote.ChannelMetadata.V["system_event"] != models.SystemEventAIFallbackHandoff {
+			t.Fatalf("unexpected fallback handoff note metadata: %+v", persisted.SystemNote.ChannelMetadata.V)
 		}
 	})
 
@@ -2008,6 +2025,478 @@ func TestPersistAITurnSmartSilenceUnreadTransitionsAndBroadcaster(t *testing.T) 
 		conv := reloadConversation(t, ctx, fix.tenantID, fix.conversation.ID)
 		if conv.UnreadCount != 3 {
 			t.Fatalf("conv.UnreadCount after rollback = %d, want 3", conv.UnreadCount)
+		}
+	})
+}
+
+func TestPersistAITurnJEVHandoffSystemNoteMetadata(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	t.Run("JEV handoff note merges additive system_event=jev_handoff and preserves legacy metadata and body", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-jev-handoff-note")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		jevReason := "  Customer requested escalation to billing specialist  "
+		verdict := services.JEVVerdictHandoffHuman
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Draft never sent",
+			Usage:             llm.TokenUsage{PromptTokens: 30, CompletionTokens: 12, TotalTokens: 42},
+			LatencyMS:         120,
+		}
+		noteBody := "AI paused and handed off to a human agent by JEV supervisor."
+		jevTurn := services.JEVTurnResult{
+			FinalGeneration: genRes,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionHandoffHuman,
+				TurnLogOutcome:     models.AITurnLogOutcomeHandoffHuman,
+				Verdict:            &verdict,
+				RequestSystemNote:  true,
+				SystemNoteBody:     noteBody,
+				SystemNoteEvent:    models.SystemEventJEVHandoff,
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				LatencyMS:          80,
+				Reason:             &jevReason,
+			},
+			Action:                 services.SupervisorActionHandoffHuman,
+			TurnLogOutcome:         models.AITurnLogOutcomeHandoffHuman,
+			RequestSystemNote:      true,
+			SystemNoteBody:         noteBody,
+			SystemNoteEvent:        models.SystemEventJEVHandoff,
+			TotalPrimaryUsage:      genRes.Usage,
+			TotalPrimaryLatencyMS:  120,
+			TotalDecisionLatencyMS: 80,
+			Reason:                 &jevReason,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Generation: &genRes,
+			JEVTurn:    &jevTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+		if persisted.SystemNote == nil {
+			t.Fatal("expected JEV handoff system note")
+		}
+		if persisted.SystemNote.Body != noteBody {
+			t.Fatalf("SystemNote.Body = %q, want %q", persisted.SystemNote.Body, noteBody)
+		}
+
+		meta := persisted.SystemNote.ChannelMetadata.V
+		if meta["ai_handoff"] != true {
+			t.Fatalf("meta[ai_handoff] = %v, want true", meta["ai_handoff"])
+		}
+		if meta["reason"] != "Customer requested escalation to billing specialist" {
+			t.Fatalf("meta[reason] = %v, want trimmed reason", meta["reason"])
+		}
+		if meta["system_event"] != models.SystemEventJEVHandoff {
+			t.Fatalf("meta[system_event] = %v, want %q", meta["system_event"], models.SystemEventJEVHandoff)
+		}
+
+		code, params := models.ExtractSystemEvent(meta)
+		if code == nil || *code != models.SystemEventJEVHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventJEVHandoff)
+		}
+		if len(params) != 1 || params[models.SystemParamReason] != "Customer requested escalation to billing specialist" {
+			t.Fatalf("ExtractSystemEvent params = %v", params)
+		}
+	})
+
+	t.Run("JEV handoff system_params.reason applies shared 200-rune whitelist and redacts secrets/paths without truncating legacy reason", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-jev-handoff-sanitize")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		longReason := "Policy breach /var/app/secret.pem tenant_id=42 Bearer sk-or-v1-secret123456 " + strings.Repeat("á", 180)
+		verdict := services.JEVVerdictHandoffHuman
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Draft never sent",
+			Usage:             llm.TokenUsage{PromptTokens: 20, CompletionTokens: 10, TotalTokens: 30},
+			LatencyMS:         100,
+		}
+		jevTurn := services.JEVTurnResult{
+			FinalGeneration: genRes,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionHandoffHuman,
+				TurnLogOutcome:     models.AITurnLogOutcomeHandoffHuman,
+				Verdict:            &verdict,
+				RequestSystemNote:  true,
+				SystemNoteBody:     "AI paused and handed off to a human agent by JEV supervisor.",
+				SystemNoteEvent:    models.SystemEventJEVHandoff,
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				LatencyMS:          60,
+				Reason:             &longReason,
+			},
+			Action:                 services.SupervisorActionHandoffHuman,
+			TurnLogOutcome:         models.AITurnLogOutcomeHandoffHuman,
+			RequestSystemNote:      true,
+			SystemNoteBody:         "AI paused and handed off to a human agent by JEV supervisor.",
+			SystemNoteEvent:        models.SystemEventJEVHandoff,
+			TotalPrimaryUsage:      genRes.Usage,
+			TotalPrimaryLatencyMS:  100,
+			TotalDecisionLatencyMS: 60,
+			Reason:                 &longReason,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Generation: &genRes,
+			JEVTurn:    &jevTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		meta := persisted.SystemNote.ChannelMetadata.V
+		if meta["ai_handoff"] != true {
+			t.Fatalf("meta[ai_handoff] = %v, want true", meta["ai_handoff"])
+		}
+		legacyReason, _ := meta["reason"].(string)
+		if utf8.RuneCountInString(legacyReason) <= models.MaxSystemParamRunes {
+			t.Fatalf("expected legacy meta[reason] to preserve >200 rune sanitizeTurnReason length, got %d (%q)", utf8.RuneCountInString(legacyReason), legacyReason)
+		}
+
+		code, params := models.ExtractSystemEvent(meta)
+		if code == nil || *code != models.SystemEventJEVHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventJEVHandoff)
+		}
+		paramReason := params[models.SystemParamReason]
+		if gotRunes := utf8.RuneCountInString(paramReason); gotRunes != models.MaxSystemParamRunes {
+			t.Fatalf("system_params.reason rune count = %d, want %d (%q)", gotRunes, models.MaxSystemParamRunes, paramReason)
+		}
+		if !strings.HasSuffix(paramReason, "...") {
+			t.Fatalf("expected system_params.reason '...' suffix, got %q", paramReason)
+		}
+		for _, leaked := range []string{"/var/app/secret.pem", "=42", "sk-or-v1-secret123456"} {
+			if strings.Contains(paramReason, leaked) {
+				t.Fatalf("system_params.reason leaked %q: %q", leaked, paramReason)
+			}
+		}
+	})
+}
+
+func TestPersistAITurnMediaPolicyHandoffSystemNoteMetadata(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	t.Run("media-policy handoff preserves body and legacy metadata while merging additive system_event and system_params", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-media-handoff-note")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			if err := model.Update(txCtx, &fix.primaryModel, db.Values{"supports_vision": false}); err != nil {
+				return err
+			}
+			if err := model.Update(txCtx, &fix.defaultProfile, db.Values{
+				"media_policy": models.AIProfileMediaPolicyAnalyzeWithAI,
+			}); err != nil {
+				return err
+			}
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusPending)
+			return err
+		}); err != nil {
+			t.Fatalf("setup media handoff fixture: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+		if persisted.SystemNote == nil {
+			t.Fatal("expected media-policy handoff system note")
+		}
+		if persisted.SystemNote.Body != preTurn.SystemNoteBody {
+			t.Fatalf("SystemNote.Body = %q, want %q", persisted.SystemNote.Body, preTurn.SystemNoteBody)
+		}
+
+		meta := persisted.SystemNote.ChannelMetadata.V
+		if meta["ai_handoff"] != true {
+			t.Fatalf("meta[ai_handoff] = %v, want true", meta["ai_handoff"])
+		}
+		if meta["reason"] != services.PreTurnReasonMediaVisionUnsupported {
+			t.Fatalf("meta[reason] = %v, want %q", meta["reason"], services.PreTurnReasonMediaVisionUnsupported)
+		}
+		if meta["system_event"] != models.SystemEventMediaPolicyHandoff {
+			t.Fatalf("meta[system_event] = %v, want %q", meta["system_event"], models.SystemEventMediaPolicyHandoff)
+		}
+
+		code, params := models.ExtractSystemEvent(meta)
+		if code == nil || *code != models.SystemEventMediaPolicyHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventMediaPolicyHandoff)
+		}
+		if len(params) != 1 || params[models.SystemParamReason] != services.PreTurnReasonMediaVisionUnsupported {
+			t.Fatalf("ExtractSystemEvent params = %v", params)
+		}
+	})
+
+	t.Run("media-policy handoff strips disk paths and secrets and caps system_params.reason at 200 runes", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-media-handoff-sanitize")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		if err := (services.TenantContext{}).WithTenantOnlyTx(ctx, fix.tenantID, func(txCtx context.Context) error {
+			_, err := insertAttachmentForMessage(txCtx, fix.tenantID, fix.conversation.ID, fix.triggerMessageID, models.AttachmentStatusReady)
+			return err
+		}); err != nil {
+			t.Fatalf("setup attachment: %v", err)
+		}
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		sensitiveReason := "media_policy_handoff_human /var/app/storage/tenants/7/conversations/9/photo.png Bearer sk-or-v1-secret123456 " + strings.Repeat("á", 180)
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:       &preTurn,
+			AIPauseReason: sensitiveReason,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+
+		meta := persisted.SystemNote.ChannelMetadata.V
+		if meta["ai_handoff"] != true {
+			t.Fatalf("meta[ai_handoff] = %v, want true", meta["ai_handoff"])
+		}
+		if meta["system_event"] != models.SystemEventMediaPolicyHandoff {
+			t.Fatalf("meta[system_event] = %v, want %q", meta["system_event"], models.SystemEventMediaPolicyHandoff)
+		}
+
+		code, params := models.ExtractSystemEvent(meta)
+		if code == nil || *code != models.SystemEventMediaPolicyHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventMediaPolicyHandoff)
+		}
+		paramReason := params[models.SystemParamReason]
+		if gotRunes := utf8.RuneCountInString(paramReason); gotRunes != models.MaxSystemParamRunes {
+			t.Fatalf("system_params.reason rune count = %d, want %d (%q)", gotRunes, models.MaxSystemParamRunes, paramReason)
+		}
+		if !strings.HasSuffix(paramReason, "...") {
+			t.Fatalf("expected system_params.reason '...' suffix, got %q", paramReason)
+		}
+		for _, leaked := range []string{"/var/app/storage", "tenants/7", "photo.png", "sk-or-v1-secret123456"} {
+			if strings.Contains(paramReason, leaked) {
+				t.Fatalf("system_params.reason leaked %q: %q", leaked, paramReason)
+			}
+		}
+	})
+}
+
+func TestPersistAITurnAIFallbackHandoffSystemNoteMetadata(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	client.TravelTo(t0)
+
+	t.Run("JEV fallback handoff preserves body and legacy metadata while merging additive ai_fallback_handoff", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-fallback-handoff-note")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		handoffMsg := "Passing you to our support team."
+		fbReason := "jev_fallback_handoff_human: provider_timeout"
+		fbErr := "ai supervisor: decision provider timed out"
+		genRes := services.PrimaryGenerationResult{
+			PrimaryModelID:    fix.primaryModel.ID,
+			PrimaryModelUUID:  fix.primaryModel.UUID,
+			PrimaryCreditTier: models.AIModelCreditTier5x,
+			Content:           "Draft never sent",
+			Usage:             llm.TokenUsage{PromptTokens: 40, CompletionTokens: 15, TotalTokens: 55},
+			LatencyMS:         150,
+		}
+		noteBody := "AI paused and handed off to a human agent after JEV supervisor fallback."
+		jevTurn := services.JEVTurnResult{
+			FinalGeneration: genRes,
+			Supervision: services.JEVSupervisionResult{
+				JEVEnabled:         true,
+				Action:             services.SupervisorActionHandoffHuman,
+				TurnLogOutcome:     models.AITurnLogOutcomeFallbackHandoff,
+				HandoffMessage:     &handoffMsg,
+				RequestSystemNote:  true,
+				SystemNoteBody:     noteBody,
+				SystemNoteEvent:    models.SystemEventAIFallbackHandoff,
+				DecisionModelID:    fix.decisionModel.ID,
+				DecisionCreditTier: models.AIModelCreditTier1x,
+				LatencyMS:          5000,
+				FallbackApplied:    true,
+				FallbackAction:     models.AIProfileJEVFallbackActionHandoffHuman,
+				Reason:             &fbReason,
+				SanitizedError:     &fbErr,
+			},
+			Action:                 services.SupervisorActionHandoffHuman,
+			TurnLogOutcome:         models.AITurnLogOutcomeFallbackHandoff,
+			HandoffMessage:         &handoffMsg,
+			RequestSystemNote:      true,
+			SystemNoteBody:         noteBody,
+			SystemNoteEvent:        models.SystemEventAIFallbackHandoff,
+			TotalPrimaryUsage:      genRes.Usage,
+			TotalPrimaryLatencyMS:  150,
+			TotalDecisionLatencyMS: 5000,
+			Reason:                 &fbReason,
+			SanitizedError:         &fbErr,
+		}
+
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn:    &preTurn,
+			Generation: &genRes,
+			JEVTurn:    &jevTurn,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+		if persisted.SystemNote == nil {
+			t.Fatal("expected fallback handoff system note")
+		}
+		if persisted.SystemNote.Body != noteBody {
+			t.Fatalf("SystemNote.Body = %q, want %q", persisted.SystemNote.Body, noteBody)
+		}
+
+		meta := persisted.SystemNote.ChannelMetadata.V
+		if meta["ai_handoff"] != true {
+			t.Fatalf("meta[ai_handoff] = %v, want true", meta["ai_handoff"])
+		}
+		if meta["reason"] != fbReason {
+			t.Fatalf("meta[reason] = %v, want %q", meta["reason"], fbReason)
+		}
+		if meta["system_event"] != models.SystemEventAIFallbackHandoff {
+			t.Fatalf("meta[system_event] = %v, want %q", meta["system_event"], models.SystemEventAIFallbackHandoff)
+		}
+
+		code, params := models.ExtractSystemEvent(meta)
+		if code == nil || *code != models.SystemEventAIFallbackHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventAIFallbackHandoff)
+		}
+		if len(params) != 1 || params[models.SystemParamReason] != fbReason {
+			t.Fatalf("ExtractSystemEvent params = %v", params)
+		}
+	})
+
+	t.Run("direct fallback outcome without JEVTurn uses default fallback body, maps to ai_fallback_handoff, and sanitizes diagnostics", func(t *testing.T) {
+		fix := seedAITurnFixture(t, ctx, "persist-direct-fallback-sanitize")
+		setConversationWindow(t, ctx, fix.tenantID, fix.conversation.ID, t0.Add(24*time.Hour))
+
+		preTurn, err := services.EvaluateAIPreTurn(ctx, services.AIPreTurnInput{
+			TenantID:         fix.tenantID,
+			TenantUUID:       fix.tenantUUID,
+			ConversationID:   fix.conversation.ID,
+			ConversationUUID: fix.conversation.UUID,
+			TriggerMessageID: fix.triggerMessageID,
+		})
+		if err != nil {
+			t.Fatalf("EvaluateAIPreTurn: %v", err)
+		}
+
+		diagReason := "retry limit reached: provider failed at /var/app/storage/key.pem tenant_id=42 external_message_id=wamid.777 Bearer sk-or-v1-secret123456 " + strings.Repeat("á", 170)
+		persisted, err := services.PersistAITurn(ctx, services.AITurnPersistenceInput{
+			PreTurn: &preTurn,
+			Outcome: models.AITurnLogOutcomeFallbackHandoff,
+			Reason:  &diagReason,
+		})
+		if err != nil {
+			t.Fatalf("PersistAITurn: %v", err)
+		}
+		if persisted.SystemNote == nil {
+			t.Fatal("expected fallback handoff system note")
+		}
+		if persisted.SystemNote.Body != "AI paused and handed off to a human agent after fallback." {
+			t.Fatalf("unexpected fallback SystemNote.Body: %q", persisted.SystemNote.Body)
+		}
+
+		meta := persisted.SystemNote.ChannelMetadata.V
+		if meta["ai_handoff"] != true {
+			t.Fatalf("meta[ai_handoff] = %v, want true", meta["ai_handoff"])
+		}
+		legacyReason, _ := meta["reason"].(string)
+		if legacyReason == "" {
+			t.Fatal("expected legacy meta[reason] preserved")
+		}
+		if meta["system_event"] != models.SystemEventAIFallbackHandoff {
+			t.Fatalf("meta[system_event] = %v, want %q", meta["system_event"], models.SystemEventAIFallbackHandoff)
+		}
+
+		code, params := models.ExtractSystemEvent(meta)
+		if code == nil || *code != models.SystemEventAIFallbackHandoff {
+			t.Fatalf("ExtractSystemEvent code = %v, want %q", code, models.SystemEventAIFallbackHandoff)
+		}
+		paramReason := params[models.SystemParamReason]
+		if gotRunes := utf8.RuneCountInString(paramReason); gotRunes != models.MaxSystemParamRunes {
+			t.Fatalf("system_params.reason rune count = %d, want %d (%q)", gotRunes, models.MaxSystemParamRunes, paramReason)
+		}
+		if !strings.HasSuffix(paramReason, "...") {
+			t.Fatalf("expected system_params.reason '...' suffix, got %q", paramReason)
+		}
+		for _, leaked := range []string{"/var/app/storage", "=42", "wamid.777", "sk-or-v1-secret123456"} {
+			if strings.Contains(paramReason, leaked) {
+				t.Fatalf("system_params.reason leaked %q: %q", leaked, paramReason)
+			}
 		}
 	})
 }

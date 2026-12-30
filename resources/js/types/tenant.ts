@@ -10,6 +10,7 @@ export interface TenantSummary {
     brand_primary: string;
     brand_accent: string;
     logo_url: string | null;
+    default_locale?: string;
 }
 
 export interface Membership {

@@ -2,10 +2,12 @@ package conversations
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/db"
 )
@@ -19,6 +21,7 @@ func TestProjectAITurnTraceRowSanitizesAndProjectsExactFields(t *testing.T) {
 	var scannedChunks db.JSON[[]AITurnTraceChunkProp]
 	rawChunkJSON := `[{
 		"item_uuid": "00000000-0000-4000-8000-000000000011",
+		"item_title": "untrusted raw json title should be ignored",
 		"collection_uuid": "00000000-0000-4000-8000-000000000022",
 		"chunk_index": 3,
 		"source": "tenants/1/knowledge/42/secret.pdf Authorization: Bearer sk-or-v1-chunksecret12345 /var/data/private.txt [0.11, -0.22, 0.33, 0.44]",
@@ -124,7 +127,7 @@ func TestProjectAITurnTraceRowSanitizesAndProjectsExactFields(t *testing.T) {
 		t.Fatalf("retrieved_chunks = %#v, want 1 chunk", decoded["retrieved_chunks"])
 	}
 	chunkMap := chunks[0].(map[string]any)
-	expectedChunkKeys := []string{"item_uuid", "collection_uuid", "chunk_index", "source", "score"}
+	expectedChunkKeys := []string{"item_uuid", "item_title", "collection_uuid", "chunk_index", "source", "score"}
 	if len(chunkMap) != len(expectedChunkKeys) {
 		t.Fatalf("chunk key count = %d, want %d; got %#v", len(chunkMap), len(expectedChunkKeys), chunkMap)
 	}
@@ -132,6 +135,9 @@ func TestProjectAITurnTraceRowSanitizesAndProjectsExactFields(t *testing.T) {
 		if _, ok := chunkMap[key]; !ok {
 			t.Fatalf("chunk missing key %q", key)
 		}
+	}
+	if chunkMap["item_title"] != "Snippet #4" {
+		t.Fatalf("chunk item_title = %#v, want Snippet #4", chunkMap["item_title"])
 	}
 }
 
@@ -152,7 +158,7 @@ func TestProjectAITurnTraceRowHandlesNilAndNaN(t *testing.T) {
 	}
 
 	prop := projectAITurnTraceRow(row)
-	if len(prop.RetrievedChunks) != 1 || prop.RetrievedChunks[0].Score != 0 || prop.RetrievedChunks[0].Source != "always_include" {
+	if len(prop.RetrievedChunks) != 1 || prop.RetrievedChunks[0].Score != 0 || prop.RetrievedChunks[0].Source != "always_include" || prop.RetrievedChunks[0].ItemTitle != "Snippet #1" {
 		t.Fatalf("unexpected projected chunks: %+v", prop.RetrievedChunks)
 	}
 
@@ -184,5 +190,111 @@ func TestSanitizeTraceTextRedactsLongRawEmbeddingVectorBeforeTruncation(t *testi
 	want := "Retrieval failed for vector [REDACTED] during similarity search"
 	if *got != want {
 		t.Fatalf("sanitizeTraceText() = %q, want %q", *got, want)
+	}
+}
+
+func TestChunkTitleFallback(t *testing.T) {
+	if got := chunkTitleFallback(-1); got != "Snippet" {
+		t.Fatalf("chunkTitleFallback(-1) = %q, want Snippet", got)
+	}
+	if got := chunkTitleFallback(-42); got != "Snippet" {
+		t.Fatalf("chunkTitleFallback(-42) = %q, want Snippet", got)
+	}
+	if got := chunkTitleFallback(0); got != "Snippet #1" {
+		t.Fatalf("chunkTitleFallback(0) = %q, want Snippet #1", got)
+	}
+	if got := chunkTitleFallback(4); got != "Snippet #5" {
+		t.Fatalf("chunkTitleFallback(4) = %q, want Snippet #5", got)
+	}
+}
+
+func TestCollectAITurnTraceItemUUIDsDeduplicatesGuardsAndCaps(t *testing.T) {
+	u1 := "00000000-0000-4000-8000-000000000001"
+	u2 := "00000000-0000-4000-8000-000000000002"
+	u3 := "00000000-0000-4000-8000-000000000003"
+
+	traces := []AITurnTraceProp{
+		{
+			RetrievedChunks: []AITurnTraceChunkProp{
+				{ItemUUID: ""},
+				{ItemUUID: "not-a-uuid"},
+				{ItemUUID: "tenants/1/knowledge/manual.pdf"},
+				{ItemUUID: " " + strings.ToUpper(u1) + " "},
+				{ItemUUID: u1},
+				{ItemUUID: u2},
+			},
+		},
+		{
+			RetrievedChunks: []AITurnTraceChunkProp{
+				{ItemUUID: u2},
+				{ItemUUID: u3},
+			},
+		},
+	}
+
+	got := collectAITurnTraceItemUUIDs(traces, 2)
+	if len(got) != 2 || got[0] != u1 || got[1] != u2 {
+		t.Fatalf("collectAITurnTraceItemUUIDs(limit=2) = %#v, want [%q, %q]", got, u1, u2)
+	}
+
+	// Verify defensive global cap in production constant range (500..1000).
+	if maxAITurnTraceItemLookupUUIDs < 500 || maxAITurnTraceItemLookupUUIDs > 1000 {
+		t.Fatalf("maxAITurnTraceItemLookupUUIDs = %d, want in [500, 1000]", maxAITurnTraceItemLookupUUIDs)
+	}
+
+	manyTraces := make([]AITurnTraceProp, 0, 12)
+	for traceIdx := 0; traceIdx < 12; traceIdx++ {
+		chunks := make([]AITurnTraceChunkProp, 0, 50)
+		for chunkIdx := 0; chunkIdx < 50; chunkIdx++ {
+			id := traceIdx*50 + chunkIdx + 1
+			chunks = append(chunks, AITurnTraceChunkProp{
+				ItemUUID: fmt.Sprintf("00000000-0000-4000-8000-%012d", id),
+			})
+		}
+		manyTraces = append(manyTraces, AITurnTraceProp{RetrievedChunks: chunks})
+	}
+
+	capped := collectAITurnTraceItemUUIDs(manyTraces, maxAITurnTraceItemLookupUUIDs)
+	if len(capped) != maxAITurnTraceItemLookupUUIDs {
+		t.Fatalf("capped len = %d, want %d", len(capped), maxAITurnTraceItemLookupUUIDs)
+	}
+}
+
+func TestApplyAITurnTraceItemTitlesAndRuneSanitization(t *testing.T) {
+	u1 := "00000000-0000-4000-8000-000000000011"
+	uMissing := "00000000-0000-4000-8000-000000000099"
+
+	traces := []AITurnTraceProp{
+		{
+			RetrievedChunks: []AITurnTraceChunkProp{
+				{ItemUUID: strings.ToUpper(u1), ChunkIndex: 0},
+				{ItemUUID: uMissing, ChunkIndex: 2},
+				{ItemUUID: "malformed-item-uuid", ChunkIndex: -1},
+			},
+		},
+	}
+
+	applyAITurnTraceItemTitles(traces, map[string]string{
+		u1: "Política de Devoluciones",
+	})
+
+	chunks := traces[0].RetrievedChunks
+	if chunks[0].ItemTitle != "Política de Devoluciones" {
+		t.Fatalf("chunks[0].ItemTitle = %q, want Política de Devoluciones", chunks[0].ItemTitle)
+	}
+	if chunks[1].ItemTitle != "Snippet #3" {
+		t.Fatalf("chunks[1].ItemTitle = %q, want Snippet #3", chunks[1].ItemTitle)
+	}
+	if chunks[2].ItemTitle != "Snippet" {
+		t.Fatalf("chunks[2].ItemTitle = %q, want Snippet", chunks[2].ItemTitle)
+	}
+
+	longTitle := strings.Repeat("á", 175)
+	sanitized := sanitizeTraceText(&longTitle, maxAITurnTraceItemTitleRunes)
+	if sanitized == nil {
+		t.Fatal("expected non-nil sanitized title")
+	}
+	if utf8.RuneCountInString(*sanitized) != 160 || !strings.HasSuffix(*sanitized, "...") {
+		t.Fatalf("sanitized title rune count = %d (%q), want 160 ending in ...", utf8.RuneCountInString(*sanitized), *sanitized)
 	}
 }

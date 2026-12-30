@@ -26,17 +26,21 @@ func TestWebRoutesNamedResolutionAndMiddlewareWiring(t *testing.T) {
 			}
 			route.Get("/probe-route-names", func(r *web.Request) *web.Response {
 				names := []struct {
-					key  string
-					name string
+					key    string
+					name   string
+					params []any
 				}{
 					{key: "login", name: "login"},
 					{key: "logout", name: "logout"},
 					{key: "dashboard", name: "dashboard"},
 					{key: "tenant_switch", name: "tenant.switch"},
+					{key: "locale_update", name: "locale.update"},
+					{key: "conversations_assign", name: "conversations.assign", params: []any{"550e8400-e29b-41d4-a716-446655440000"}},
+					{key: "presence_availability", name: "presence.availability"},
 				}
 				out := make(map[string]string, len(names))
 				for _, entry := range names {
-					link, err := urls.Route(r, entry.name)
+					link, err := urls.Route(r, entry.name, entry.params...)
 					if err != nil {
 						return web.Fail(err)
 					}
@@ -53,7 +57,10 @@ func TestWebRoutesNamedResolutionAndMiddlewareWiring(t *testing.T) {
 		AssertJSONPath("login", "http://example.com/login").
 		AssertJSONPath("logout", "http://example.com/logout").
 		AssertJSONPath("dashboard", "http://example.com/dashboard").
-		AssertJSONPath("tenant_switch", "http://example.com/tenant/switch")
+		AssertJSONPath("tenant_switch", "http://example.com/tenant/switch").
+		AssertJSONPath("locale_update", "http://example.com/locale").
+		AssertJSONPath("conversations_assign", "http://example.com/conversations/550e8400-e29b-41d4-a716-446655440000/assign").
+		AssertJSONPath("presence_availability", "http://example.com/presence/availability")
 
 	// Guest requests to auth-protected routes redirect to /login.
 	client.WithoutRedirects().Post("/logout", nil).AssertRedirect("/login")
@@ -61,9 +68,30 @@ func TestWebRoutesNamedResolutionAndMiddlewareWiring(t *testing.T) {
 	client.WithoutRedirects().Post("/tenant/switch", url.Values{
 		"tenant_uuid": {"550e8400-e29b-41d4-a716-446655440000"},
 	}).AssertRedirect("/login")
+	client.WithoutRedirects().Post("/locale", url.Values{
+		"locale": {"en"},
+	}).AssertRedirect("/login")
+	client.WithoutRedirects().Post("/conversations/550e8400-e29b-41d4-a716-446655440000/assign", url.Values{
+		"agent_uuid": {"550e8400-e29b-41d4-a716-446655440001"},
+	}).AssertRedirect("/login")
+	client.WithoutRedirects().Post("/presence/availability", url.Values{
+		"availability": {"away"},
+	}).AssertRedirect("/login")
+
+	// Non-UUID conversation assignment paths do not match the UUID constraint.
+	client.WithoutRedirects().Post("/conversations/not-a-uuid/assign", url.Values{
+		"agent_uuid": {"550e8400-e29b-41d4-a716-446655440001"},
+	}).AssertStatus(http.StatusNotFound)
 
 	// Cross-site POST mutations enforce native web CSRF protection.
-	for _, path := range []string{"/login", "/logout", "/tenant/switch"} {
+	for _, path := range []string{
+		"/login",
+		"/logout",
+		"/tenant/switch",
+		"/locale",
+		"/conversations/550e8400-e29b-41d4-a716-446655440000/assign",
+		"/presence/availability",
+	} {
 		client.WithHeader("Sec-Fetch-Site", "cross-site").
 			Post(path, nil).
 			AssertStatus(http.StatusForbidden)
@@ -105,6 +133,28 @@ func TestAuthenticatedUserWithDeactivatedActiveTenantCanSwitchOrLogout(t *testin
 		Post("/tenant/switch", url.Values{"tenant_uuid": {activeTenant.UUID}}).
 		AssertRedirect("/dashboard").
 		AssertSessionHas(middleware.ActiveTenantSessionKey, activeTenant.ID)
+
+	// Locale update with a deactivated active_tenant_id succeeds (no TenantContextTx blocking it).
+	client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: inactiveTenant.ID}).
+		PostJSON("/locale", map[string]any{"locale": "en"}).
+		AssertOK().
+		AssertJSONPath("locale", "en")
+
+	// Tenant-scoped routes with a deactivated active_tenant_id are blocked by TenantContextTx.
+	client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: inactiveTenant.ID}).
+		PostJSON("/conversations/550e8400-e29b-41d4-a716-446655440000/assign", map[string]any{
+			"agent_uuid": "550e8400-e29b-41d4-a716-446655440001",
+		}).
+		AssertRedirect("/login")
+	client.WithoutRedirects().
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: inactiveTenant.ID}).
+		PostJSON("/presence/availability", map[string]any{"availability": "away"}).
+		AssertRedirect("/login")
 
 	// Logout with a deactivated active_tenant_id succeeds (no TenantContextTx blocking it).
 	client.WithoutRedirects().

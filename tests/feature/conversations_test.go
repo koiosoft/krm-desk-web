@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"go.laravel.com/broadcast"
 	"go.laravel.com/broadcasttest"
@@ -382,6 +383,15 @@ func TestConversationsIndexListsHistoryIncludingSoftDeletedInboxesAndFilters(t *
 
 	if third["assigned_agent"] != nil {
 		t.Fatalf("expected unassigned conversation assigned_agent to be null, got %#v", third["assigned_agent"])
+	}
+
+	inboxesProp, ok := payload.Props["inboxes"].([]any)
+	if !ok || len(inboxesProp) != 1 {
+		t.Fatalf("expected 1 active inbox in inboxes prop, got %#v", payload.Props["inboxes"])
+	}
+	activeInboxProp := inboxesProp[0].(map[string]any)
+	if openCount, exists := activeInboxProp["open_count"]; !exists || openCount != float64(1) {
+		t.Fatalf("expected active inbox open_count = 1, got %#v (exists=%v)", openCount, exists)
 	}
 
 	// Filter by category=billing returns historical conversation from soft-deleted inbox.
@@ -1473,6 +1483,9 @@ func TestConversationsIndexScopesInboxesAgentsAndContactsToActiveTenant(t *testi
 			}
 			if name, ok := m["name"].(string); ok && strings.Contains(name, "Deleted Scope Inbox") {
 				t.Fatalf("soft-deleted inbox name leaked: %s", name)
+			}
+			if openCount, exists := m["open_count"]; !exists || openCount != float64(0) {
+				t.Fatalf("expected active inbox open_count = 0, got %#v (exists=%v)", openCount, exists)
 			}
 		}
 	}
@@ -2731,6 +2744,7 @@ func TestConversationsShowIncludesSanitizedAITurnTracesAndIndexOmitsKey(t *testi
 	}
 	allowedChunkKeys := map[string]bool{
 		"item_uuid":       true,
+		"item_title":      true,
 		"collection_uuid": true,
 		"chunk_index":     true,
 		"source":          true,
@@ -2780,6 +2794,7 @@ func TestConversationsShowIncludesSanitizedAITurnTracesAndIndexOmitsKey(t *testi
 		}
 	}
 	if chunk0["item_uuid"] != "00000000-0000-4000-8000-000000003001" ||
+		chunk0["item_title"] != "Snippet #3" ||
 		chunk0["collection_uuid"] != "00000000-0000-4000-8000-000000003002" ||
 		chunk0["source"] != "[REDACTED]" {
 		t.Fatalf("unexpected projected chunk0: %#v", chunk0)
@@ -2804,4 +2819,251 @@ func TestConversationsShowIncludesSanitizedAITurnTracesAndIndexOmitsKey(t *testi
 
 	// 4. Foreign conversation returns 404.
 	authed.Get("/conversations/" + foreignConvUUID).AssertStatus(http.StatusNotFound)
+}
+
+func TestConversationsShowEnrichesAITurnTraceChunkTitlesWithTenantIsolation(t *testing.T) {
+	client := newConversationsTestClient(t)
+	ctx := client.Context()
+
+	user := seedDashboardUser(t, client, "Trace Title Agent", "conv-trace-title-alice@example.test")
+	otherUser := seedDashboardUser(t, client, "Trace Title Foreign", "conv-trace-title-bob@example.test")
+
+	tenant1 := seedDashboardTenant(t, ctx, "KOIOSOFT", "koiosoft-trace-title", "#0f172a", "#38bdf8", nil, true)
+	tenant2 := seedDashboardTenant(t, ctx, "DEMO Tenant", "demo-trace-title", "#111111", "#222222", nil, true)
+	seedDashboardMembership(t, ctx, tenant1.ID, user.ID, "admin", "online", nil)
+	seedDashboardMembership(t, ctx, tenant2.ID, otherUser.ID, "admin", "online", nil)
+
+	const (
+		validItemUUID     = "00000000-0000-4000-8000-000000006001"
+		longDirtyItemUUID = "00000000-0000-4000-8000-000000006002"
+		blankItemUUID     = "00000000-0000-4000-8000-000000006003"
+		missingItemUUID   = "00000000-0000-4000-8000-000000006004"
+		foreignItemUUID   = "00000000-0000-4000-8000-000000006005"
+		collectionUUID    = "00000000-0000-4000-8000-000000006101"
+	)
+
+	var (
+		convUUID string
+		turnUUID string
+		tc       services.TenantContext
+	)
+
+	longDirtyTitle := "Guía /var/app/secret.txt sk-or-v1-secretkey12345 " + strings.Repeat("á", 170)
+
+	if err := tc.WithTenantTx(ctx, tenant1.ID, user.ID, func(txCtx context.Context) error {
+		inb := models.Inbox{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000006201",
+			Name:     "Title Trace Inbox",
+			Channel:  models.InboxChannelWhatsApp,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &inb, inbox.Config{"access_token": "title-trace-secret"}); err != nil {
+			return err
+		}
+
+		contact := models.Contact{
+			TenantID: tenant1.ID,
+			UUID:     "00000000-0000-4000-8000-000000006301",
+			Name:     "Title Trace Contact",
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+
+		conv := models.Conversation{
+			TenantID:  tenant1.ID,
+			UUID:      "00000000-0000-4000-8000-000000006401",
+			InboxID:   inb.ID,
+			ContactID: contact.ID,
+			Status:    models.ConversationStatusOpen,
+		}
+		if err := model.Create(txCtx, &conv); err != nil {
+			return err
+		}
+		convUUID = conv.UUID
+
+		col := models.KnowledgeCollection{
+			TenantID:   tenant1.ID,
+			UUID:       collectionUUID,
+			Name:       "Business Snippets",
+			Slug:       "business-snippets-t1",
+			Kind:       models.KnowledgeCollectionKindBusinessSnippets,
+			Visibility: models.KnowledgeCollectionVisibilityAIOnly,
+			IsActive:   true,
+		}
+		if err := model.Create(txCtx, &col); err != nil {
+			return err
+		}
+
+		items := []models.KnowledgeItem{
+			{
+				TenantID:      tenant1.ID,
+				UUID:          validItemUUID,
+				CollectionID:  col.ID,
+				Slug:          "returns-policy",
+				Title:         "Política de Devoluciones",
+				Content:       "Returns within 30 days.",
+				InjectionMode: models.KnowledgeItemInjectionModeOnDemand,
+				ContentHash:   services.ComputeKnowledgeContentHash("Política de Devoluciones", "Returns within 30 days.", models.KnowledgeItemInjectionModeOnDemand),
+				IndexStatus:   models.KnowledgeItemIndexStatusReady,
+			},
+			{
+				TenantID:      tenant1.ID,
+				UUID:          longDirtyItemUUID,
+				CollectionID:  col.ID,
+				Slug:          "long-dirty",
+				Title:         longDirtyTitle,
+				Content:       "Long dirty item content.",
+				InjectionMode: models.KnowledgeItemInjectionModeOnDemand,
+				ContentHash:   services.ComputeKnowledgeContentHash(longDirtyTitle, "Long dirty item content.", models.KnowledgeItemInjectionModeOnDemand),
+				IndexStatus:   models.KnowledgeItemIndexStatusReady,
+			},
+			{
+				TenantID:      tenant1.ID,
+				UUID:          blankItemUUID,
+				CollectionID:  col.ID,
+				Slug:          "blank-title",
+				Title:         "   \n\t  ",
+				Content:       "Blank title item content.",
+				InjectionMode: models.KnowledgeItemInjectionModeOnDemand,
+				ContentHash:   services.ComputeKnowledgeContentHash("   \n\t  ", "Blank title item content.", models.KnowledgeItemInjectionModeOnDemand),
+				IndexStatus:   models.KnowledgeItemIndexStatusReady,
+			},
+		}
+		for i := range items {
+			if err := model.Create(txCtx, &items[i]); err != nil {
+				return err
+			}
+		}
+
+		turnUUID = "00000000-0000-4000-8000-000000006501"
+		chunksJSON := fmt.Sprintf(`[
+			{"item_uuid": %q, "collection_uuid": %q, "chunk_index": 0, "source": "hybrid", "score": 0.91},
+			{"item_uuid": %q, "collection_uuid": %q, "chunk_index": 1, "source": "hybrid", "score": 0.85},
+			{"item_uuid": %q, "collection_uuid": %q, "chunk_index": 2, "source": "hybrid", "score": 0.72},
+			{"item_uuid": %q, "collection_uuid": %q, "chunk_index": 3, "source": "hybrid", "score": 0.61},
+			{"item_uuid": %q, "collection_uuid": %q, "chunk_index": 4, "source": "hybrid", "score": 0.55},
+			{"item_uuid": "not-a-valid-uuid", "collection_uuid": %q, "chunk_index": 5, "source": "hybrid", "score": 0.44},
+			{"item_uuid": "bad-uuid-neg", "collection_uuid": %q, "chunk_index": -1, "source": "hybrid", "score": 0.33}
+		]`, strings.ToUpper(validItemUUID), collectionUUID, longDirtyItemUUID, collectionUUID, blankItemUUID, collectionUUID, missingItemUUID, collectionUUID, foreignItemUUID, collectionUUID, collectionUUID, collectionUUID)
+
+		_, err := db.Exec(txCtx, `
+			INSERT INTO ai_turn_logs (
+				tenant_id, uuid, conversation_id, outcome, retrieval_mode, retrieved_chunks
+			)
+			VALUES (?, ?, ?, ?, ?, ?::jsonb)
+		`, tenant1.ID, turnUUID, conv.ID, models.AITurnLogOutcomeSent, models.AITurnLogRetrievalModeHybrid, chunksJSON)
+		return err
+	}); err != nil {
+		t.Fatalf("seed tenant1 title enrichment fixture: %v", err)
+	}
+
+	if err := tc.WithTenantTx(ctx, tenant2.ID, otherUser.ID, func(txCtx context.Context) error {
+		fCol := models.KnowledgeCollection{
+			TenantID:   tenant2.ID,
+			UUID:       "00000000-0000-4000-8000-000000006901",
+			Name:       "Foreign Snippets",
+			Slug:       "foreign-snippets-t2",
+			Kind:       models.KnowledgeCollectionKindBusinessSnippets,
+			Visibility: models.KnowledgeCollectionVisibilityAIOnly,
+			IsActive:   true,
+		}
+		if err := model.Create(txCtx, &fCol); err != nil {
+			return err
+		}
+		fItem := models.KnowledgeItem{
+			TenantID:      tenant2.ID,
+			UUID:          foreignItemUUID,
+			CollectionID:  fCol.ID,
+			Slug:          "foreign-pricing",
+			Title:         "Secret Foreign Pricing",
+			Content:       "Foreign confidential pricing.",
+			InjectionMode: models.KnowledgeItemInjectionModeOnDemand,
+			ContentHash:   services.ComputeKnowledgeContentHash("Secret Foreign Pricing", "Foreign confidential pricing.", models.KnowledgeItemInjectionModeOnDemand),
+			IndexStatus:   models.KnowledgeItemIndexStatusReady,
+		}
+		return model.Create(txCtx, &fItem)
+	}); err != nil {
+		t.Fatalf("seed tenant2 foreign item fixture: %v", err)
+	}
+
+	authed := client.WithHeader("X-Inertia", "true").
+		WithHeader("X-Inertia-Version", inertiaVersion(t, client)).
+		ActingAs(&user).
+		WithSession(map[string]any{middleware.ActiveTenantSessionKey: tenant1.ID})
+
+	res := authed.Get("/conversations/" + convUUID).AssertOK()
+	for _, forbidden := range []string{
+		"Secret Foreign Pricing",
+		"/var/app/secret.txt",
+		"sk-or-v1-secretkey12345",
+	} {
+		if strings.Contains(res.Body, forbidden) {
+			t.Fatalf("GET /conversations/{uuid} leaked %q", forbidden)
+		}
+	}
+
+	var payload conversationsInertiaPayload
+	if err := json.Unmarshal([]byte(res.Body), &payload); err != nil {
+		t.Fatalf("unmarshal show payload: %v", err)
+	}
+	traces, ok := payload.Props["ai_turn_traces"].([]any)
+	if !ok || len(traces) != 1 {
+		t.Fatalf("expected 1 trace, got %#v", payload.Props["ai_turn_traces"])
+	}
+	chunks := traces[0].(map[string]any)["retrieved_chunks"].([]any)
+	if len(chunks) != 7 {
+		t.Fatalf("expected 7 chunks, got %d", len(chunks))
+	}
+
+	gotTitle := func(idx int) string {
+		v, _ := chunks[idx].(map[string]any)["item_title"].(string)
+		return v
+	}
+
+	if gotTitle(0) != "Política de Devoluciones" {
+		t.Fatalf("chunk[0].item_title = %q, want Política de Devoluciones", gotTitle(0))
+	}
+	dirtyGot := gotTitle(1)
+	if utf8.RuneCountInString(dirtyGot) != 160 || !strings.HasSuffix(dirtyGot, "...") || !strings.HasPrefix(dirtyGot, "Guía [REDACTED] [REDACTED]") {
+		t.Fatalf("chunk[1].item_title = %q (runes=%d), want sanitized 160-rune prefix", dirtyGot, utf8.RuneCountInString(dirtyGot))
+	}
+	if gotTitle(2) != "Snippet #3" {
+		t.Fatalf("chunk[2].item_title = %q, want Snippet #3 for unusable whitespace title", gotTitle(2))
+	}
+	if gotTitle(3) != "Snippet #4" {
+		t.Fatalf("chunk[3].item_title = %q, want Snippet #4 for missing item", gotTitle(3))
+	}
+	if gotTitle(4) != "Snippet #5" {
+		t.Fatalf("chunk[4].item_title = %q, want Snippet #5 for cross-tenant RLS-isolated item", gotTitle(4))
+	}
+	if gotTitle(5) != "Snippet #6" {
+		t.Fatalf("chunk[5].item_title = %q, want Snippet #6 for non-UUID item_uuid", gotTitle(5))
+	}
+	if gotTitle(6) != "Snippet" {
+		t.Fatalf("chunk[6].item_title = %q, want Snippet for ChunkIndex < 0", gotTitle(6))
+	}
+
+	// Verify stored ai_turn_logs.retrieved_chunks in DB remains un-enriched (no item_title persisted).
+	var storedRaw string
+	if err := tc.WithTenantTx(ctx, tenant1.ID, user.ID, func(txCtx context.Context) error {
+		row, err := db.Table("ai_turn_logs").
+			Select("retrieved_chunks").
+			WhereEq("tenant_id", tenant1.ID).
+			WhereEq("uuid", turnUUID).
+			First[struct {
+			RetrievedChunks string `db:"retrieved_chunks"`
+		}](txCtx)
+		if err != nil {
+			return err
+		}
+		storedRaw = row.RetrievedChunks
+		return nil
+	}); err != nil {
+		t.Fatalf("read stored retrieved_chunks: %v", err)
+	}
+	if strings.Contains(storedRaw, "item_title") || strings.Contains(storedRaw, "Política de Devoluciones") {
+		t.Fatalf("stored ai_turn_logs.retrieved_chunks must not gain resolved item_title, got %s", storedRaw)
+	}
 }

@@ -336,6 +336,7 @@ func TestSuperviseResponseStrictJSONContractAndActionTranslation(t *testing.T) {
 		repeatedRetryRes.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
 		!repeatedRetryRes.FallbackApplied || !repeatedRetryRes.RetryLimitReached ||
 		!repeatedRetryRes.RequestSystemNote ||
+		repeatedRetryRes.SystemNoteEvent != models.SystemEventAIFallbackHandoff ||
 		repeatedRetryRes.RetryCount != 1 ||
 		repeatedRetryRes.Reason == nil || len([]rune(*repeatedRetryRes.Reason)) != 240 || !strings.HasSuffix(*repeatedRetryRes.Reason, "...") {
 		t.Fatalf("unexpected repeated RETRY result: %+v", repeatedRetryRes)
@@ -355,6 +356,7 @@ func TestSuperviseResponseStrictJSONContractAndActionTranslation(t *testing.T) {
 	if handoffRes.Action != services.SupervisorActionHandoffHuman ||
 		handoffRes.TurnLogOutcome != models.AITurnLogOutcomeHandoffHuman ||
 		!handoffRes.RequestSystemNote ||
+		handoffRes.SystemNoteEvent != models.SystemEventJEVHandoff ||
 		handoffRes.HandoffMessage == nil || *handoffRes.HandoffMessage != "Connecting you with a specialist now." ||
 		handoffRes.Verdict == nil || *handoffRes.Verdict != services.JEVVerdictHandoffHuman {
 		t.Fatalf("unexpected HANDOFF_HUMAN result: %+v", handoffRes)
@@ -467,7 +469,8 @@ func TestSuperviseResponseFallbacksOnInvalidJSONTimeoutsAndErrors(t *testing.T) 
 			res.TurnLogOutcome != models.AITurnLogOutcomeFallbackHandoff ||
 			res.ResponseText != "" ||
 			res.HandoffMessage == nil || *res.HandoffMessage != "Connecting you with a specialist now." ||
-			!res.RequestSystemNote || res.SystemNoteBody == "" {
+			!res.RequestSystemNote || res.SystemNoteBody == "" ||
+			res.SystemNoteEvent != models.SystemEventAIFallbackHandoff {
 			t.Fatalf("unexpected handoff_human fallback result: %+v", res)
 		}
 	}
@@ -705,7 +708,8 @@ func TestSuperviseTurnBoundedRetryAndRepeatedRetryHandoff(t *testing.T) {
 		turnRepeatedRetry.RetryCount != 1 ||
 		turnRepeatedRetry.RegenerationCount != 1 ||
 		!turnRepeatedRetry.Supervision.RetryLimitReached ||
-		!turnRepeatedRetry.RequestSystemNote {
+		!turnRepeatedRetry.RequestSystemNote ||
+		turnRepeatedRetry.SystemNoteEvent != models.SystemEventAIFallbackHandoff {
 		t.Fatalf("unexpected Scenario B result: %+v", turnRepeatedRetry)
 	}
 

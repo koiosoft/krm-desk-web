@@ -17,9 +17,11 @@ import (
 	"context"
 	"encoding/json"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	laravel "go.laravel.com"
 	"go.laravel.com/crypt"
@@ -654,5 +656,713 @@ func TestConversationPaginationPropIsTheOnlyShapeChange(t *testing.T) {
 	}
 	if string(afterRaw) != string(rawFramework) {
 		t.Errorf("wrapper mutated the framework paginator's serialization")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// TASK017: Safe structured system-note projection on MessageProp.
+// ---------------------------------------------------------------------------
+
+func TestProjectSystemNoteCatalogueSanitizationAndOmission(t *testing.T) {
+	t.Run("accepts every code in closed catalogue and trims whitespace", func(t *testing.T) {
+		for _, code := range models.SupportedSystemEventCodes() {
+			gotEvent, gotParams := projectSystemNote(
+				models.MessageDirectionInternalNote,
+				models.MessageSenderTypeSystem,
+				map[string]any{"system_event": " \t" + code + "\n "},
+			)
+			if gotEvent == nil || *gotEvent != code {
+				t.Fatalf("projectSystemNote(%q) event = %v, want %q", code, gotEvent, code)
+			}
+			if gotParams != nil {
+				t.Fatalf("projectSystemNote(%q) params = %#v, want nil when absent", code, gotParams)
+			}
+		}
+	})
+
+	t.Run("whitelists only string agent_name/reason, sanitizes sensitive text, and caps at 200 runes", func(t *testing.T) {
+		raw := map[string]any{
+			"system_event": "  jev_handoff  ",
+			"system_params": map[string]any{
+				"agent_name":          "  Ana\tMaría\nLópez  ",
+				"reason":              "  Upstream failed https://user:topsecret@api.example.com Bearer sk-or-v1-secret123456 webhook_secret=whsec_supersecret99 tenant_id=42 agent_id=7 user_id=9 /var/app/secret.pem storage/app/private/doc.pdf tenants/12/conversations/34/file.png  ",
+				"agent_id":            42,
+				"user_id":             99,
+				"tenant_id":           1,
+				"encrypted_config":    "enc_secret",
+				"unknown_extra_param": "ignored",
+			},
+		}
+
+		gotEvent, gotParams := projectSystemNote(
+			models.MessageDirectionInternalNote,
+			models.MessageSenderTypeSystem,
+			raw,
+		)
+		if gotEvent == nil || *gotEvent != models.SystemEventJEVHandoff {
+			t.Fatalf("event = %v, want %q", gotEvent, models.SystemEventJEVHandoff)
+		}
+		if len(gotParams) != 2 {
+			t.Fatalf("params = %#v, want only agent_name and reason", gotParams)
+		}
+		if gotParams["agent_name"] != "Ana María López" {
+			t.Fatalf("agent_name = %q, want trimmed single-spaced name", gotParams["agent_name"])
+		}
+		reason := gotParams["reason"]
+		if utf8.RuneCountInString(reason) > models.MaxSystemParamRunes {
+			t.Fatalf("reason rune count = %d, want <= %d", utf8.RuneCountInString(reason), models.MaxSystemParamRunes)
+		}
+		for _, leaked := range []string{
+			"user:topsecret",
+			"sk-or-v1-secret123456",
+			"whsec_supersecret99",
+			"tenant_id=42",
+			"agent_id=7",
+			"user_id=9",
+			"/var/app/secret.pem",
+			"storage/app/private/doc.pdf",
+			"tenants/12/conversations/34/file.png",
+		} {
+			if strings.Contains(reason, leaked) {
+				t.Fatalf("sanitized reason leaked %q in %q", leaked, reason)
+			}
+		}
+
+		// Non-string parameter values and blank values are omitted.
+		gotEvent, gotParams = projectSystemNote(
+			models.MessageDirectionInternalNote,
+			models.MessageSenderTypeSystem,
+			map[string]any{
+				"system_event": models.SystemEventHumanTakeover,
+				"system_params": map[string]any{
+					"agent_name": 12345,
+					"reason":     "   \n\t ",
+					"extra":      "ignored",
+				},
+			},
+		)
+		if gotEvent == nil || *gotEvent != models.SystemEventHumanTakeover {
+			t.Fatalf("event = %v, want %q", gotEvent, models.SystemEventHumanTakeover)
+		}
+		if gotParams != nil {
+			t.Fatalf("params = %#v, want nil when all params filtered out", gotParams)
+		}
+
+		// Sensitive text in agent_name is redacted before the 200-rune cap.
+		_, redactedAgentParams := projectSystemNote(
+			models.MessageDirectionInternalNote,
+			models.MessageSenderTypeSystem,
+			map[string]any{
+				"system_event": models.SystemEventAgentAssigned,
+				"system_params": map[string]any{
+					"agent_name": "  Ana Bearer sk-or-v1-secret123456 webhook_secret=whsec_supersecret99 tenant_id=42 /var/app/secret.pem storage/app/private/doc.pdf tenants/12/conversations/34/file.png " + strings.Repeat("á", 240) + "  ",
+				},
+			},
+		)
+		agentName := redactedAgentParams["agent_name"]
+		if utf8.RuneCountInString(agentName) > models.MaxSystemParamRunes {
+			t.Fatalf("agent_name rune count = %d, want <= %d", utf8.RuneCountInString(agentName), models.MaxSystemParamRunes)
+		}
+		if !strings.HasSuffix(agentName, "...") || !utf8.ValidString(agentName) {
+			t.Fatalf("agent_name expected valid UTF-8 ellipsis truncation, got %q", agentName)
+		}
+		for _, leaked := range []string{
+			"sk-or-v1-secret123456",
+			"whsec_supersecret99",
+			"tenant_id=42",
+			"/var/app/secret.pem",
+			"storage/app/private/doc.pdf",
+			"tenants/12/conversations/34/file.png",
+		} {
+			if strings.Contains(agentName, leaked) {
+				t.Fatalf("sanitized agent_name leaked %q in %q", leaked, agentName)
+			}
+		}
+
+		// 200-rune UTF-8 cap.
+		_, cappedParams := projectSystemNote(
+			models.MessageDirectionInternalNote,
+			models.MessageSenderTypeSystem,
+			map[string]any{
+				"system_event": models.SystemEventAIFallbackHandoff,
+				"system_params": map[string]any{
+					"agent_name": strings.Repeat("á", 240),
+					"reason":     strings.Repeat("é", 240),
+				},
+			},
+		)
+		for _, key := range []string{"agent_name", "reason"} {
+			val := cappedParams[key]
+			if utf8.RuneCountInString(val) != models.MaxSystemParamRunes {
+				t.Fatalf("%s rune count = %d, want %d", key, utf8.RuneCountInString(val), models.MaxSystemParamRunes)
+			}
+			if !strings.HasSuffix(val, "...") || !utf8.ValidString(val) {
+				t.Fatalf("%s expected valid UTF-8 ellipsis truncation, got %q", key, val)
+			}
+		}
+	})
+
+	t.Run("omits projection for historical, invalid, non-string, or non-system messages", func(t *testing.T) {
+		cases := []struct {
+			name       string
+			direction  string
+			senderType string
+			meta       map[string]any
+		}{
+			{
+				name:       "historical_without_system_event",
+				direction:  models.MessageDirectionInternalNote,
+				senderType: models.MessageSenderTypeSystem,
+				meta: map[string]any{
+					"control_event":   "human_takeover",
+					"ai_pause_reason": "human_takeover",
+				},
+			},
+			{
+				name:       "invalid_event_code",
+				direction:  models.MessageDirectionInternalNote,
+				senderType: models.MessageSenderTypeSystem,
+				meta: map[string]any{
+					"system_event":  "unknown_event",
+					"system_params": map[string]any{"agent_name": "Ana", "reason": "test"},
+				},
+			},
+			{
+				name:       "non_string_event_code",
+				direction:  models.MessageDirectionInternalNote,
+				senderType: models.MessageSenderTypeSystem,
+				meta: map[string]any{
+					"system_event":  42,
+					"system_params": map[string]any{"agent_name": "Ana"},
+				},
+			},
+			{
+				name:       "agent_internal_note_spoofing_system_event",
+				direction:  models.MessageDirectionInternalNote,
+				senderType: models.MessageSenderTypeAgent,
+				meta: map[string]any{
+					"system_event":  models.SystemEventHumanTakeover,
+					"system_params": map[string]any{"agent_name": "Spoofed"},
+				},
+			},
+			{
+				name:       "outbound_system_message_ignored",
+				direction:  models.MessageDirectionOutbound,
+				senderType: models.MessageSenderTypeSystem,
+				meta: map[string]any{
+					"system_event":  models.SystemEventHumanTakeover,
+					"system_params": map[string]any{"agent_name": "Spoofed"},
+				},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				gotEvent, gotParams := projectSystemNote(tc.direction, tc.senderType, tc.meta)
+				if gotEvent != nil || gotParams != nil {
+					t.Fatalf("expected (nil, nil), got (%v, %v)", gotEvent, gotParams)
+				}
+			})
+		}
+	})
+}
+
+func TestLoadSelectedConversationProjectsSystemNotes(t *testing.T) {
+	client := newLastErrorUnitClient(t)
+	ctx := client.Context()
+
+	hashed, err := hash.Make(ctx, "valid-password-123")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	userID, err := db.SelectOne[int64](ctx, `
+		INSERT INTO users (name, email, password, created_at, updated_at)
+		VALUES (?, ?, ?, NOW(), NOW())
+		RETURNING id
+	`, "Agent task017", "task017-proj@example.test", hashed)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("relax tenants force rls: %v", err)
+	}
+	var tenant models.Tenant
+	err = db.SelectOneInto(ctx, &tenant, `
+		INSERT INTO tenants (uuid, name, slug, brand_primary, brand_accent, is_active, created_at, updated_at)
+		VALUES (gen_random_uuid(), ?, ?, '#111111', '#222222', TRUE, NOW(), NOW())
+		RETURNING id, uuid, name, slug, brand_primary, brand_accent, is_active
+	`, "Tenant task017", "tenant-task017")
+	if err != nil {
+		t.Fatalf("insert tenant: %v", err)
+	}
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("restore tenants force rls: %v", err)
+	}
+
+	if err := db.Transaction(ctx, func(txCtx context.Context) error {
+		if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", strconv.FormatInt(tenant.ID, 10)); err != nil {
+			return err
+		}
+		_, err := db.Exec(txCtx, `
+			INSERT INTO tenant_users (tenant_id, user_id, role, availability, created_at, updated_at)
+			VALUES (?, ?, 'agent', 'online', NOW(), NOW())
+		`, tenant.ID, userID)
+		return err
+	}); err != nil {
+		t.Fatalf("insert tenant membership: %v", err)
+	}
+
+	type seededNote struct {
+		uuid          string
+		direction     string
+		senderType    string
+		senderAgentID *int64
+		body          string
+		meta          map[string]any
+	}
+	notes := []seededNote{
+		{
+			uuid:       str.UUID7(),
+			direction:  models.MessageDirectionInternalNote,
+			senderType: models.MessageSenderTypeSystem,
+			body:       "AI handed off to a human agent.",
+			meta: map[string]any{
+				"ai_handoff":   true,
+				"reason":       "legacy reason preserved",
+				"system_event": "  jev_handoff  ",
+				"system_params": map[string]any{
+					"agent_name": "  Sofía\tSupport  ",
+					"reason":     "  Escalated Bearer sk-secret-token tenant_id=99 /var/app/key.pem " + strings.Repeat("z", 220),
+					"agent_id":   42,
+					"extra_key":  "dropped",
+				},
+			},
+		},
+		{
+			uuid:       str.UUID7(),
+			direction:  models.MessageDirectionInternalNote,
+			senderType: models.MessageSenderTypeSystem,
+			body:       "Conversation closed due to inactivity.",
+			meta: map[string]any{
+				"automation_event": "inactivity_abandoned",
+				"previous_status":  models.ConversationStatusOpen,
+				"system_event":     models.SystemEventInactivityAbandoned,
+			},
+		},
+		{
+			uuid:       str.UUID7(),
+			direction:  models.MessageDirectionInternalNote,
+			senderType: models.MessageSenderTypeSystem,
+			body:       "Human agent took control of the conversation.",
+			meta: map[string]any{
+				"control_event":   "human_takeover",
+				"ai_pause_reason": "human_takeover",
+			},
+		},
+		{
+			uuid:       str.UUID7(),
+			direction:  models.MessageDirectionInternalNote,
+			senderType: models.MessageSenderTypeSystem,
+			body:       "Legacy custom note body.",
+			meta: map[string]any{
+				"system_event":  "not_in_catalogue",
+				"system_params": map[string]any{"agent_name": "Ignored"},
+			},
+		},
+		{
+			uuid:       str.UUID7(),
+			direction:  models.MessageDirectionInternalNote,
+			senderType: models.MessageSenderTypeAgent,
+			body:       "Regular agent internal note.",
+			meta: map[string]any{
+				"composer":      "web",
+				"system_event":  models.SystemEventHumanTakeover,
+				"system_params": map[string]any{"agent_name": "Spoofed"},
+			},
+		},
+	}
+
+	var conv models.Conversation
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant.ID, userID, func(txCtx context.Context) error {
+		inb := models.Inbox{
+			TenantID: tenant.ID,
+			UUID:     str.UUID7(),
+			Name:     "Inbox task017",
+			Channel:  models.InboxChannelWhatsApp,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &inb, inbox.Config{"token": "secret-task017"}); err != nil {
+			return err
+		}
+		agent := models.Agent{
+			TenantID:    tenant.ID,
+			UUID:        str.UUID7(),
+			UserID:      &userID,
+			Kind:        models.AgentKindHuman,
+			DisplayName: "Agent task017",
+			IsActive:    true,
+		}
+		if err := model.Create(txCtx, &agent); err != nil {
+			return err
+		}
+		contact := models.Contact{
+			TenantID: tenant.ID,
+			UUID:     str.UUID7(),
+			Name:     "Contact task017",
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+		conv = models.Conversation{
+			TenantID:  tenant.ID,
+			UUID:      str.UUID7(),
+			InboxID:   inb.ID,
+			ContactID: contact.ID,
+			Status:    models.ConversationStatusOpen,
+		}
+		if err := model.Create(txCtx, &conv); err != nil {
+			return err
+		}
+		for i := range notes {
+			n := &notes[i]
+			if n.senderType == models.MessageSenderTypeAgent {
+				n.senderAgentID = &agent.ID
+			}
+			msg := models.Message{
+				TenantID:        tenant.ID,
+				UUID:            n.uuid,
+				ConversationID:  conv.ID,
+				Direction:       n.direction,
+				SenderType:      n.senderType,
+				SenderAgentID:   n.senderAgentID,
+				Body:            n.body,
+				DeliveryStatus:  models.MessageDeliveryStatusSent,
+				ChannelMetadata: db.NewJSON(n.meta),
+			}
+			if err := model.Create(txCtx, &msg); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed conversation fixture: %v", err)
+	}
+
+	var detail ConversationDetailProp
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant.ID, userID, func(txCtx context.Context) error {
+		var loadErr error
+		detail, loadErr = loadSelectedConversation(txCtx, tenant.ID, conv.UUID)
+		return loadErr
+	}); err != nil {
+		t.Fatalf("loadSelectedConversation: %v", err)
+	}
+
+	rawDetail, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatalf("marshal detail: %v", err)
+	}
+	var decodedDetail map[string]any
+	if err := json.Unmarshal(rawDetail, &decodedDetail); err != nil {
+		t.Fatalf("unmarshal detail: %v", err)
+	}
+	rawMsgs, ok := decodedDetail["messages"].([]any)
+	if !ok || len(rawMsgs) != len(notes) {
+		t.Fatalf("decoded messages = %d, want %d", len(rawMsgs), len(notes))
+	}
+
+	byUUID := make(map[string]map[string]any, len(rawMsgs))
+	for _, item := range rawMsgs {
+		m := item.(map[string]any)
+		byUUID[m["uuid"].(string)] = m
+	}
+
+	// 1. Valid system_event with sanitized whitelisted params and unchanged channel_metadata.
+	m0 := byUUID[notes[0].uuid]
+	if m0["system_event"] != models.SystemEventJEVHandoff {
+		t.Fatalf("m0 system_event = %v, want %q", m0["system_event"], models.SystemEventJEVHandoff)
+	}
+	p0, ok := m0["system_params"].(map[string]any)
+	if !ok {
+		t.Fatalf("m0 system_params missing or wrong type: %#v", m0["system_params"])
+	}
+	if len(p0) != 2 || p0["agent_name"] != "Sofía Support" {
+		t.Fatalf("m0 system_params = %#v", p0)
+	}
+	reason0, _ := p0["reason"].(string)
+	if utf8.RuneCountInString(reason0) != models.MaxSystemParamRunes {
+		t.Fatalf("m0 reason rune count = %d, want %d", utf8.RuneCountInString(reason0), models.MaxSystemParamRunes)
+	}
+	for _, leaked := range []string{"sk-secret-token", "tenant_id=99", "/var/app/key.pem"} {
+		if strings.Contains(reason0, leaked) {
+			t.Fatalf("m0 system_params.reason leaked %q in %q", leaked, reason0)
+		}
+	}
+	cm0, _ := m0["channel_metadata"].(map[string]any)
+	if cm0["ai_handoff"] != true || cm0["reason"] != "legacy reason preserved" {
+		t.Fatalf("m0 channel_metadata contract altered: %#v", cm0)
+	}
+
+	// 2. Valid system_event without params omits system_params while keeping channel_metadata.
+	m1 := byUUID[notes[1].uuid]
+	if m1["system_event"] != models.SystemEventInactivityAbandoned {
+		t.Fatalf("m1 system_event = %v, want %q", m1["system_event"], models.SystemEventInactivityAbandoned)
+	}
+	if _, exists := m1["system_params"]; exists {
+		t.Fatalf("m1 unexpectedly serialized system_params: %#v", m1["system_params"])
+	}
+	cm1, _ := m1["channel_metadata"].(map[string]any)
+	if cm1["automation_event"] != "inactivity_abandoned" || cm1["previous_status"] != models.ConversationStatusOpen {
+		t.Fatalf("m1 channel_metadata contract altered: %#v", cm1)
+	}
+
+	// 3, 4, 5. Historical, invalid catalogue, and non-system notes omit both fields and keep body/channel_metadata.
+	for _, idx := range []int{2, 3, 4} {
+		m := byUUID[notes[idx].uuid]
+		if _, exists := m["system_event"]; exists {
+			t.Fatalf("note[%d] unexpectedly serialized system_event: %#v", idx, m["system_event"])
+		}
+		if _, exists := m["system_params"]; exists {
+			t.Fatalf("note[%d] unexpectedly serialized system_params: %#v", idx, m["system_params"])
+		}
+		if m["body"] != notes[idx].body {
+			t.Fatalf("note[%d] body = %v, want %q", idx, m["body"], notes[idx].body)
+		}
+		cm, _ := m["channel_metadata"].(map[string]any)
+		if !reflect.DeepEqual(cm, notes[idx].meta) {
+			t.Fatalf("note[%d] channel_metadata = %#v, want %#v", idx, cm, notes[idx].meta)
+		}
+	}
+}
+
+func TestLoadInboxesProjectsOpenCounts(t *testing.T) {
+	client := newLastErrorUnitClient(t)
+	ctx := client.Context()
+
+	emptyCounts, err := loadInboxOpenCounts(ctx, 1, nil)
+	if err != nil {
+		t.Fatalf("loadInboxOpenCounts(empty): %v", err)
+	}
+	if len(emptyCounts) != 0 {
+		t.Fatalf("loadInboxOpenCounts(empty) = %#v, want empty map", emptyCounts)
+	}
+
+	hashed, err := hash.Make(ctx, "valid-password-123")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+	insertUser := func(name, email string) int64 {
+		id, err := db.SelectOne[int64](ctx, `
+			INSERT INTO users (name, email, password, created_at, updated_at)
+			VALUES (?, ?, ?, NOW(), NOW())
+			RETURNING id
+		`, name, email, hashed)
+		if err != nil {
+			t.Fatalf("insert user %s: %v", email, err)
+		}
+		return id
+	}
+	user1ID := insertUser("Agent task019-1", "task019-1@example.test")
+	user2ID := insertUser("Agent task019-2", "task019-2@example.test")
+	user3ID := insertUser("Agent task019-3", "task019-3@example.test")
+
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants NO FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("relax tenants force rls: %v", err)
+	}
+	insertTenant := func(name, slug string) models.Tenant {
+		var tenant models.Tenant
+		err := db.SelectOneInto(ctx, &tenant, `
+			INSERT INTO tenants (uuid, name, slug, brand_primary, brand_accent, is_active, created_at, updated_at)
+			VALUES (gen_random_uuid(), ?, ?, '#111111', '#222222', TRUE, NOW(), NOW())
+			RETURNING id, uuid, name, slug, brand_primary, brand_accent, is_active
+		`, name, slug)
+		if err != nil {
+			t.Fatalf("insert tenant %s: %v", slug, err)
+		}
+		return tenant
+	}
+	tenant1 := insertTenant("Tenant task019-1", "tenant-task019-1")
+	tenant2 := insertTenant("Tenant task019-2", "tenant-task019-2")
+	tenant3 := insertTenant("Tenant task019-3", "tenant-task019-3")
+	if _, err := db.Exec(ctx, "ALTER TABLE tenants FORCE ROW LEVEL SECURITY"); err != nil {
+		t.Fatalf("restore tenants force rls: %v", err)
+	}
+
+	insertMembership := func(tenantID, userID int64) {
+		if err := db.Transaction(ctx, func(txCtx context.Context) error {
+			if _, err := db.Exec(txCtx, "SELECT set_config('app.current_tenant_id', ?, true)", strconv.FormatInt(tenantID, 10)); err != nil {
+				return err
+			}
+			_, err := db.Exec(txCtx, `
+				INSERT INTO tenant_users (tenant_id, user_id, role, availability, created_at, updated_at)
+				VALUES (?, ?, 'agent', 'online', NOW(), NOW())
+			`, tenantID, userID)
+			return err
+		}); err != nil {
+			t.Fatalf("insert membership: %v", err)
+		}
+	}
+	insertMembership(tenant1.ID, user1ID)
+	insertMembership(tenant2.ID, user2ID)
+	insertMembership(tenant3.ID, user3ID)
+
+	var inboxOpenTwoUUID, inboxZeroWithClosedUUID, inboxZeroEmptyUUID string
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant1.ID, user1ID, func(txCtx context.Context) error {
+		createInbox := func(name string) models.Inbox {
+			inb := models.Inbox{
+				TenantID: tenant1.ID,
+				UUID:     str.UUID7(),
+				Name:     name,
+				Channel:  models.InboxChannelWhatsApp,
+				Category: "support",
+			}
+			if _, err := inbox.Create(txCtx, &inb, inbox.Config{"token": "secret-" + name}); err != nil {
+				t.Fatalf("create inbox %s: %v", name, err)
+			}
+			return inb
+		}
+		inboxOpenTwo := createInbox("Active Two Open")
+		inboxZeroWithClosed := createInbox("Active Closed Only")
+		inboxZeroEmpty := createInbox("Active Empty")
+		inboxDeleted := createInbox("Soft Deleted With Open")
+		if _, err := db.Exec(txCtx, "UPDATE inboxes SET deleted_at = NOW(), is_active = FALSE WHERE id = ?", inboxDeleted.ID); err != nil {
+			return err
+		}
+
+		inboxOpenTwoUUID = inboxOpenTwo.UUID
+		inboxZeroWithClosedUUID = inboxZeroWithClosed.UUID
+		inboxZeroEmptyUUID = inboxZeroEmpty.UUID
+
+		contact := models.Contact{
+			TenantID: tenant1.ID,
+			UUID:     str.UUID7(),
+			Name:     "Contact task019",
+		}
+		if err := model.Create(txCtx, &contact); err != nil {
+			return err
+		}
+
+		createConv := func(inboxID int64, status string) {
+			conv := models.Conversation{
+				TenantID:  tenant1.ID,
+				UUID:      str.UUID7(),
+				InboxID:   inboxID,
+				ContactID: contact.ID,
+				Status:    status,
+			}
+			if err := model.Create(txCtx, &conv); err != nil {
+				t.Fatalf("create conversation: %v", err)
+			}
+		}
+
+		createConv(inboxOpenTwo.ID, models.ConversationStatusOpen)
+		createConv(inboxOpenTwo.ID, models.ConversationStatusOpen)
+		createConv(inboxOpenTwo.ID, models.ConversationStatusResolved)
+		createConv(inboxOpenTwo.ID, models.ConversationStatusAbandoned)
+
+		createConv(inboxZeroWithClosed.ID, models.ConversationStatusResolved)
+		createConv(inboxZeroWithClosed.ID, models.ConversationStatusAbandoned)
+
+		createConv(inboxDeleted.ID, models.ConversationStatusOpen)
+		createConv(inboxDeleted.ID, models.ConversationStatusOpen)
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant1: %v", err)
+	}
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant2.ID, user2ID, func(txCtx context.Context) error {
+		foreignInbox := models.Inbox{
+			TenantID: tenant2.ID,
+			UUID:     str.UUID7(),
+			Name:     "Foreign Inbox",
+			Channel:  models.InboxChannelLivechat,
+			Category: "support",
+		}
+		if _, err := inbox.Create(txCtx, &foreignInbox, inbox.Config{"widget_secret": "secret-foreign"}); err != nil {
+			return err
+		}
+		foreignContact := models.Contact{
+			TenantID: tenant2.ID,
+			UUID:     str.UUID7(),
+			Name:     "Foreign Contact",
+		}
+		if err := model.Create(txCtx, &foreignContact); err != nil {
+			return err
+		}
+		for range 3 {
+			conv := models.Conversation{
+				TenantID:  tenant2.ID,
+				UUID:      str.UUID7(),
+				InboxID:   foreignInbox.ID,
+				ContactID: foreignContact.ID,
+				Status:    models.ConversationStatusOpen,
+			}
+			if err := model.Create(txCtx, &conv); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant2: %v", err)
+	}
+
+	var projected []ConversationInboxProp
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant1.ID, user1ID, func(txCtx context.Context) error {
+		var loadErr error
+		projected, loadErr = loadInboxes(txCtx, tenant1.ID)
+		return loadErr
+	}); err != nil {
+		t.Fatalf("loadInboxes(tenant1): %v", err)
+	}
+
+	if len(projected) != 3 {
+		t.Fatalf("len(projected) = %d, want 3 (active only)", len(projected))
+	}
+
+	raw, err := json.Marshal(projected)
+	if err != nil {
+		t.Fatalf("marshal projected inboxes: %v", err)
+	}
+	var decoded []map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("unmarshal projected inboxes: %v", err)
+	}
+
+	byUUID := make(map[string]map[string]any, len(decoded))
+	for _, item := range decoded {
+		uuid, _ := item["uuid"].(string)
+		byUUID[uuid] = item
+	}
+
+	wantCounts := map[string]float64{
+		inboxOpenTwoUUID:        2,
+		inboxZeroWithClosedUUID: 0,
+		inboxZeroEmptyUUID:      0,
+	}
+	for uuid, want := range wantCounts {
+		item, ok := byUUID[uuid]
+		if !ok {
+			t.Fatalf("missing active inbox %s in %#v", uuid, decoded)
+		}
+		val, exists := item["open_count"]
+		if !exists {
+			t.Fatalf("inbox %s omitted open_count key: %#v", uuid, item)
+		}
+		got, ok := val.(float64)
+		if !ok || got != want {
+			t.Fatalf("inbox %s open_count = %#v, want %v", uuid, val, want)
+		}
+	}
+
+	var emptyProjected []ConversationInboxProp
+	if err := (services.TenantContext{}).WithTenantTx(ctx, tenant3.ID, user3ID, func(txCtx context.Context) error {
+		var loadErr error
+		emptyProjected, loadErr = loadInboxes(txCtx, tenant3.ID)
+		return loadErr
+	}); err != nil {
+		t.Fatalf("loadInboxes(tenant3): %v", err)
+	}
+	if len(emptyProjected) != 0 {
+		t.Fatalf("tenant3 len(emptyProjected) = %d, want 0", len(emptyProjected))
 	}
 }

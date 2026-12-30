@@ -29,13 +29,14 @@ type dashboardInertiaPayload struct {
 }
 
 type dashboardSeedTenant struct {
-	ID           int64
-	UUID         string
-	Name         string
-	Slug         string
-	BrandPrimary string
-	BrandAccent  string
-	LogoURL      *string
+	ID            int64
+	UUID          string
+	Name          string
+	Slug          string
+	BrandPrimary  string
+	BrandAccent   string
+	LogoURL       *string
+	DefaultLocale string
 }
 
 func seedDashboardUser(t *testing.T, client *laraveltest.Client, name, email string) models.User {
@@ -72,7 +73,7 @@ func seedDashboardTenant(t *testing.T, ctx context.Context, name, slug, primary,
 	err := db.SelectOneInto(ctx, &out, `
 		INSERT INTO tenants (uuid, name, slug, brand_primary, brand_accent, logo_url, is_active, created_at, updated_at)
 		VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, ?, NOW(), NOW())
-		RETURNING id, uuid, name, slug, brand_primary, brand_accent, logo_url
+		RETURNING id, uuid, name, slug, brand_primary, brand_accent, logo_url, default_locale
 	`, name, slug, primary, accent, logoURL, isActive)
 	if err != nil {
 		t.Fatalf("insert tenant %q: %v", slug, err)
@@ -295,14 +296,15 @@ func TestDashboardNamedRouteResolves(t *testing.T) {
 func assertTenantShape(t *testing.T, got map[string]any, want dashboardSeedTenant) {
 	t.Helper()
 
-	if len(got) != 6 {
-		t.Fatalf("expected 6 keys on tenant prop, got %d (%#v)", len(got), got)
+	if len(got) != 7 {
+		t.Fatalf("expected 7 keys on tenant prop, got %d (%#v)", len(got), got)
 	}
 	if got["uuid"] != want.UUID ||
 		got["name"] != want.Name ||
 		got["slug"] != want.Slug ||
 		got["brand_primary"] != want.BrandPrimary ||
-		got["brand_accent"] != want.BrandAccent {
+		got["brand_accent"] != want.BrandAccent ||
+		got["default_locale"] != want.DefaultLocale {
 		t.Fatalf("tenant prop mismatch: got=%#v want=%+v", got, want)
 	}
 	if want.LogoURL == nil {

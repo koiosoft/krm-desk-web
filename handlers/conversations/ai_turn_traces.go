@@ -2,6 +2,7 @@ package conversations
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -18,6 +19,8 @@ const (
 	maxAITurnTracesPerConversation = 50
 	maxAITurnTraceReasonRunes      = 240
 	maxAITurnTraceSourceRunes      = 100
+	maxAITurnTraceItemTitleRunes   = 160
+	maxAITurnTraceItemLookupUUIDs  = 500
 )
 
 var (
@@ -32,6 +35,7 @@ var (
 // reference from ai_turn_logs.retrieved_chunks.
 type AITurnTraceChunkProp struct {
 	ItemUUID       string  `json:"item_uuid"`
+	ItemTitle      string  `json:"item_title"`
 	CollectionUUID string  `json:"collection_uuid"`
 	ChunkIndex     int     `json:"chunk_index"`
 	Source         string  `json:"source"`
@@ -70,6 +74,11 @@ type aiTurnTraceRow struct {
 	TotalTokens         *int                             `db:"total_tokens"`
 	TotalLatencyMS      *int                             `db:"total_latency_ms"`
 	CreatedAt           time.Time                        `db:"created_at"`
+}
+
+type knowledgeItemTitleRow struct {
+	UUID  string `db:"uuid"`
+	Title string `db:"title"`
 }
 
 func loadAITurnTraces(ctx context.Context, tenantID, conversationID int64) ([]AITurnTraceProp, error) {
@@ -116,6 +125,10 @@ func loadAITurnTraces(ctx context.Context, tenantID, conversationID int64) ([]AI
 		traces = append(traces, projectAITurnTraceRow(row))
 	}
 
+	if err := enrichAITurnTraceChunkTitles(ctx, tenantID, traces); err != nil {
+		return nil, err
+	}
+
 	return traces, nil
 }
 
@@ -156,6 +169,7 @@ func projectRetrievedChunks(raw *db.JSON[[]AITurnTraceChunkProp]) []AITurnTraceC
 
 		projected = append(projected, AITurnTraceChunkProp{
 			ItemUUID:       sanitizeChunkUUID(chunk.ItemUUID),
+			ItemTitle:      chunkTitleFallback(chunk.ChunkIndex),
 			CollectionUUID: sanitizeChunkUUID(chunk.CollectionUUID),
 			ChunkIndex:     chunk.ChunkIndex,
 			Source:         source,
@@ -164,6 +178,86 @@ func projectRetrievedChunks(raw *db.JSON[[]AITurnTraceChunkProp]) []AITurnTraceC
 	}
 
 	return projected
+}
+
+func enrichAITurnTraceChunkTitles(ctx context.Context, tenantID int64, traces []AITurnTraceProp) error {
+	itemUUIDs := collectAITurnTraceItemUUIDs(traces, maxAITurnTraceItemLookupUUIDs)
+	if len(itemUUIDs) == 0 {
+		return nil
+	}
+
+	rows, err := models.KnowledgeItemsTable(tenantID).
+		Select("uuid", "title").
+		WhereIn("uuid", itemUUIDs).
+		Get[knowledgeItemTitleRow](ctx)
+	if err != nil {
+		return err
+	}
+
+	titlesByUUID := make(map[string]string, len(rows))
+	for _, row := range rows {
+		uuid := strings.ToLower(strings.TrimSpace(row.UUID))
+		if uuid == "" {
+			continue
+		}
+		if clean := sanitizeTraceText(&row.Title, maxAITurnTraceItemTitleRunes); clean != nil {
+			titlesByUUID[uuid] = *clean
+		}
+	}
+
+	applyAITurnTraceItemTitles(traces, titlesByUUID)
+	return nil
+}
+
+func collectAITurnTraceItemUUIDs(traces []AITurnTraceProp, limit int) []string {
+	if limit <= 0 || len(traces) == 0 {
+		return nil
+	}
+
+	seen := make(map[string]struct{})
+	uuids := make([]string, 0)
+
+	for _, trace := range traces {
+		for _, chunk := range trace.RetrievedChunks {
+			candidate := strings.ToLower(strings.TrimSpace(chunk.ItemUUID))
+			if candidate == "" || !routing.UUID(candidate) {
+				continue
+			}
+			if _, exists := seen[candidate]; exists {
+				continue
+			}
+			seen[candidate] = struct{}{}
+			uuids = append(uuids, candidate)
+			if len(uuids) >= limit {
+				return uuids
+			}
+		}
+	}
+
+	return uuids
+}
+
+func applyAITurnTraceItemTitles(traces []AITurnTraceProp, titlesByUUID map[string]string) {
+	for i := range traces {
+		for j := range traces[i].RetrievedChunks {
+			chunk := &traces[i].RetrievedChunks[j]
+			key := strings.ToLower(strings.TrimSpace(chunk.ItemUUID))
+			if key != "" && routing.UUID(key) {
+				if title, ok := titlesByUUID[key]; ok && title != "" {
+					chunk.ItemTitle = title
+					continue
+				}
+			}
+			chunk.ItemTitle = chunkTitleFallback(chunk.ChunkIndex)
+		}
+	}
+}
+
+func chunkTitleFallback(chunkIndex int) string {
+	if chunkIndex < 0 {
+		return "Snippet"
+	}
+	return fmt.Sprintf("Snippet #%d", chunkIndex+1)
 }
 
 func sanitizeChunkUUID(raw string) string {

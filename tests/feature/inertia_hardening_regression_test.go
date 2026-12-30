@@ -573,7 +573,7 @@ func TestInertiaHardeningRegressionInboxesAndConversationDetail(t *testing.T) {
 		t.Fatalf("expected 1 projected retrieved_chunks entry, got %#v", trace0["retrieved_chunks"])
 	}
 	chunk0 := traceChunks[0].(map[string]any)
-	if len(chunk0) != 5 || chunk0["item_uuid"] != kItem.UUID || chunk0["collection_uuid"] != kCol.UUID || chunk0["source"] != "hybrid" {
+	if len(chunk0) != 6 || chunk0["item_uuid"] != kItem.UUID || chunk0["item_title"] != kItem.Title || chunk0["collection_uuid"] != kCol.UUID || chunk0["source"] != "hybrid" {
 		t.Fatalf("unexpected projected retrieved_chunks[0]: %#v", chunk0)
 	}
 

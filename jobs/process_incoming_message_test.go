@@ -2843,6 +2843,7 @@ func TestProcessIncomingMessageJobSerializesOnConversationLockAndReloadsState(t 
 		if len(notes) != 1 || notes[0].SenderType != models.MessageSenderTypeSystem {
 			t.Fatalf("expected 1 system internal_note, got %+v", notes)
 		}
+		assertReopenBounceNoteMetadata(t, notes[0], models.ConversationStatusResolved)
 
 		dispatched.AssertDispatchedTimes[conversation.ConversationUpdated](1)
 		dispatched.AssertDispatched(func(ev conversation.ConversationUpdated) bool {
@@ -2976,4 +2977,35 @@ func TestProcessIncomingMessageJobSerializesOnConversationLockAndReloadsState(t 
 		assertRecordedCount(t, recorder, ws.EventConversationAssigned, 0)
 		queued.AssertPushedTimes[jobs.ProcessAITurnJob](0)
 	})
+}
+
+func assertReopenBounceNoteMetadata(t *testing.T, note models.Message, wantPreviousStatus string) {
+	t.Helper()
+
+	const wantBody = "Conversation reopened by inbound message and returned to AI automation."
+	if note.Body != wantBody {
+		t.Fatalf("reopen note.Body = %q, want %q", note.Body, wantBody)
+	}
+
+	meta := note.ChannelMetadata.V
+	if meta["automation_event"] != "reopen_bounce" {
+		t.Fatalf("automation_event = %v, want %q", meta["automation_event"], "reopen_bounce")
+	}
+	if meta["previous_status"] != wantPreviousStatus {
+		t.Fatalf("previous_status = %v, want %q", meta["previous_status"], wantPreviousStatus)
+	}
+	if meta["system_event"] != models.SystemEventReopenHumanToBot {
+		t.Fatalf("raw system_event = %v, want %q", meta["system_event"], models.SystemEventReopenHumanToBot)
+	}
+	if _, exists := meta["system_params"]; exists {
+		t.Fatalf("unexpected system_params in reopen bounce note metadata: %v", meta["system_params"])
+	}
+
+	gotEvent, gotParams := models.ExtractSystemEvent(meta)
+	if gotEvent == nil || *gotEvent != models.SystemEventReopenHumanToBot {
+		t.Fatalf("ExtractSystemEvent code = %v, want %q", gotEvent, models.SystemEventReopenHumanToBot)
+	}
+	if len(gotParams) != 0 {
+		t.Fatalf("ExtractSystemEvent params = %v, want empty map", gotParams)
+	}
 }

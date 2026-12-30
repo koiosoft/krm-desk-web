@@ -46,8 +46,9 @@ func (f *SocketInput) Rules() validation.Rules {
 }
 
 // Heartbeat handles POST /presence/heartbeat by refreshing socket_id in the
-// tenant-scoped Redis ZSET with score now + 90s, marking tenant_users.availability
-// as online, debouncing last_active_at updates, and returning a 200 JSON payload.
+// tenant-scoped Redis ZSET with score now + 90s, promoting offline
+// tenant_users.availability to online while preserving away, debouncing
+// last_active_at updates, and returning a 200 JSON payload.
 func Heartbeat(r *web.Request) *web.Response {
 	if r.Method != http.MethodPost {
 		return web.Abort(http.StatusMethodNotAllowed)
@@ -70,10 +71,15 @@ func Heartbeat(r *web.Request) *web.Response {
 			return err
 		}
 
-		availabilityChanged := member.Availability != availabilityOnline
+		effectiveAvailability := availabilityOnline
+		if member.Availability == availabilityAway {
+			effectiveAvailability = availabilityAway
+		}
+
+		availabilityChanged := member.Availability != effectiveAvailability
 		updates := db.Values{}
 		if availabilityChanged {
-			updates["availability"] = availabilityOnline
+			updates["availability"] = effectiveAvailability
 		}
 		if shouldUpdateLastActive {
 			updates["last_active_at"] = &now
@@ -127,7 +133,7 @@ func Heartbeat(r *web.Request) *web.Response {
 				cacheErr = (services.AgentCache{}).SetPresence(afterCtx, tenant.ID, member.UserID, services.AgentPresence{
 					TenantID:     tenant.ID,
 					UserID:       member.UserID,
-					Availability: availabilityOnline,
+					Availability: effectiveAvailability,
 					LastActiveAt: effectiveLastActive,
 				})
 			} else {
@@ -138,7 +144,7 @@ func Heartbeat(r *web.Request) *web.Response {
 					cacheErr = (services.AgentCache{}).SetPresence(afterCtx, tenant.ID, member.UserID, services.AgentPresence{
 						TenantID:     tenant.ID,
 						UserID:       member.UserID,
-						Availability: availabilityOnline,
+						Availability: effectiveAvailability,
 						LastActiveAt: effectiveLastActive,
 					})
 				}
