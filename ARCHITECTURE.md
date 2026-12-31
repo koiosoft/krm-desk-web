@@ -36,7 +36,7 @@
 
 ## Matriz de estado actual
 
-`[IN_PROGRESS]` marks an area still in transition; unmarked rows are present in the code as described.
+`[IN_PROGRESS]` marca un área todavía en transición; las filas sin marca están presentes en el código tal como se describen.
 
 ### Módulos y paquetes Go
 
@@ -115,7 +115,7 @@ Ciclos registrados en `.sdd/logs/development-cycles/`:
 - `FEATURE-2026-12-31-125215` — `7/7` tareas: promoción de props opcionales de dominio a `ConversationsPageProps`, utilidades puras y `conversationLiveReducer` (12 acciones) en `lib/conversation-utils.ts`, hooks `useConversationFilters` y `useConversationsRealtime` en `resources/js/hooks/`, extracción de `components/conversations/ConversationBadges.tsx` y conversión de `Conversations/Index.tsx` en shell de orquestación sin cambio de comportamiento observable (`2,739` → `1,731` LOC).
 
 Estado de pendientes conocidos (`.sdd/inputs/FOLLOW_UP.md`):
-- **0 ítems abiertos.** `E6` (recuperación de mensajes salientes atascados en `processing`) quedó resuelto en Sprint 2B-2A (`FEATURE-2026-12-29-200612`) junto con el scheduler de `automation` y el reconciliador post-COMMIT de `ai_turn_logs`.
+- **0 ítems abiertos.** `E6` (recuperación de mensajes salientes atascados en `processing`) quedó resuelto en el ciclo `FEATURE-2026-12-29-200612` junto con el scheduler de `automation` y el reconciliador post-COMMIT de `ai_turn_logs`.
 - **Resuelto en código actual:**
   - Override de `APP_ENV` en `make seed`: implementado en `Makefile` (`APP_ENV_SET` / `ORIG_APP_ENV`).
   - Tokens `:root`: definidos en `resources/css/app.css` con variables CSS Tailwind v4 (`oklch`).
@@ -131,9 +131,9 @@ KRM-Desk se desarrolla bajo aislamiento estricto de sala limpia (*clean room*). 
 
 ## Hallazgos y discrepancias
 
-1. **`agents_tenant_user_foreign` usa `ON DELETE CASCADE`, no `ON DELETE NO ACTION`:** la migración `2024_01_01_000070_create_agents_table.go` define `ON DELETE CASCADE` para la FK compuesta `(tenant_id, user_id) -> tenant_users(tenant_id, user_id)`. En contraste, `ON DELETE NO ACTION` sí está presente en `conversations.inbox_id`, `conversations.contact_id`, `messages.sender_agent_id` y `contact_notes.author_user_id`. **Efecto combinado actual:** borrar un registro en `tenant_users` sin mensajes elimina su fila en `agents` (`ON DELETE CASCADE`), mientras que si existen mensajes asociados el `ON DELETE NO ACTION` en `messages.sender_agent_id` frena el borrado (pendiente decidir en Sprint 2B si se usa desactivación lógica o migración a `ON DELETE NO ACTION`).
+1. **`agents_tenant_user_foreign` usa `ON DELETE CASCADE`, no `ON DELETE NO ACTION`:** la migración `2024_01_01_000070_create_agents_table.go` define `ON DELETE CASCADE` para la FK compuesta `(tenant_id, user_id) -> tenant_users(tenant_id, user_id)`. En contraste, `ON DELETE NO ACTION` sí está presente en `conversations.inbox_id`, `conversations.contact_id`, `messages.sender_agent_id` y `contact_notes.author_user_id`. **Efecto combinado actual:** borrar un registro en `tenant_users` sin mensajes elimina su fila en `agents` (`ON DELETE CASCADE`), mientras que si existen mensajes asociados el `ON DELETE NO ACTION` en `messages.sender_agent_id` frena el borrado. La baja de un `tenant_users` con mensajes asociados queda bloqueada por esa FK: no está definido si el borrado debe resolverse por desactivación lógica o por migración a `ON DELETE NO ACTION`.
 2. **Canales en CHECK vs drivers implementados:** `inboxes_channel_check` admite `('email', 'livechat', 'whatsapp', 'meta', 'mercadolibre')`, pero en `inbox/` solo existen drivers para `email` y `whatsapp`.
 3. **Discos de almacenamiento en `attachments`:** `attachments_storage_disk_check` admite `('local', 's3')`, pero solo `services/local_media_storage.go` está implementado.
 4. **Ruta `/conversations/{uuid}/simulate-inbound`:** registrada condicionalmente solo cuando `APP_ENV` es `local` o `testing` (`routes/web.go`).
-5. **Política de `FOLLOW_UP.md`:** el archivo vive en `.sdd/inputs/FOLLOW_UP.md` (no en la raíz de `web-platform/`). Los ítems previos (`APP_ENV` en `make seed`, tokens `:root`, consolidación de tipos TS) ya están resueltos en el código actual; solo `E6` sigue abierto.
+5. **Política de `FOLLOW_UP.md`:** el archivo vive en `.sdd/inputs/FOLLOW_UP.md` (no en la raíz de `web-platform/`). Los ítems registrados ahí (`APP_ENV` en `make seed`, tokens `:root`, consolidación de tipos TS y `E6`) están resueltos en el código actual.
 6. **Flag literal `supports_vision` ausente:** no aparece en los archivos inspeccionados de `models/` ni `database/migrations/`; la validación vigente de adjuntos reside en `services/attachment_validation.go` e `inbox/channel_driver.go`.

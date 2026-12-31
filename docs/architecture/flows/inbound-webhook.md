@@ -1,6 +1,6 @@
 # Flujo — Webhook Entrante
 
-> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Secuencia de webhook entrante, resolución pre-RLS, adjuntos y broadcast Reverb.  
+> **Fecha:** 2026-12-26 — **Alcance:** Secuencia de webhook entrante, resolución pre-RLS, adjuntos y broadcast Reverb.  
 > **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid

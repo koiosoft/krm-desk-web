@@ -1,6 +1,6 @@
 # C1 — Diagrama de Contexto
 
-> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Contexto de sistema y canales externos de KRM-Desk.  
+> **Fecha:** 2026-12-26 — **Alcance:** Contexto de sistema y canales externos de KRM-Desk.  
 > **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid

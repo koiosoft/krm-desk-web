@@ -1,6 +1,6 @@
 # C2 — Diagrama de Contenedores
 
-> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Contenedores principales de runtime y persistencia de KRM-Desk.  
+> **Fecha:** 2026-12-26 — **Alcance:** Contenedores principales de runtime y persistencia de KRM-Desk.  
 > **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid

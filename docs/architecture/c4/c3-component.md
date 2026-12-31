@@ -1,6 +1,6 @@
 # C3 — Diagrama de Componentes (Backend Go)
 
-> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Componentes Go reales (`handlers/`, `services/`, `inbox/`, `jobs/`, `ws/`).  
+> **Fecha:** 2026-12-26 — **Alcance:** Componentes Go reales (`handlers/`, `services/`, `inbox/`, `jobs/`, `ws/`).  
 > **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid

@@ -1,6 +1,6 @@
 # Flujo — Respuesta de Agente
 
-> **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Secuencia de respuesta de agente, validación, envío saliente y broadcast Reverb.  
+> **Fecha:** 2026-12-26 — **Alcance:** Secuencia de respuesta de agente, validación, envío saliente y broadcast Reverb.  
 > **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid
