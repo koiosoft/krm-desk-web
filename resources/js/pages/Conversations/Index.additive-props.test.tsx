@@ -1,24 +1,25 @@
 /**
- * UIT001 — Conversations/Index additive props compatibility tests.
+ * INT004 / UIT001 — Conversations/Index additive props compatibility tests.
  *
- * Renders resources/js/pages/Conversations/Index.tsx with additive backend
- * props: locale, supported_locales, inbox open_count (including 0), retrieved
- * chunk item_title (on ai_turn_traces), system_event/system_params, and
- * historical notes that retain a body fallback. Note: Conversations/Index.tsx
- * does not yet render the additive fields, so this test validates clean
- * rendering and body fallback without console errors using backend-aligned
- * fixtures and local types without `any`.
+ * Imports contract types directly from '@/types', compiles a full additive
+ * ConversationsPageProps payload (with only a narrow legacy intersection for
+ * inboxes, agents, contacts, and can_simulate_inbound), renders the protected
+ * Conversations/Index page under jsdom, and verifies clean rendering, no
+ * console.error calls, and unchanged legacy message-body fallback.
  */
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type {
+    Agent,
+    AITurnTrace,
     Contact,
     Conversation,
     ConversationDetail,
     ConversationInbox,
     ConversationsPageProps,
+    ConversationTabCounts,
     Message,
     PaginatedData,
     TenantSummary,
@@ -74,44 +75,14 @@ vi.mock('@/lib/presence', () => ({
 import ConversationsIndex from '@/pages/Conversations/Index';
 
 // ---------------------------------------------------------------------------
-// Local additive test types (no `any`)
+// Legacy-only intersection (additive contract fields come from '@/types')
 // ---------------------------------------------------------------------------
 
-type AdditiveInbox = ConversationInbox & {
-    open_count?: number;
-};
-
-type AdditiveRetrievedChunk = {
-    item_uuid: string;
-    collection_uuid: string;
-    chunk_index: number;
-    source: string;
-    score: number;
-    item_title: string;
-};
-
-type AdditiveAITurnTrace = {
-    uuid: string;
-    outcome: string;
-    retrieved_chunks: AdditiveRetrievedChunk[];
-};
-
-type AdditiveMessage = Message & {
-    system_event?: string;
-    system_params?: Record<string, string>;
-};
-
-type AdditiveConversationDetail = Omit<ConversationDetail, 'inbox' | 'messages'> & {
-    inbox: AdditiveInbox;
-    messages: AdditiveMessage[];
-};
-
-type AdditiveConversationsPageProps = Omit<ConversationsPageProps, 'inboxes' | 'selected_conversation'> & {
-    locale?: string;
-    supported_locales?: string[];
-    inboxes?: AdditiveInbox[];
-    selected_conversation?: AdditiveConversationDetail | null;
-    ai_turn_traces?: AdditiveAITurnTrace[];
+type LegacyConversationsPageProps = ConversationsPageProps & {
+    inboxes: ConversationInbox[];
+    agents: Agent[];
+    contacts: Contact[];
+    can_simulate_inbound: boolean;
 };
 
 // ---------------------------------------------------------------------------
@@ -127,7 +98,7 @@ const TENANT: TenantSummary = {
     logo_url: null,
 };
 
-const INBOX_ZERO: AdditiveInbox = {
+const INBOX_ZERO: ConversationInbox = {
     uuid: 'inbox-zero-1',
     name: 'Email Support',
     channel: 'email',
@@ -137,7 +108,7 @@ const INBOX_ZERO: AdditiveInbox = {
     open_count: 0,
 };
 
-const INBOX_OPEN: AdditiveInbox = {
+const INBOX_OPEN: ConversationInbox = {
     uuid: 'inbox-open-1',
     name: 'WhatsApp Desk',
     channel: 'whatsapp',
@@ -167,9 +138,11 @@ const CONVERSATION: Conversation = {
     inbox: INBOX_OPEN,
     contact: CONTACT,
     assigned_agent: null,
+    unread_count: 2,
+    ai_control_state: 'ai_active',
 };
 
-const MESSAGES: AdditiveMessage[] = [
+const MESSAGES: Message[] = [
     {
         uuid: 'msg-inbound-1',
         direction: 'inbound',
@@ -232,6 +205,38 @@ const MESSAGES: AdditiveMessage[] = [
     },
 ];
 
+const AI_TURN_TRACE: AITurnTrace = {
+    uuid: '01950000-0000-7000-8000-000000000201',
+    outcome: 'replied',
+    retrieved_chunks: [
+        {
+            item_uuid: '01950000-0000-7000-8000-000000000301',
+            collection_uuid: '01950000-0000-7000-8000-000000000401',
+            chunk_index: 0,
+            source: 'hybrid',
+            score: 0.91,
+            item_title: 'Shipping Policy FAQ',
+        },
+    ],
+    trigger_message_uuid: 'msg-inbound-1',
+    response_message_uuid: 'msg-ai-1',
+    agent_name: 'Support Assistant',
+    jev_verdict: 'pass',
+    reason: 'Grounded answer matched shipping policy.',
+    retrieval_mode: 'hybrid',
+    retry_count: 0,
+    total_tokens: 412,
+    total_latency_ms: 840,
+    created_at: '2026-12-30T11:02:00Z',
+};
+
+const TAB_COUNTS: ConversationTabCounts = {
+    open: 1,
+    unassigned: 1,
+    mine: 0,
+    closed: 0,
+};
+
 function makePaginated(data: Conversation[]): PaginatedData<Conversation> {
     return {
         current_page: 1,
@@ -250,8 +255,8 @@ function makePaginated(data: Conversation[]): PaginatedData<Conversation> {
     };
 }
 
-function makeProps(overrides: Partial<AdditiveConversationsPageProps> = {}): AdditiveConversationsPageProps {
-    const selected: AdditiveConversationDetail = {
+function makeProps(overrides: Partial<LegacyConversationsPageProps> = {}): LegacyConversationsPageProps {
+    const selected: ConversationDetail = {
         ...CONVERSATION,
         inbox: INBOX_OPEN,
         messages: MESSAGES,
@@ -269,22 +274,9 @@ function makeProps(overrides: Partial<AdditiveConversationsPageProps> = {}): Add
         inboxes: [INBOX_ZERO, INBOX_OPEN],
         conversations: makePaginated([CONVERSATION]),
         selected_conversation: selected,
-        ai_turn_traces: [
-            {
-                uuid: '01950000-0000-7000-8000-000000000201',
-                outcome: 'replied',
-                retrieved_chunks: [
-                    {
-                        item_uuid: '01950000-0000-7000-8000-000000000301',
-                        collection_uuid: '01950000-0000-7000-8000-000000000401',
-                        chunk_index: 0,
-                        source: 'hybrid',
-                        score: 0.91,
-                        item_title: 'Shipping Policy FAQ',
-                    },
-                ],
-            },
-        ],
+        tab_counts: TAB_COUNTS,
+        filtered_total: 1,
+        ai_turn_traces: [AI_TURN_TRACE],
         filters: {
             category: '',
             status: 'open',
@@ -314,9 +306,9 @@ describe('Conversations/Index additive props', () => {
         vi.clearAllMocks();
     });
 
-    it('renders cleanly with locale, supported_locales, inbox open_count (including 0), chunk item_title, system_event/system_params, and historical note body fallback', () => {
+    it('renders cleanly with the full typed additive payload and preserves legacy message-body fallback', () => {
         const props = makeProps();
-        render(<ConversationsIndex {...(props as unknown as ConversationsPageProps)} />);
+        render(<ConversationsIndex {...props} />);
 
         expect(screen.getAllByText('Elena Rostova').length).toBeGreaterThan(0);
         expect(screen.getByText('Where is my package?')).toBeTruthy();

@@ -1,4 +1,4 @@
-export type { Agent, AgentKind, AvailabilityUpdatedEvent } from './agent';
+export type { Agent, AgentAvailability, AgentKind, AvailabilityUpdatedEvent } from './agent';
 export {
     ATTACHMENT_STATUSES,
     CONVERSATION_INTERACTION_TYPES,
@@ -8,6 +8,8 @@ export {
     MESSAGE_SENDER_TYPES,
 } from './conversation';
 export type {
+    AIControlState,
+    AITurnTrace,
     AITurnTraceChunk,
     Attachment,
     AttachmentStatus,
@@ -21,8 +23,11 @@ export type {
     ConversationInbox,
     ConversationInteractionType,
     ConversationStatus,
+    ConversationTab,
+    ConversationTabCounts,
     ConversationTypingEvent,
     ConversationUpdatedEvent,
+    ConversationWindowFilter,
     ConversationsPageProps,
     InternalNoteEvent,
     Message,

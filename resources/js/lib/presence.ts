@@ -7,9 +7,13 @@ import {
     readCsrfHeaders,
     type RealtimeUnsubscribe,
 } from '@/lib/realtime';
+import type { AgentAvailability } from '@/types';
+
+export type { AgentAvailability };
 
 export const PRESENCE_HEARTBEAT_ENDPOINT = '/presence/heartbeat';
 export const PRESENCE_DISCONNECT_ENDPOINT = '/presence/disconnect';
+export const PRESENCE_AVAILABILITY_ENDPOINT = '/presence/availability';
 
 /**
  * Backend Redis socket ZSET TTL (`ws.SocketPresenceTTL = 90 * time.Second`).
@@ -29,6 +33,11 @@ export interface PresenceHeartbeatResponse {
 export interface PresenceDisconnectResponse {
     remaining_sockets: number;
     offline_check_dispatched: boolean;
+}
+
+export interface PresenceAvailabilityResponse {
+    availability: string;
+    last_active_at: string | null;
 }
 
 export interface PresenceLifecycleOptions {
@@ -145,6 +154,63 @@ export function sendPresenceDisconnect(
         keepalive: options?.keepalive ?? true,
         onError: options?.onError,
     });
+}
+
+/**
+ * Updates the current agent's availability via `POST /presence/availability`.
+ * Safe to invoke during SSR or when no live realtime socket is connected.
+ */
+export async function updatePresenceAvailability(
+    availability: AgentAvailability,
+    options?: { onError?: (error: unknown) => void },
+): Promise<PresenceAvailabilityResponse | null> {
+    if (!isBrowser() || typeof fetch !== 'function') {
+        return null;
+    }
+
+    const headers = readCsrfHeaders({
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+    });
+
+    const rawSocketId = getRealtimeSocketId();
+    if (typeof rawSocketId === 'string') {
+        const trimmedSocketId = rawSocketId.trim();
+        if (trimmedSocketId.length > 0) {
+            headers['X-Socket-ID'] = trimmedSocketId;
+        }
+    }
+
+    try {
+        const response = await fetch(PRESENCE_AVAILABILITY_ENDPOINT, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers,
+            body: JSON.stringify({ availability }),
+        });
+
+        if (!response.ok || response.redirected) {
+            options?.onError?.(
+                new Error(
+                    `Presence request to ${PRESENCE_AVAILABILITY_ENDPOINT} failed with status ${response.status}`,
+                ),
+            );
+            return null;
+        }
+
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!contentType.toLowerCase().includes('application/json')) {
+            options?.onError?.(
+                new Error(`Presence request to ${PRESENCE_AVAILABILITY_ENDPOINT} returned non-JSON content type`),
+            );
+            return null;
+        }
+
+        return (await response.json()) as PresenceAvailabilityResponse;
+    } catch (error) {
+        options?.onError?.(error);
+        return null;
+    }
 }
 
 /**

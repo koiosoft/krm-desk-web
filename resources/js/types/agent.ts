@@ -1,5 +1,7 @@
 export type AgentKind = 'human' | 'ai';
 
+export type AgentAvailability = 'online' | 'away' | 'offline';
+
 export interface Agent {
     uuid: string;
     kind: AgentKind;

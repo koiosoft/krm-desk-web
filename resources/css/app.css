@@ -1,4 +1,5 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 
 @source '../js';
 
@@ -29,6 +30,30 @@
     --input: oklch(0.922 0 0);
     --ring: oklch(0.708 0 0);
     --radius: 0.625rem;
+    --surface: #ffffff;
+    --border-strong: #cbd5e1;
+    --on-surface-variant: #475569;
+    --on-surface-subtle: #64748b;
+    --ai-container: #eef2ff;
+    --on-ai-container: #4338ca;
+    --ai-border: #c7d2fe;
+    --warning-container: #fef3c7;
+    --on-warning-container: #b45309;
+    --warning-border: #fde68a;
+    --expired-container: #fef2f2;
+    --on-expired-container: #b91c1c;
+    --expired-border: #fecaca;
+    --note-container: #fefce8;
+    --on-note-container: #854d0e;
+    --note-border: #fef08a;
+    --unread-badge: #2563eb;
+    --on-unread-badge: #ffffff;
+    --emerald-dot: #10b981;
+    --channel-whatsapp: #16a34a;
+    --channel-instagram: #db2777;
+    --channel-mercadolibre: #d97706;
+    --channel-livechat: #475569;
+    --channel-email: #475569;
 }
 
 .dark {
@@ -51,6 +76,30 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: oklch(0.556 0 0);
+    --surface: #141414;
+    --border-strong: #3f3f46;
+    --on-surface-variant: #a1a1aa;
+    --on-surface-subtle: #71717a;
+    --ai-container: #1e1b4b;
+    --on-ai-container: #c7d2fe;
+    --ai-border: #3730a3;
+    --warning-container: #422006;
+    --on-warning-container: #fcd34d;
+    --warning-border: #78350f;
+    --expired-container: #450a0a;
+    --on-expired-container: #fca5a5;
+    --expired-border: #7f1d1d;
+    --note-container: #3f2e00;
+    --on-note-container: #fde68a;
+    --note-border: #854d0e;
+    --unread-badge: #2563eb;
+    --on-unread-badge: #ffffff;
+    --emerald-dot: #10b981;
+    --channel-whatsapp: #22c55e;
+    --channel-instagram: #ec4899;
+    --channel-mercadolibre: #f59e0b;
+    --channel-livechat: #94a3b8;
+    --channel-email: #94a3b8;
 }
 
 @theme inline {
@@ -81,6 +130,30 @@
     --radius-md: calc(var(--radius) - 2px);
     --radius-lg: var(--radius);
     --radius-xl: calc(var(--radius) + 4px);
+    --color-surface: var(--surface);
+    --color-border-strong: var(--border-strong);
+    --color-on-surface-variant: var(--on-surface-variant);
+    --color-on-surface-subtle: var(--on-surface-subtle);
+    --color-ai-container: var(--ai-container);
+    --color-on-ai-container: var(--on-ai-container);
+    --color-ai-border: var(--ai-border);
+    --color-warning-container: var(--warning-container);
+    --color-on-warning-container: var(--on-warning-container);
+    --color-warning-border: var(--warning-border);
+    --color-expired-container: var(--expired-container);
+    --color-on-expired-container: var(--on-expired-container);
+    --color-expired-border: var(--expired-border);
+    --color-note-container: var(--note-container);
+    --color-on-note-container: var(--on-note-container);
+    --color-note-border: var(--note-border);
+    --color-unread-badge: var(--unread-badge);
+    --color-on-unread-badge: var(--on-unread-badge);
+    --color-emerald-dot: var(--emerald-dot);
+    --color-channel-whatsapp: var(--channel-whatsapp);
+    --color-channel-instagram: var(--channel-instagram);
+    --color-channel-mercadolibre: var(--channel-mercadolibre);
+    --color-channel-livechat: var(--channel-livechat);
+    --color-channel-email: var(--channel-email);
 }
 
 @layer base {

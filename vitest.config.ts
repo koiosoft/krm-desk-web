@@ -14,7 +14,7 @@ export default defineConfig({
     },
     test: {
         environment: 'jsdom',
-        include: ['resources/js/**/*.test.{ts,tsx}'],
+        include: ['resources/js/**/*.test.{ts,tsx}', 'resources/css/**/*.test.ts'],
         css: false,
         restoreMocks: true,
     },

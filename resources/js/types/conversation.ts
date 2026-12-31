@@ -6,6 +6,12 @@ export const CONVERSATION_STATUSES = ['open', 'abandoned', 'resolved'] as const;
 
 export type ConversationStatus = (typeof CONVERSATION_STATUSES)[number];
 
+export type AIControlState = 'ai_active' | 'ai_paused' | 'human';
+
+export type ConversationTab = 'open' | 'unassigned' | 'mine' | 'closed';
+
+export type ConversationWindowFilter = 'expiring' | 'expired';
+
 export const CONVERSATION_INTERACTION_TYPES = [
     'direct_message',
     'post_comment',
@@ -89,6 +95,10 @@ export interface Conversation {
     inbox: ConversationInbox;
     contact: Contact;
     assigned_agent: Agent | null;
+    unread_count?: number;
+    ai_paused?: boolean;
+    ai_pause_reason?: string | null;
+    ai_control_state?: AIControlState;
 }
 
 /**
@@ -125,6 +135,35 @@ export interface AITurnTraceChunk {
 }
 
 /**
+ * Sanitized AI turn trace projected on conversation detail responses.
+ */
+export interface AITurnTrace {
+    uuid: string;
+    outcome: string;
+    retrieved_chunks: AITurnTraceChunk[];
+    trigger_message_uuid?: string | null;
+    response_message_uuid?: string | null;
+    agent_name?: string | null;
+    jev_verdict?: string | null;
+    reason?: string | null;
+    retrieval_mode?: string | null;
+    retry_count?: number;
+    total_tokens?: number | null;
+    total_latency_ms?: number | null;
+    created_at?: string;
+}
+
+/**
+ * Per-tab conversation counts over the base filtered scope (excluding tab).
+ */
+export interface ConversationTabCounts {
+    open: number;
+    unassigned: number;
+    mine: number;
+    closed: number;
+}
+
+/**
  * Selected conversation payload including ordered messages.
  */
 export interface ConversationDetail extends Conversation {
@@ -138,6 +177,12 @@ export interface ConversationFilters {
     category: string;
     status: ConversationStatus | '';
     assigned_agent_uuid: string | null;
+    inbox_uuids?: string[];
+    channels?: string[];
+    tab?: ConversationTab | '';
+    ai_state?: AIControlState | '';
+    window?: ConversationWindowFilter | '';
+    q?: string;
 }
 
 export interface PaginationLink {
@@ -165,11 +210,15 @@ export interface PaginatedData<T> {
 
 /**
  * Inertia page props for Conversations/Index.
+ * When present, filtered_total satisfies filtered_total <= conversations.total.
  */
 export interface ConversationsPageProps extends PageProps {
     conversations: PaginatedData<Conversation>;
     selected_conversation: ConversationDetail | null;
     filters: ConversationFilters;
+    tab_counts?: ConversationTabCounts;
+    filtered_total?: number;
+    ai_turn_traces?: AITurnTrace[];
 }
 
 export interface ConversationCreatedEvent {

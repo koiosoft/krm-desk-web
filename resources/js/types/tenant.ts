@@ -28,5 +28,7 @@ export interface PageProps {
     tenants?: TenantSummary[];
     membership?: Membership | null;
     status?: string | null;
+    locale?: string;
+    supported_locales?: string[];
     [key: string]: unknown;
 }
