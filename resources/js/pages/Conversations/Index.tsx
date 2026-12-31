@@ -1,37 +1,29 @@
 import { Link, router, useForm } from '@inertiajs/react';
 import {
-    AlertCircle,
-    Archive,
     ArrowLeft,
-    Bot,
     Check,
-    CheckCheck,
     Clock,
-    Download,
-    FileText,
     Filter,
     FlaskConical,
     Inbox as InboxIcon,
     Loader2,
     Lock,
-    Mail,
-    MessageCircle,
     MessageSquare,
-    Paperclip,
     Plus,
     Radio,
     RotateCcw,
     Send,
-    Share2,
-    ShoppingBag,
-    User,
     UserCheck,
     X,
-    type LucideIcon,
 } from 'lucide-react';
-import type { ConnectionStatus } from 'laravel-echo';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
+import {
+    AgentKindBadge,
+    DeliveryStatusIndicator,
+    InboxHistoryBadges,
+    MessageAttachments,
+} from '@/components/conversations/ConversationBadges';
 import { MessageComposer } from '@/components/conversations/MessageComposer';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -39,54 +31,36 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useConversationFilters } from '@/hooks/useConversationFilters';
+import { useConversationsRealtime } from '@/hooks/useConversationsRealtime';
 import AppLayout from '@/layouts/AppLayout';
 import { getTenantInitials } from '@/lib/brand';
-import { startPresenceHeartbeat } from '@/lib/presence';
 import {
-    getRealtimeConnectionStatus,
-    getRealtimeSocketId,
-    isBrowser,
-    onRealtimeConnectionChange,
-    readCsrfHeaders,
-    subscribeConversation,
-    subscribeTenantInboxes,
-} from '@/lib/realtime';
+    CHANNEL_ICONS,
+    CHANNEL_LABELS,
+    STATUS_LABELS,
+    extractSimulateErrorMessage,
+    formatUtcTimestamp,
+    getAvailabilityDotClass,
+    getConnectionDotClass,
+    getStatusBadgeVariant,
+    isInboxSelectableForCreation,
+    isWhatsAppWindowExpired,
+    type SelectableInbox,
+} from '@/lib/conversation-utils';
+import { getRealtimeSocketId, isBrowser, readCsrfHeaders } from '@/lib/realtime';
 import { cn } from '@/lib/utils';
 import {
     CONVERSATION_STATUSES,
     type Agent,
-    type AgentKind,
-    type Attachment,
-    type AttachmentUpdatedEvent,
-    type AvailabilityUpdatedEvent,
     type Contact,
-    type Conversation,
-    type ConversationAssignedEvent,
-    type ConversationCreatedEvent,
-    type ConversationDetail,
-    type ConversationInbox,
     type ConversationStatus,
-    type ConversationTypingEvent,
-    type ConversationUpdatedEvent,
     type ConversationsPageProps,
-    type Inbox,
-    type InboxChannel,
-    type InboxUpdatedEvent,
-    type InternalNoteEvent,
-    type Message,
-    type MessageDeliveryStatus,
-    type MessageReceivedEvent,
-    type MessageSentEvent,
 } from '@/types';
 
-interface ConversationsIndexPageProps extends ConversationsPageProps {
-    inboxes?: Array<ConversationInbox | Inbox>;
-    agents?: Agent[];
-    contacts?: Contact[];
+type ConversationsIndexProps = ConversationsPageProps & {
     can_simulate_inbound?: boolean;
-}
-
-type SelectableInbox = ConversationInbox | Inbox;
+};
 
 interface CreateConversationFormData {
     inbox_uuid: string;
@@ -99,42 +73,6 @@ interface CreateConversationFormData {
     subject: string;
 }
 
-interface TypingIndicatorEntry {
-    agentUuid: string;
-    agentKind: AgentKind;
-    displayName: string;
-    expiresAt: number;
-}
-
-const CHANNEL_LABELS: Record<InboxChannel, string> = {
-    email: 'Email',
-    livechat: 'Live Chat',
-    whatsapp: 'WhatsApp',
-    meta: 'Meta',
-    mercadolibre: 'Mercado Libre',
-};
-
-const CHANNEL_ICONS: Record<InboxChannel, LucideIcon> = {
-    email: Mail,
-    livechat: MessageSquare,
-    whatsapp: MessageCircle,
-    meta: Share2,
-    mercadolibre: ShoppingBag,
-};
-
-const STATUS_LABELS: Record<ConversationStatus, string> = {
-    open: 'Open',
-    resolved: 'Resolved',
-    abandoned: 'Abandoned',
-};
-
-const DELIVERY_STATUS_LABELS: Record<MessageDeliveryStatus, string> = {
-    pending: 'Queued',
-    processing: 'Sending',
-    sent: 'Sent',
-    failed: 'Failed',
-};
-
 const SELECT_CLASS_NAME =
     'h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1 text-base text-foreground shadow-xs transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:aria-invalid:ring-destructive/40';
 
@@ -144,16 +82,6 @@ const TEXTAREA_CLASS_NAME =
 const CUSTOM_AGENT_FILTER_SENTINEL = '__custom__';
 const MANUAL_INBOX_SENTINEL = '__manual__';
 const MANUAL_CONTACT_SENTINEL = '__manual__';
-const TYPING_EXPIRY_MS = 4_500;
-
-const UTC_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat('en-US', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'UTC',
-});
 
 const INITIAL_CREATE_FORM: CreateConversationFormData = {
     inbox_uuid: '',
@@ -166,204 +94,14 @@ const INITIAL_CREATE_FORM: CreateConversationFormData = {
     subject: '',
 };
 
-function formatUtcTimestamp(isoValue: string | null | undefined): string {
-    if (!isoValue) {
-        return '';
-    }
-
-    const parsed = new Date(isoValue);
-    if (Number.isNaN(parsed.getTime())) {
-        return '';
-    }
-
-    return `${UTC_TIMESTAMP_FORMATTER.format(parsed)} UTC`;
-}
-
-function isInboxSelectableForCreation(inbox: SelectableInbox): boolean {
-    const deletedAt = 'deleted_at' in inbox ? inbox.deleted_at : null;
-    return inbox.is_active === true && deletedAt === null;
-}
-
 function trimToUndefined(value: string): string | undefined {
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
 }
 
-function buildFilterQueryParams(filters: {
-    category: string;
-    status: ConversationStatus | '';
-    assigned_agent_uuid: string;
-}): Record<string, string> {
-    const params: Record<string, string> = {};
-
-    const category = filters.category.trim();
-    if (category.length > 0) {
-        params.category = category;
-    }
-
-    if (filters.status) {
-        params.status = filters.status;
-    }
-
-    const assignedAgentUuid = filters.assigned_agent_uuid.trim();
-    if (assignedAgentUuid.length > 0) {
-        params.assigned_agent_uuid = assignedAgentUuid;
-    }
-
-    return params;
-}
-
-function buildConversationHref(
-    conversationUuid: string | null,
-    filters: { category: string; status: ConversationStatus | ''; assigned_agent_uuid: string | null },
-): string {
-    const basePath = conversationUuid ? `/conversations/${encodeURIComponent(conversationUuid)}` : '/conversations';
-    const search = new URLSearchParams(
-        buildFilterQueryParams({
-            category: filters.category,
-            status: filters.status,
-            assigned_agent_uuid: filters.assigned_agent_uuid ?? '',
-        }),
-    );
-    const queryString = search.toString();
-
-    return queryString.length > 0 ? `${basePath}?${queryString}` : basePath;
-}
-
-function compareIsoTimestampsAsc(left: string, right: string): number {
-    const leftMs = Date.parse(left);
-    const rightMs = Date.parse(right);
-    if (!Number.isNaN(leftMs) && !Number.isNaN(rightMs) && leftMs !== rightMs) {
-        return leftMs - rightMs;
-    }
-
-    return left.localeCompare(right);
-}
-
-function upsertThreadMessage(messages: Message[], incoming: Message): Message[] {
-    const existingIndex = messages.findIndex((item) => item.uuid === incoming.uuid);
-    if (existingIndex === -1) {
-        return [...messages, incoming].sort((a, b) => {
-            const timeCmp = compareIsoTimestampsAsc(a.created_at, b.created_at);
-            return timeCmp !== 0 ? timeCmp : a.uuid.localeCompare(b.uuid);
-        });
-    }
-
-    const current = messages[existingIndex];
-    const merged: Message = {
-        ...current,
-        ...incoming,
-        sender_agent: incoming.sender_agent ?? current.sender_agent,
-        external_message_id: incoming.external_message_id ?? current.external_message_id,
-        last_error: incoming.last_error !== undefined ? incoming.last_error : current.last_error,
-        attachments: incoming.attachments !== undefined ? incoming.attachments : current.attachments,
-    };
-
-    const next = [...messages];
-    next[existingIndex] = merged;
-    return next;
-}
-
-function formatAttachmentBytes(sizeBytes: number): string {
-    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-        return '0 B';
-    }
-    if (sizeBytes < 1024) {
-        return `${sizeBytes} B`;
-    }
-    const kib = sizeBytes / 1024;
-    if (kib < 1024) {
-        return `${kib.toFixed(1)} KB`;
-    }
-    return `${(kib / 1024).toFixed(1)} MB`;
-}
-
-function buildAttachmentUrl(attachmentUuid: string): string {
-    return `/attachments/${encodeURIComponent(attachmentUuid)}`;
-}
-
-function isWhatsAppWindowExpired(conversation: Conversation | null, nowMs: number): boolean {
-    if (!conversation || conversation.inbox.channel !== 'whatsapp') {
-        return false;
-    }
-
-    if (!conversation.messaging_window_expires_at) {
-        return true;
-    }
-
-    const expiresMs = Date.parse(conversation.messaging_window_expires_at);
-    if (Number.isNaN(expiresMs)) {
-        return true;
-    }
-
-    return expiresMs <= nowMs;
-}
-
-function upsertAttachmentOnMessage(attachments: Attachment[] | undefined, event: AttachmentUpdatedEvent): Attachment[] {
-    const existingList = attachments ?? [];
-    const existingIndex = existingList.findIndex((att) => att.uuid === event.attachment_uuid);
-    const updatedAttachment: Attachment = {
-        uuid: event.attachment_uuid,
-        original_filename: event.original_filename,
-        mime_type: event.mime_type,
-        size_bytes: event.size_bytes,
-        external_media_id: event.external_media_id ?? null,
-        status: event.status,
-        created_at: existingIndex >= 0 ? existingList[existingIndex].created_at : event.updated_at,
-        updated_at: event.updated_at,
-    };
-
-    if (existingIndex === -1) {
-        return [...existingList, updatedAttachment];
-    }
-
-    const next = [...existingList];
-    next[existingIndex] = updatedAttachment;
-    return next;
-}
-
-function sortConversationsByRecency(items: Conversation[]): Conversation[] {
-    return [...items].sort((a, b) => {
-        const aTime = a.last_message_at ?? a.created_at;
-        const bTime = b.last_message_at ?? b.created_at;
-        const cmp = compareIsoTimestampsAsc(bTime, aTime);
-        return cmp !== 0 ? cmp : b.uuid.localeCompare(a.uuid);
-    });
-}
-
-function resolveAgentSummary(
-    agentsByUuid: ReadonlyMap<string, Agent>,
-    agentUuid: string | undefined,
-    agentKind: AgentKind | undefined,
-): Agent | null {
-    if (!agentUuid) {
-        return null;
-    }
-
-    const known = agentsByUuid.get(agentUuid);
-    if (known) {
-        return {
-            ...known,
-            kind: agentKind ?? known.kind,
-        };
-    }
-
-    const resolvedKind: AgentKind = agentKind === 'ai' ? 'ai' : 'human';
-    return {
-        uuid: agentUuid,
-        kind: resolvedKind,
-        display_name: resolvedKind === 'ai' ? 'AI Agent' : 'Agent',
-        is_active: true,
-    };
-}
-
 function readErrorFromRecord(errors: Record<string, unknown> | undefined, field: string): string | undefined {
     const value = errors?.[field];
     return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 async function parseJsonSafe(response: Response): Promise<unknown> {
@@ -379,263 +117,6 @@ async function parseJsonSafe(response: Response): Promise<unknown> {
     }
 }
 
-function extractSimulateErrorMessage(payload: unknown, fallback: string): string {
-    if (!isRecord(payload)) {
-        return fallback;
-    }
-
-    const errors = payload.errors;
-    if (isRecord(errors)) {
-        for (const value of Object.values(errors)) {
-            if (typeof value === 'string' && value.trim().length > 0) {
-                return value;
-            }
-            if (Array.isArray(value)) {
-                const first = value.find((item): item is string => typeof item === 'string' && item.trim().length > 0);
-                if (first) {
-                    return first;
-                }
-            }
-        }
-    }
-
-    if (typeof payload.message === 'string' && payload.message.trim().length > 0) {
-        return payload.message;
-    }
-
-    return fallback;
-}
-
-function getStatusBadgeVariant(status: ConversationStatus): 'default' | 'secondary' | 'outline' {
-    switch (status) {
-        case 'open':
-            return 'default';
-        case 'resolved':
-            return 'secondary';
-        case 'abandoned':
-            return 'outline';
-    }
-}
-
-function getConnectionDotClass(status: ConnectionStatus): string {
-    switch (status) {
-        case 'connected':
-            return 'bg-primary';
-        case 'connecting':
-        case 'reconnecting':
-            return 'bg-accent';
-        default:
-            return 'bg-muted-foreground';
-    }
-}
-
-function getAvailabilityDotClass(availability: string): string {
-    switch (availability.toLowerCase()) {
-        case 'online':
-            return 'bg-primary';
-        case 'away':
-        case 'busy':
-            return 'bg-accent';
-        default:
-            return 'bg-muted-foreground';
-    }
-}
-
-function AgentKindBadge({ kind, className }: { kind: AgentKind; className?: string }) {
-    const isAi = kind === 'ai';
-
-    return (
-        <Badge
-            variant={isAi ? 'secondary' : 'outline'}
-            data-agent-kind={kind}
-            className={cn('gap-1 px-1.5 py-0 text-[10px] font-medium uppercase', className)}
-        >
-            {isAi ? <Bot className="size-2.5" aria-hidden="true" /> : <User className="size-2.5" aria-hidden="true" />}
-            <span>{isAi ? 'AI' : 'Human'}</span>
-        </Badge>
-    );
-}
-
-function DeliveryStatusIndicator({
-    status,
-    attempts,
-    lastError,
-}: {
-    status: MessageDeliveryStatus;
-    attempts: number;
-    lastError: string | null;
-}) {
-    const label = DELIVERY_STATUS_LABELS[status] ?? status;
-
-    return (
-        <span
-            data-delivery-status={status}
-            title={lastError ? `${label}: ${lastError}` : `${label} (${attempts} attempt${attempts === 1 ? '' : 's'})`}
-            className={cn(
-                'inline-flex items-center gap-1 text-[11px] font-medium',
-                status === 'failed' ? 'text-destructive' : 'text-muted-foreground',
-            )}
-        >
-            {status === 'pending' ? <Clock className="size-3" aria-hidden="true" /> : null}
-            {status === 'processing' ? <Loader2 className="size-3 animate-spin" aria-hidden="true" /> : null}
-            {status === 'sent' ? <CheckCheck className="size-3 text-primary" aria-hidden="true" /> : null}
-            {status === 'failed' ? <AlertCircle className="size-3 text-destructive" aria-hidden="true" /> : null}
-            <span>{label}</span>
-        </span>
-    );
-}
-
-function InboxHistoryBadges({ inbox }: { inbox: ConversationInbox }) {
-    if (inbox.deleted_at !== null) {
-        return (
-            <Badge variant="outline" className="gap-1 border-border bg-muted/60 text-[10px] text-muted-foreground">
-                <Archive className="size-2.5" aria-hidden="true" />
-                <span>Archived inbox</span>
-            </Badge>
-        );
-    }
-
-    if (!inbox.is_active) {
-        return (
-            <Badge variant="outline" className="text-[10px] text-muted-foreground">
-                Inactive inbox
-            </Badge>
-        );
-    }
-
-    return null;
-}
-
-function MessageAttachments({ attachments }: { attachments?: Attachment[] }) {
-    if (!attachments || attachments.length === 0) {
-        return null;
-    }
-
-    return (
-        <div className="flex flex-col gap-2 pt-1" aria-label="Message attachments">
-            {attachments.map((attachment) => {
-                const sizeLabel = formatAttachmentBytes(attachment.size_bytes);
-                const displayName = attachment.original_filename || 'attachment';
-
-                if (attachment.status === 'pending') {
-                    return (
-                        <div
-                            key={attachment.uuid}
-                            data-attachment-uuid={attachment.uuid}
-                            data-attachment-status="pending"
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-background/80 px-3 py-2 text-xs"
-                        >
-                            <div className="flex min-w-0 items-center gap-2">
-                                <Loader2
-                                    className="size-3.5 shrink-0 animate-spin text-muted-foreground"
-                                    aria-hidden="true"
-                                />
-                                <span className="truncate font-medium text-foreground">{displayName}</span>
-                                <span className="shrink-0 text-muted-foreground">{sizeLabel}</span>
-                            </div>
-                            <Badge variant="outline" className="text-[10px]">
-                                Pending
-                            </Badge>
-                        </div>
-                    );
-                }
-
-                if (attachment.status === 'failed') {
-                    return (
-                        <div
-                            key={attachment.uuid}
-                            data-attachment-uuid={attachment.uuid}
-                            data-attachment-status="failed"
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs"
-                        >
-                            <div className="flex min-w-0 items-center gap-2">
-                                <AlertCircle className="size-3.5 shrink-0 text-destructive" aria-hidden="true" />
-                                <span className="truncate font-medium text-foreground">{displayName}</span>
-                                {attachment.size_bytes > 0 ? (
-                                    <span className="shrink-0 text-muted-foreground">{sizeLabel}</span>
-                                ) : null}
-                            </div>
-                            <Badge variant="outline" className="border-destructive/40 text-[10px] text-destructive">
-                                Failed
-                            </Badge>
-                        </div>
-                    );
-                }
-
-                const attachmentUrl = buildAttachmentUrl(attachment.uuid);
-                const mime = attachment.mime_type.toLowerCase();
-                const isImage = mime.startsWith('image/');
-                const isAudio = mime.startsWith('audio/') || mime === 'application/ogg';
-                const isVideo = mime.startsWith('video/');
-
-                return (
-                    <div
-                        key={attachment.uuid}
-                        data-attachment-uuid={attachment.uuid}
-                        data-attachment-status="ready"
-                        className="flex flex-col gap-2 rounded-lg border border-border bg-background/80 p-2.5 text-xs"
-                    >
-                        {isImage ? (
-                            <a
-                                href={attachmentUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="block overflow-hidden rounded-md border border-border bg-muted/30"
-                            >
-                                <img
-                                    src={attachmentUrl}
-                                    alt={displayName}
-                                    loading="lazy"
-                                    className="max-h-64 w-auto max-w-full object-contain"
-                                />
-                            </a>
-                        ) : null}
-
-                        {isAudio ? (
-                            <audio controls preload="metadata" src={attachmentUrl} className="w-full max-w-xs" />
-                        ) : null}
-
-                        {isVideo ? (
-                            <video
-                                controls
-                                preload="metadata"
-                                src={attachmentUrl}
-                                className="max-h-64 w-full rounded-md border border-border bg-muted/30"
-                            />
-                        ) : null}
-
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-2">
-                                {isImage || isAudio || isVideo ? (
-                                    <Paperclip className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                ) : (
-                                    <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                )}
-                                <span className="truncate font-medium text-foreground">{displayName}</span>
-                                <span className="shrink-0 text-muted-foreground">{sizeLabel}</span>
-                                <Badge variant="outline" className="text-[10px]">
-                                    Ready
-                                </Badge>
-                            </div>
-
-                            <a
-                                href={attachmentUrl}
-                                download={displayName}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex shrink-0 items-center gap-1 font-medium text-primary hover:underline"
-                            >
-                                <Download className="size-3" aria-hidden="true" />
-                                <span>Download</span>
-                            </a>
-                        </div>
-                    </div>
-                );
-            })}
-        </div>
-    );
-}
-
 export default function ConversationsIndex({
     active_tenant: activeTenant,
     membership,
@@ -647,24 +128,44 @@ export default function ConversationsIndex({
     agents: agentsProp,
     contacts: contactsProp,
     can_simulate_inbound: canSimulateInboundProp,
-}: ConversationsIndexPageProps) {
+}: ConversationsIndexProps) {
     const activeTenantUuid = activeTenant?.uuid ?? null;
     const selectedConversationUuid = selectedConversationProp?.uuid ?? null;
     const canSimulateInbound = canSimulateInboundProp === true;
 
-    const [liveConversations, setLiveConversations] = useState<Conversation[]>(conversations.data);
-    const [liveSelectedConversation, setLiveSelectedConversation] = useState<ConversationDetail | null>(
-        selectedConversationProp,
-    );
-    const [liveAvailability, setLiveAvailability] = useState<string>(membership?.availability ?? 'offline');
-    const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>(() => getRealtimeConnectionStatus());
-    const [typingAgents, setTypingAgents] = useState<Record<string, TypingIndicatorEntry>>({});
-    const [nowMs, setNowMs] = useState<number>(() => Date.now());
+    const {
+        normalizedFilters,
+        hasActiveFilters,
+        applyFilters: applyConversationFilters,
+        clearFilters: clearConversationFilters,
+        buildHref,
+    } = useConversationFilters({
+        filters,
+        selectedConversationUuid,
+    });
 
-    // Filters state (preserved across thread switches).
-    const [filterCategory, setFilterCategory] = useState(filters.category ?? '');
-    const [filterStatus, setFilterStatus] = useState<ConversationStatus | ''>(filters.status ?? '');
-    const [filterAgentUuid, setFilterAgentUuid] = useState(filters.assigned_agent_uuid ?? '');
+    const {
+        liveConversations,
+        liveSelectedConversation,
+        typingIndicators,
+        connectionStatus,
+        liveAvailability,
+        nowMs,
+        handleComposerMessageCreated,
+    } = useConversationsRealtime({
+        activeTenantUuid,
+        selectedConversationUuid,
+        conversations: conversations.data,
+        selectedConversation: selectedConversationProp,
+        filters: normalizedFilters,
+        agents: agentsProp,
+        initialAvailability: membership?.availability ?? 'offline',
+    });
+
+    // Local draft state for the existing filter form controls.
+    const [filterCategory, setFilterCategory] = useState(normalizedFilters.category ?? '');
+    const [filterStatus, setFilterStatus] = useState<ConversationStatus | ''>(normalizedFilters.status ?? '');
+    const [filterAgentUuid, setFilterAgentUuid] = useState(normalizedFilters.assigned_agent_uuid ?? '');
     const [isCustomAgentFilter, setIsCustomAgentFilter] = useState(false);
 
     // Manual conversation creation state.
@@ -686,54 +187,17 @@ export default function ConversationsIndex({
     const [simulateError, setSimulateError] = useState<string | null>(null);
     const [simulateNotice, setSimulateNotice] = useState<string | null>(null);
 
-    // Sync server props when Inertia visits or reloads update them.
     useEffect(() => {
-        setLiveConversations(conversations.data);
-    }, [conversations]);
-
-    useEffect(() => {
-        setLiveSelectedConversation(selectedConversationProp);
-        setTypingAgents({});
         setStatusActionError(null);
         setSimulateError(null);
         setSimulateNotice(null);
-        setNowMs(Date.now());
     }, [selectedConversationProp]);
 
-    // Schedule an automatic state refresh if an active WhatsApp 24h window expires while open.
     useEffect(() => {
-        if (!liveSelectedConversation || liveSelectedConversation.inbox.channel !== 'whatsapp') {
-            return;
-        }
-
-        const expiresAt = liveSelectedConversation.messaging_window_expires_at;
-        if (!expiresAt) {
-            return;
-        }
-
-        const expiresMs = Date.parse(expiresAt);
-        const currentNow = Date.now();
-        if (Number.isNaN(expiresMs) || expiresMs <= currentNow) {
-            return;
-        }
-
-        const delayMs = Math.min(expiresMs - currentNow + 50, 2_147_483_647);
-        const timer = window.setTimeout(() => {
-            setNowMs(Date.now());
-        }, delayMs);
-
-        return () => window.clearTimeout(timer);
-    }, [liveSelectedConversation]);
-
-    useEffect(() => {
-        setLiveAvailability(membership?.availability ?? 'offline');
-    }, [membership?.availability]);
-
-    useEffect(() => {
-        setFilterCategory(filters.category ?? '');
-        setFilterStatus(filters.status ?? '');
-        setFilterAgentUuid(filters.assigned_agent_uuid ?? '');
-    }, [filters.category, filters.status, filters.assigned_agent_uuid]);
+        setFilterCategory(normalizedFilters.category ?? '');
+        setFilterStatus(normalizedFilters.status ?? '');
+        setFilterAgentUuid(normalizedFilters.assigned_agent_uuid ?? '');
+    }, [normalizedFilters.category, normalizedFilters.status, normalizedFilters.assigned_agent_uuid]);
 
     // Build derived catalogs from optional server props plus loaded conversations.
     const knownAgents = useMemo(() => {
@@ -758,14 +222,6 @@ export default function ConversationsIndex({
         }
         return Array.from(byUuid.values()).sort((a, b) => a.display_name.localeCompare(b.display_name));
     }, [agentsProp, liveConversations, liveSelectedConversation]);
-
-    const knownAgentsMap = useMemo(() => {
-        const map = new Map<string, Agent>();
-        for (const agent of knownAgents) {
-            map.set(agent.uuid, agent);
-        }
-        return map;
-    }, [knownAgents]);
 
     const activeAgentsForAssignment = useMemo(() => knownAgents.filter((agent) => agent.is_active), [knownAgents]);
 
@@ -816,468 +272,20 @@ export default function ConversationsIndex({
         if (liveSelectedConversation && liveSelectedConversation.inbox.category.trim().length > 0) {
             categories.add(liveSelectedConversation.inbox.category.trim());
         }
-        if (filters.category.trim().length > 0) {
-            categories.add(filters.category.trim());
+        if (normalizedFilters.category.trim().length > 0) {
+            categories.add(normalizedFilters.category.trim());
         }
         return Array.from(categories).sort((a, b) => a.localeCompare(b));
-    }, [inboxesProp, liveConversations, liveSelectedConversation, filters.category]);
-
-    // Refs allow the tenant subscription to stay mounted across thread switches without stale closures.
-    const knownAgentsRef = useRef(knownAgentsMap);
-    const liveConversationsRef = useRef(liveConversations);
-    const selectedUuidRef = useRef(selectedConversationUuid);
-    const filtersRef = useRef(filters);
-
-    useEffect(() => {
-        knownAgentsRef.current = knownAgentsMap;
-        liveConversationsRef.current = liveConversations;
-        selectedUuidRef.current = selectedConversationUuid;
-        filtersRef.current = filters;
-    }, [knownAgentsMap, liveConversations, selectedConversationUuid, filters]);
-
-    // Realtime connection status & socket presence lifecycle (mounted per active tenant).
-    useEffect(() => {
-        if (!activeTenantUuid) {
-            return;
-        }
-
-        const unsubscribeStatus = onRealtimeConnectionChange((nextStatus) => {
-            setConnectionStatus(nextStatus);
-        });
-        setConnectionStatus(getRealtimeConnectionStatus());
-
-        const stopPresence = startPresenceHeartbeat({
-            onHeartbeat: (result) => {
-                if (result.availability) {
-                    setLiveAvailability(result.availability);
-                }
-            },
-        });
-
-        return () => {
-            stopPresence();
-            unsubscribeStatus();
-        };
-    }, [activeTenantUuid]);
-
-    // Tenant-wide Reverb subscription: stays mounted while switching threads!
-    useEffect(() => {
-        if (!activeTenantUuid) {
-            return;
-        }
-
-        return subscribeTenantInboxes(activeTenantUuid, {
-            onInboxUpdated: (event: InboxUpdatedEvent) => {
-                setLiveConversations((current) =>
-                    current.map((conv) => {
-                        if (conv.inbox.uuid !== event.inbox_uuid) {
-                            return conv;
-                        }
-                        return {
-                            ...conv,
-                            inbox: {
-                                ...conv.inbox,
-                                name: event.name ?? conv.inbox.name,
-                                category: event.category ?? conv.inbox.category,
-                                is_active: event.is_active ?? conv.inbox.is_active,
-                                deleted_at:
-                                    event.action === 'deleted'
-                                        ? (conv.inbox.deleted_at ?? event.updated_at)
-                                        : conv.inbox.deleted_at,
-                            },
-                        };
-                    }),
-                );
-
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.inbox.uuid !== event.inbox_uuid) {
-                        return current;
-                    }
-                    return {
-                        ...current,
-                        inbox: {
-                            ...current.inbox,
-                            name: event.name ?? current.inbox.name,
-                            category: event.category ?? current.inbox.category,
-                            is_active: event.is_active ?? current.inbox.is_active,
-                            deleted_at:
-                                event.action === 'deleted'
-                                    ? (current.inbox.deleted_at ?? event.updated_at)
-                                    : current.inbox.deleted_at,
-                        },
-                    };
-                });
-            },
-            onConversationCreated: (event: ConversationCreatedEvent) => {
-                const alreadyExists = liveConversationsRef.current.some(
-                    (conv) => conv.uuid === event.conversation_uuid,
-                );
-                if (!alreadyExists) {
-                    router.reload({ only: ['conversations'] });
-                }
-            },
-            onConversationUpdated: (event: ConversationUpdatedEvent) => {
-                const matchesExisting = liveConversationsRef.current.some(
-                    (conv) => conv.uuid === event.conversation_uuid,
-                );
-                if (!matchesExisting) {
-                    if (filtersRef.current.status === event.status || !filtersRef.current.status) {
-                        router.reload({ only: ['conversations'] });
-                    }
-                    return;
-                }
-
-                setLiveConversations((current) =>
-                    current.map((conv) => {
-                        if (conv.uuid !== event.conversation_uuid) {
-                            return conv;
-                        }
-                        return {
-                            ...conv,
-                            status: event.status,
-                            interaction_type: event.interaction_type ?? conv.interaction_type,
-                            messaging_window_expires_at:
-                                event.messaging_window_expires_at !== undefined
-                                    ? event.messaging_window_expires_at
-                                    : conv.messaging_window_expires_at,
-                            subject: event.subject !== undefined ? event.subject : conv.subject,
-                            updated_at: event.updated_at,
-                        };
-                    }),
-                );
-            },
-            onConversationAssigned: (event: ConversationAssignedEvent) => {
-                const nextAgent = resolveAgentSummary(knownAgentsRef.current, event.agent_uuid, event.agent_kind);
-                setLiveConversations((current) =>
-                    current.map((conv) => {
-                        if (conv.uuid !== event.conversation_uuid) {
-                            return conv;
-                        }
-                        return {
-                            ...conv,
-                            assigned_agent: nextAgent,
-                        };
-                    }),
-                );
-            },
-            onMessageReceived: (event: MessageReceivedEvent) => {
-                const inList = liveConversationsRef.current.some((conv) => conv.uuid === event.conversation_uuid);
-                if (!inList) {
-                    router.reload({ only: ['conversations'] });
-                    return;
-                }
-
-                setLiveConversations((current) =>
-                    sortConversationsByRecency(
-                        current.map((conv) =>
-                            conv.uuid === event.conversation_uuid
-                                ? {
-                                      ...conv,
-                                      last_message_at: event.created_at,
-                                      updated_at: event.created_at,
-                                      interaction_type: event.interaction_type ?? conv.interaction_type,
-                                      messaging_window_expires_at:
-                                          event.messaging_window_expires_at !== undefined
-                                              ? event.messaging_window_expires_at
-                                              : conv.messaging_window_expires_at,
-                                  }
-                                : conv,
-                        ),
-                    ),
-                );
-            },
-            onMessageSent: (event: MessageSentEvent) => {
-                if (event.direction !== 'outbound') {
-                    return;
-                }
-
-                setLiveConversations((current) =>
-                    sortConversationsByRecency(
-                        current.map((conv) =>
-                            conv.uuid === event.conversation_uuid
-                                ? {
-                                      ...conv,
-                                      last_message_at: event.created_at,
-                                      updated_at: event.created_at,
-                                      interaction_type: event.interaction_type ?? conv.interaction_type,
-                                      messaging_window_expires_at:
-                                          event.messaging_window_expires_at !== undefined
-                                              ? event.messaging_window_expires_at
-                                              : conv.messaging_window_expires_at,
-                                  }
-                                : conv,
-                        ),
-                    ),
-                );
-            },
-            onAvailabilityUpdated: (event: AvailabilityUpdatedEvent) => {
-                if (event.availability) {
-                    setLiveAvailability(event.availability);
-                }
-            },
-        });
-    }, [activeTenantUuid]);
-
-    // Selected conversation Reverb subscription: scoped to the active thread only.
-    useEffect(() => {
-        if (!activeTenantUuid || !selectedConversationUuid) {
-            return;
-        }
-
-        return subscribeConversation(activeTenantUuid, selectedConversationUuid, {
-            onConversationUpdated: (event: ConversationUpdatedEvent) => {
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.uuid !== event.conversation_uuid) {
-                        return current;
-                    }
-                    return {
-                        ...current,
-                        status: event.status,
-                        interaction_type: event.interaction_type ?? current.interaction_type,
-                        messaging_window_expires_at:
-                            event.messaging_window_expires_at !== undefined
-                                ? event.messaging_window_expires_at
-                                : current.messaging_window_expires_at,
-                        subject: event.subject !== undefined ? event.subject : current.subject,
-                        updated_at: event.updated_at,
-                    };
-                });
-            },
-            onConversationAssigned: (event: ConversationAssignedEvent) => {
-                const nextAgent = resolveAgentSummary(knownAgentsRef.current, event.agent_uuid, event.agent_kind);
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.uuid !== event.conversation_uuid) {
-                        return current;
-                    }
-                    return {
-                        ...current,
-                        assigned_agent: nextAgent,
-                    };
-                });
-            },
-            onMessageReceived: (event: MessageReceivedEvent) => {
-                const incomingMessage: Message = {
-                    uuid: event.message_uuid,
-                    direction: event.direction,
-                    sender_type: event.sender_type,
-                    sender_agent: null,
-                    body: event.body,
-                    delivery_status: 'sent',
-                    external_message_id: event.external_message_id ?? null,
-                    channel_metadata: {},
-                    attempts: 0,
-                    last_error: null,
-                    attachments: event.attachments,
-                    created_at: event.created_at,
-                    updated_at: event.created_at,
-                };
-
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.uuid !== event.conversation_uuid) {
-                        return current;
-                    }
-                    return {
-                        ...current,
-                        last_message_at: event.created_at,
-                        interaction_type: event.interaction_type ?? current.interaction_type,
-                        messaging_window_expires_at:
-                            event.messaging_window_expires_at !== undefined
-                                ? event.messaging_window_expires_at
-                                : current.messaging_window_expires_at,
-                        messages: upsertThreadMessage(current.messages, incomingMessage),
-                    };
-                });
-            },
-            onMessageSent: (event: MessageSentEvent) => {
-                const senderAgent = resolveAgentSummary(knownAgentsRef.current, event.agent_uuid, event.agent_kind);
-                const incomingMessage: Message = {
-                    uuid: event.message_uuid,
-                    direction: event.direction,
-                    sender_type: event.sender_type,
-                    sender_agent: senderAgent,
-                    body: event.body,
-                    delivery_status: event.delivery_status,
-                    external_message_id: event.external_message_id ?? null,
-                    channel_metadata: {},
-                    attempts: 0,
-                    last_error: null,
-                    attachments: event.attachments,
-                    created_at: event.created_at,
-                    updated_at: event.created_at,
-                };
-
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.uuid !== event.conversation_uuid) {
-                        return current;
-                    }
-                    return {
-                        ...current,
-                        last_message_at: event.direction === 'outbound' ? event.created_at : current.last_message_at,
-                        interaction_type: event.interaction_type ?? current.interaction_type,
-                        messaging_window_expires_at:
-                            event.messaging_window_expires_at !== undefined
-                                ? event.messaging_window_expires_at
-                                : current.messaging_window_expires_at,
-                        messages: upsertThreadMessage(current.messages, incomingMessage),
-                    };
-                });
-            },
-            onInternalNoteCreated: (event: InternalNoteEvent) => {
-                const senderAgent = resolveAgentSummary(knownAgentsRef.current, event.agent_uuid, event.agent_kind);
-                const noteMessage: Message = {
-                    uuid: event.message_uuid,
-                    direction: 'internal_note',
-                    sender_type: event.sender_type,
-                    sender_agent: senderAgent,
-                    body: event.body,
-                    delivery_status: 'sent',
-                    external_message_id: null,
-                    channel_metadata: {},
-                    attempts: 0,
-                    last_error: null,
-                    attachments: event.attachments,
-                    created_at: event.created_at,
-                    updated_at: event.created_at,
-                };
-
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.uuid !== event.conversation_uuid) {
-                        return current;
-                    }
-                    return {
-                        ...current,
-                        messages: upsertThreadMessage(current.messages, noteMessage),
-                    };
-                });
-            },
-            onAttachmentUpdated: (event: AttachmentUpdatedEvent) => {
-                setLiveSelectedConversation((current) => {
-                    if (!current || current.uuid !== event.conversation_uuid) {
-                        return current;
-                    }
-
-                    let matched = false;
-                    const updatedMessages = current.messages.map((msg) => {
-                        if (msg.uuid !== event.message_uuid) {
-                            return msg;
-                        }
-                        matched = true;
-                        return {
-                            ...msg,
-                            attachments: upsertAttachmentOnMessage(msg.attachments, event),
-                        };
-                    });
-
-                    return matched ? { ...current, messages: updatedMessages } : current;
-                });
-            },
-            onTyping: (event: ConversationTypingEvent) => {
-                if (event.conversation_uuid !== selectedUuidRef.current) {
-                    return;
-                }
-
-                setTypingAgents((current) => {
-                    if (!event.is_typing) {
-                        if (!(event.agent_uuid in current)) {
-                            return current;
-                        }
-                        const next = { ...current };
-                        delete next[event.agent_uuid];
-                        return next;
-                    }
-
-                    const resolved = resolveAgentSummary(knownAgentsRef.current, event.agent_uuid, event.agent_kind);
-                    return {
-                        ...current,
-                        [event.agent_uuid]: {
-                            agentUuid: event.agent_uuid,
-                            agentKind: event.agent_kind,
-                            displayName: resolved?.display_name ?? (event.agent_kind === 'ai' ? 'AI Agent' : 'Agent'),
-                            expiresAt: Date.now() + TYPING_EXPIRY_MS,
-                        },
-                    };
-                });
-            },
-        });
-    }, [activeTenantUuid, selectedConversationUuid]);
-
-    // Expire stale typing indicators automatically.
-    useEffect(() => {
-        const entries = Object.values(typingAgents);
-        if (entries.length === 0) {
-            return;
-        }
-
-        const timer = window.setInterval(() => {
-            const now = Date.now();
-            setTypingAgents((current) => {
-                let changed = false;
-                const next: Record<string, TypingIndicatorEntry> = {};
-                for (const [uuid, entry] of Object.entries(current)) {
-                    if (entry.expiresAt > now) {
-                        next[uuid] = entry;
-                    } else {
-                        changed = true;
-                    }
-                }
-                return changed ? next : current;
-            });
-        }, 1_000);
-
-        return () => window.clearInterval(timer);
-    }, [typingAgents]);
-
-    const handleComposerMessageCreated = useCallback((createdMessage: Message) => {
-        setLiveSelectedConversation((current) => {
-            if (!current) {
-                return current;
-            }
-            return {
-                ...current,
-                last_message_at:
-                    createdMessage.direction === 'outbound' ? createdMessage.created_at : current.last_message_at,
-                messages: upsertThreadMessage(current.messages, createdMessage),
-            };
-        });
-
-        if (createdMessage.direction === 'outbound' && selectedUuidRef.current) {
-            const targetUuid = selectedUuidRef.current;
-            setLiveConversations((current) =>
-                sortConversationsByRecency(
-                    current.map((conv) =>
-                        conv.uuid === targetUuid
-                            ? {
-                                  ...conv,
-                                  last_message_at: createdMessage.created_at,
-                                  updated_at: createdMessage.created_at,
-                              }
-                            : conv,
-                    ),
-                ),
-            );
-        }
-    }, []);
+    }, [inboxesProp, liveConversations, liveSelectedConversation, normalizedFilters.category]);
 
     function applyFilters(event: FormEvent<HTMLFormElement>) {
         event.preventDefault();
-
-        const targetPath = selectedConversationUuid
-            ? `/conversations/${encodeURIComponent(selectedConversationUuid)}`
-            : '/conversations';
-
-        router.get(
-            targetPath,
-            buildFilterQueryParams({
-                category: filterCategory,
-                status: filterStatus,
-                assigned_agent_uuid: filterAgentUuid,
-            }),
-            {
-                preserveState: true,
-                preserveScroll: true,
-                replace: true,
-            },
-        );
+        applyConversationFilters({
+            ...normalizedFilters,
+            category: filterCategory,
+            status: filterStatus,
+            assigned_agent_uuid: filterAgentUuid || null,
+        });
     }
 
     function clearFilters() {
@@ -1285,20 +293,7 @@ export default function ConversationsIndex({
         setFilterStatus('');
         setFilterAgentUuid('');
         setIsCustomAgentFilter(false);
-
-        const targetPath = selectedConversationUuid
-            ? `/conversations/${encodeURIComponent(selectedConversationUuid)}`
-            : '/conversations';
-
-        router.get(
-            targetPath,
-            {},
-            {
-                preserveState: true,
-                preserveScroll: true,
-                replace: true,
-            },
-        );
+        clearConversationFilters();
     }
 
     function openCreatePanel() {
@@ -1462,11 +457,8 @@ export default function ConversationsIndex({
         }
     }
 
-    const hasActiveFilters = Boolean(
-        filters.category.trim() || filters.status || (filters.assigned_agent_uuid ?? '').trim(),
-    );
     const hasSelectedConversation = liveSelectedConversation !== null;
-    const activeTypers = Object.values(typingAgents);
+    const activeTypers = Object.values(typingIndicators);
 
     const createErrors = createForm.errors as Record<string, string | undefined>;
     const inboxUuidError = readErrorFromRecord(createErrors, 'inbox_uuid');
@@ -2097,7 +1089,7 @@ export default function ConversationsIndex({
                                             return (
                                                 <li key={conv.uuid}>
                                                     <Link
-                                                        href={buildConversationHref(conv.uuid, filters)}
+                                                        href={buildHref(conv.uuid)}
                                                         preserveState
                                                         preserveScroll
                                                         aria-current={isSelected ? 'true' : undefined}

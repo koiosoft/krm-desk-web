@@ -1,5 +1,5 @@
 import type { Agent, AgentKind } from './agent';
-import type { InboxChannel } from './inbox';
+import type { Inbox, InboxChannel } from './inbox';
 import type { PageProps } from './tenant';
 
 export const CONVERSATION_STATUSES = ['open', 'abandoned', 'resolved'] as const;
@@ -216,6 +216,9 @@ export interface ConversationsPageProps extends PageProps {
     conversations: PaginatedData<Conversation>;
     selected_conversation: ConversationDetail | null;
     filters: ConversationFilters;
+    inboxes?: Array<ConversationInbox | Inbox>;
+    agents?: Agent[];
+    contacts?: Contact[];
     tab_counts?: ConversationTabCounts;
     filtered_total?: number;
     ai_turn_traces?: AITurnTrace[];
