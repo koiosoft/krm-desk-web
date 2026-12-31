@@ -18,7 +18,7 @@ El contrato externo observable (DOM, clases, `aria-label`, experiencia visual) *
 
 1. **`resources/js/lib/conversation-utils.ts`** — helpers puros, mapas base, tipos de dominio extraídos (`SelectableInbox`, `TypingIndicatorEntry`) y el **reducer puro y tipado** del estado en vivo.
 2. **`resources/js/hooks/useConversationFilters.ts`** — estado de filtros normalizado, `hasActiveFilters`, construcción de URLs y navegación `router.get` (cambio/limpieza de filtros y construcción de URLs), con resincronización ante cambios de props `filters` desde Inertia.
-3. **`resources/js/hooks/useConversationsRealtime.ts`** — dueño del estado en vivo (`liveConversations`, `liveSelectedConversation`, `typingIndicators`, `connectionStatus`, `liveAvailability`), suscripciones Reverb, timer condicional de expiración de typing y recargas parciales ampliadas; transiciones vía reducer; 3 `useEffect` separados; guardas de cancelación; *single-flight* de `router.reload`.
+3. **`resources/js/hooks/useConversationsRealtime.ts`** — dueño del estado en vivo (`liveConversations`, `liveSelectedConversation`, `typingIndicators`, `connectionStatus`, `liveAvailability`, `nowMs`), suscripciones Reverb, timer condicional de expiración de typing, timer *one-shot* de expiración de la ventana WhatsApp 24 h y recargas parciales ampliadas; transiciones vía reducer; 3 `useEffect` separados; guardas de cancelación; *single-flight* de `router.reload`.
 4. **`resources/js/components/conversations/ConversationBadges.tsx`** — `AgentKindBadge`, `DeliveryStatusIndicator`, `InboxHistoryBadges`, `MessageAttachments`, preservando markup/clases/atributos accesibles exactos.
 5. **`resources/js/pages/Conversations/Index.tsx`** — delegación limpia: reemplazar definiciones inline extraídas por imports; conservar JSX de las 3 secciones, los 9 `aria-label`, y los flujos operativos (`createForm`, `POST /status`, `simulate-inbound`, selección de hilo, paginación, `<MessageComposer>`).
 6. **Promoción de props de dominio a `ConversationsPageProps`** en `resources/js/types/conversation.ts` (re-exportado en `@/types`): `inboxes`, `agents`, `contacts` como props **opcionales**, para que ningún componente futuro importe tipos desde `pages/Conversations/Index.tsx`.
@@ -52,8 +52,8 @@ Esta feature **no introduce entidades persistidas, migraciones ni cambios de esq
 | `ConversationsPageProps` (existente, **modificada**) | Actuales + `inboxes?: Array<ConversationInbox \| Inbox>`, `agents?: Agent[]`, `contacts?: Contact[]` | Consumida por `Index.tsx` y futuras Olas 3A/3B/4 | Ninguna: sólo se añaden 3 props opcionales, retrocompatibles |
 | `SelectableInbox` (nuevo en `conversation-utils.ts`, movido desde `Index.tsx:89`) | Unión `ConversationInbox \| Inbox` | Tipo de `availableInboxesForCreation` y de `isInboxSelectableForCreation` | Ninguna (hoist de tipo local) |
 | `TypingIndicatorEntry` (nuevo en `conversation-utils.ts`, movido desde `Index.tsx:102`) | `agentUuid: string`, `agentKind: AgentKind`, `displayName: string`, `expiresAt: number` | Valor del mapa `typingIndicators: Record<string, TypingIndicatorEntry>` gestionado por el reducer | Ninguna (hoist de tipo local) |
-| `ConversationLiveState` (**nuevo**, estado del reducer) | `liveConversations: Conversation[]`, `liveSelectedConversation: ConversationDetail \| null`, `typingIndicators: Record<string, TypingIndicatorEntry>`, `connectionStatus: ConnectionStatus`, `liveAvailability: string`, `tenantUuid: string \| null` | Gobernado por el reducer puro; expuesto por `useConversationsRealtime`. `knownAgents` es **entrada** (opción), no estado del reducer | Ninguna (estado React en memoria) |
-| `ConversationLiveAction` (**nuevo**, unión discriminada) | `sync-conversations` (acción única que reemplaza `resync-props`, con `tenantUuid?`/`initialAvailability?`), `upsert-conversation`, `apply-inbox-update`, `apply-conversation-update`, `apply-conversation-assign`, `merge-thread-message`, `upsert-attachment` (lleva `event: AttachmentUpdatedEvent`), `set-typing`, `expire-typing`, `set-connection-status`, `set-availability` | Acción `dispatch`ada por suscripciones Reverb y resync de props | Ninguna |
+| `ConversationLiveState` (**nuevo**, estado del reducer) | `liveConversations: Conversation[]`, `liveSelectedConversation: ConversationDetail \| null`, `typingIndicators: Record<string, TypingIndicatorEntry>`, `connectionStatus: ConnectionStatus`, `liveAvailability: string`, `tenantUuid: string \| null`, `nowMs: number` | Gobernado por el reducer puro; expuesto por `useConversationsRealtime`. `knownAgents` es **entrada** (opción), no estado del reducer | Ninguna (estado React en memoria) |
+| `ConversationLiveAction` (**nuevo**, unión discriminada) | `sync-conversations` (acción única que reemplaza `resync-props`, con `tenantUuid?`/`initialAvailability?`), `upsert-conversation`, `apply-inbox-update`, `apply-conversation-update`, `apply-conversation-assign`, `merge-thread-message`, `upsert-attachment` (lleva `event: AttachmentUpdatedEvent`), `set-typing`, `expire-typing`, `set-connection-status`, `set-availability`, `set-clock` | Acción `dispatch`ada por suscripciones Reverb, temporizadores, resync de props | Ninguna |
 | `CreateConversationFormData` (**permanece local en `Index.tsx`**) | `inbox_uuid`, `contact_mode`, `contact_uuid`, `contact_name`, `contact_email`, `contact_phone`, `assigned_agent_uuid`, `subject` | Estado del formulario manual legado | Ninguna — tipo estrictamente legado, retirado en Ola 4 |
 | `can_simulate_inbound` (**permanece local en `Index.tsx`**) | `boolean?` | Flag legado del simulador | Ninguna — retirado en Ola 4 |
 
@@ -158,7 +158,8 @@ export type ConversationLiveAction =
   | { type: 'set-typing'; entry: TypingIndicatorEntry }
   | { type: 'expire-typing'; nowMs: number }
   | { type: 'set-connection-status'; status: ConnectionStatus }
-  | { type: 'set-availability'; availability: string };
+  | { type: 'set-availability'; availability: string }
+  | { type: 'set-clock'; nowMs: number };
 
 export function conversationLiveReducer(
   state: ConversationLiveState,
@@ -175,6 +176,7 @@ Reglas invariantes del reducer (cubiertas por tests deterministas):
 5. **Atomicidad**: cada acción produce una sola nueva referencia de estado; lista, hilo y typing cambian coordinados. `merge-thread-message` replica la actualización atómica de `Index.tsx:1230`: actualiza `liveSelectedConversation.messages` **y**, si `message.direction === 'outbound'`, actualiza `last_message_at`/`updated_at` de la entrada correspondiente en `liveConversations` y reordena con `sortConversationsByRecency`.
 6. **Agentes como input, no estado**: el catálogo de agentes (`agents`, opción del hook) **no** vive en `ConversationLiveState`. Las acciones que hoy llaman `resolveAgentSummary` (`Index.tsx:950, 1047, 1092, 1126, 1189`) reciben el `Agent | null` **ya resuelto** en su payload (`apply-conversation-assign`, `merge-thread-message`, `set-typing`), o equivalentemente los campos crudos del evento junto a los agentes necesarios; el reducer **nunca** consulta un catálogo global. El hook resuelve con `agents` antes de `dispatch`.
 7. **`upsert-conversation` vs `apply-conversation-update`**: `upsert-conversation` **inserta o reemplaza** un elemento de `liveConversations` por `uuid` (creación no observada por reload); `apply-conversation-update` **fusiona campos** de un evento `ConversationUpdatedEvent` sobre el elemento existente y respeta el orden por `updated_at`. `apply-conversation-assign` fusiona sólo el agente/estado de asignación.
+8. **Reloj (`nowMs`) y expiración de ventana 24 h**: `nowMs: number` es estado del reducer y se actualiza con `set-clock` (`{ type: 'set-clock'; nowMs: number }`), que devuelve `{ ...state, nowMs }`. Se despacha (a) al cambiar la conversación seleccionada (paridad `Index.tsx:700`) y (b) desde el timer *one-shot* que dispara al cruzar `messaging_window_expires_at + 50`. `isWhatsAppWindowExpired(conversation, nowMs)` se evalúa **en render** con el `nowMs` vigente (paridad `Index.tsx:1496`), de modo que el cruce del umbral re-renderiza y deshabilita el composer. `set-clock` **no** es un tick periódico: no hay `setInterval` de 1 Hz incondicional.
 
 ### 3.2 Contrato de serialización de filtros (retrocompatible + additives `000200`)
 
@@ -259,6 +261,8 @@ export interface UseConversationsRealtimeResult {
   connectionStatus: ConnectionStatus;
   /** Poseído por el hook: heartbeat + onAvailabilityUpdated. Index.tsx sólo lo renderiza. */
   liveAvailability: string;
+  /** Reloj de render: cambia en cambio de conversación y al expirar la ventana WhatsApp 24 h. */
+  nowMs: number;
   /** Callback referencialmente estable para <MessageComposer onMessageCreated> */
   handleComposerMessageCreated: (createdMessage: Message) => void;
 }
@@ -274,7 +278,10 @@ Requisitos obligatorios:
 - **Tres `useEffect` estrictamente separados**:
   1. **Tenant + presencia**: `subscribeTenantInboxes`, `startPresenceHeartbeat`, `onRealtimeConnectionChange`. Depende **sólo** de `activeTenantUuid` → sobrevive al cambio de hilo.
   2. **Conversación activa**: `subscribeConversation`. Depende de `[activeTenantUuid, selectedConversationUuid]` → sólo se remonta al cambiar la selección.
-  3. **Timer condicional** (preserva el comportamiento actual exacto): `setInterval` de 1 s que **sólo se crea si `typingIndicators` tiene entradas** (`entries.length === 0 → return`), con dependencia `[typingIndicators]`, **protegido con `isBrowser()`** y dentro de `useEffect`. Despacha `expire-typing`; `expire-typing` devuelve la misma referencia si no hay cambios. **No** hay tick incondicional 1 Hz ni `nowMs` global en estado: `isWhatsAppWindowExpired` sigue evaluándose por render con el reloj actual, igual que hoy.
+  3. **Timers (dos mecanismos, ambos en `useEffect` y SSR-guarded con `isBrowser()`)**:
+     - **Typing (condicional)**: `setInterval` de 1 s que **sólo se crea si `typingIndicators` tiene entradas** (`entries.length === 0 → return`), con dependencia `[typingIndicators]`. Despacha `expire-typing`; `expire-typing` devuelve la misma referencia si no hay cambios. **No** hay tick incondicional 1 Hz.
+     - **Ventana WhatsApp 24 h (*one-shot*)**: paridad literal con `Index.tsx:704-727`. Si `liveSelectedConversation?.inbox.channel === 'whatsapp'` y `messaging_window_expires_at` está en el futuro, programa `window.setTimeout(..., Math.min(expiresMs - Date.now() + 50, 2_147_483_647))` que despacha `set-clock` con `Date.now()`; cleanup con `clearTimeout`. Dependencia `[liveSelectedConversation]`. Al cruzar el umbral, `isWhatsAppWindowExpired(liveSelectedConversation, nowMs)` pasa a `true` en render y `<MessageComposer outboundDisabled>` se deshabilita **sin** necesidad de otro render externo.
+     - Al cambiar de conversación se despacha `set-clock` (paridad `Index.tsx:700`).
 - **Guardas de cancelación** (`let active = true` + cleanup) en cada efecto: descartan callbacks tardíos al cambiar rápido de conversación (`if (!active) return;`), y todos los cleanups liberan suscripciones/timers correctamente.
 - **Recargas parciales ampliadas** (cierre del riesgo #5): `reload({ only: ['conversations', 'tab_counts', 'filtered_total', 'inboxes'], onFinish })` en los 3 puntos Reverb (hoy `Index.tsx` L916, L925, L966).
 - ***Single-flight* de `router.reload`**: la **primera** recarga se dispara **de inmediato** (sin retardo artificial, preserva el comportamiento síncrono observable). Si llegan múltiples eventos Reverb mientras una recarga está en vuelo (p. ej. los 3 eventos post-COMMIT de `Assign`/`TakeControl`), se **colapsan en una sola recarga adicional** al finalizar (`onFinish`). Un `reloadInFlight`+`reloadQueued` en refs controla esto.
@@ -364,7 +371,7 @@ flowchart LR
 | D10 | `CreateConversationFormData` y `can_simulate_inbound` permanecen **legales** en `Index.tsx`. | Retiro en Ola 4; no contaminar el dominio con legado. |
 | D11 | `SelectableInbox` y `TypingIndicatorEntry` se **hoistean** a `conversation-utils.ts`. | Son del dominio de los módulos nuevos; reutilizables por Olas futuras. |
 | D12 | `useConversationsRealtime` **posee y devuelve** `liveAvailability` y `connectionStatus` (heartbeat + `onAvailabilityUpdated` + `onRealtimeConnectionChange`); `Index.tsx` sólo los renderiza. | Evita duplicar callbacks/suscripciones; `liveAvailability` sigue en `Index.tsx` obligaría a re-suscribir. |
-| D13 | **Timer condicional** (sólo con `typingIndicators` no vacío, dep `[typingIndicators]`, tick 1 s); **sin** tick 1 Hz incondicional ni `nowMs` global. | Preserva exactamente el comportamiento actual (`Index.tsx:1203-1228`); evita re-renders en idle y riesgo con el spy de `console.error`. Mejora (tick incondicional) queda candidata para Ola 3A. |
+| D13 | **Dos timers distintos, ambos preservados**: (a) typing condicional (`setInterval` 1 s sólo con `typingIndicators` no vacío, dep `[typingIndicators]`) y (b) **ventana WhatsApp 24 h *one-shot*** (`setTimeout` a `expiresMs - now + 50`, cap `2_147_483_647`, dep `[liveSelectedConversation]`) que despacha `set-clock`; `nowMs` es estado del reducer y `isWhatsAppWindowExpired` se evalúa en render. **Sin** tick 1 Hz incondicional. | Paridad literal con `Index.tsx:661-662, 700, 704-727, 1496`. Sin el *one-shot*, el composer no se deshabilitaría al cruzar el umbral sin otro render (regresión conductual). El tick 1 Hz sigue siendo mejora candidata de Ola 3A. |
 | D14 | `isWhatsAppWindowExpired(conversation: Conversation \| null, nowMs)` y `upsertAttachmentOnMessage(attachments, event)` se extraen con su **firma real** (extracción literal). | Firmas reales de `Index.tsx:283` y `:301`; el guard `inbox.channel !== 'whatsapp'` y el retorno `Attachment[]` son contrato, no detalle. |
 
 
@@ -399,6 +406,7 @@ export interface ConversationLiveState {
     connectionStatus: ConnectionStatus;
     liveAvailability: string;
     tenantUuid: string | null;
+    nowMs: number;                       // reloj de render (window.setTimeout one-shot 24h + cambio de hilo)
 }
 
 export function conversationLiveReducer(
@@ -471,6 +479,8 @@ export function conversationLiveReducer(
                         : state.liveAvailability,
             };
         }
+        case 'set-clock':
+            return { ...state, nowMs: action.nowMs };
         // ... resto de casos
         default:
             return state;
@@ -532,7 +542,7 @@ useEffect(() => {
     return () => { active = false; unsubscribe(); };
 }, [activeTenantUuid, selectedConversationUuid]);
 
-useEffect(() => {                                   // vida 3: timer CONDICIONAL SSR-safe
+useEffect(() => {                                   // vida 3a: typing condicional (SSR-safe)
     if (!isBrowser()) return;
     if (Object.values(typingIndicators).length === 0) return;   // igual que hoy: early-return si vacío
     const id = window.setInterval(() => {
@@ -540,6 +550,20 @@ useEffect(() => {                                   // vida 3: timer CONDICIONAL
     }, 1000);
     return () => window.clearInterval(id);
 }, [typingIndicators]);                             // dep [typingIndicators], como Index.tsx:1228
+
+useEffect(() => {                                   // vida 3b: ventana WhatsApp 24h, one-shot (Index.tsx:704-727)
+    if (!isBrowser()) return;
+    const conv = liveSelectedConversation;
+    if (!conv || conv.inbox.channel !== 'whatsapp') return;
+    const expiresAt = conv.messaging_window_expires_at;
+    if (!expiresAt) return;
+    const expiresMs = Date.parse(expiresAt);
+    const currentNow = Date.now();
+    if (Number.isNaN(expiresMs) || expiresMs <= currentNow) return;
+    const delayMs = Math.min(expiresMs - currentNow + 50, 2_147_483_647);
+    const timer = window.setTimeout(() => dispatch({ type: 'set-clock', nowMs: Date.now() }), delayMs);
+    return () => window.clearTimeout(timer);
+}, [liveSelectedConversation]);                     // dep [liveSelectedConversation], como Index.tsx:727
 ```
 
 ## 6. Impact on existing specs
@@ -571,8 +595,10 @@ useEffect(() => {                                   // vida 3: timer CONDICIONAL
 - [ ] `buildFilterQueryParams` y `buildConversationHref` comparten un único `ConversationFilterInput` (con `assigned_agent_uuid?: string | null`, compatible con `ConversationFilters`).
 - [ ] `upsert-attachment` del reducer recibe `event: AttachmentUpdatedEvent` y reutiliza `upsertAttachmentOnMessage` (paridad con D14).
 - [ ] `useConversationFilters` expone `applyFilters`/`clearFilters`/`buildHref` con `visit?: (url, data?, options?) => void` inyectable (default `router.get`), emitiendo `{ preserveState: true, preserveScroll: true, replace: true }`; la selección de hilo y la paginación siguen siendo `<Link>` en el JSX (no se introducen `selectConversation`/`goToPage`).
-- [ ] `useConversationsRealtime` **posee y devuelve** `liveAvailability` y `connectionStatus`; `Index.tsx` sólo los renderiza. `agents` entra como opción para `resolveAgentSummary`.
-- [ ] El timer de expiración es **condicional** (early-return si `typingIndicators` vacío, dep `[typingIndicators]`, tick 1 s), preservando el comportamiento actual; no hay tick incondicional 1 Hz.
+- [ ] `useConversationsRealtime` **posee y devuelve** `liveAvailability`, `connectionStatus` y `nowMs`; `Index.tsx` sólo los renderiza. `agents` entra como opción para `resolveAgentSummary`, y el catálogo de resolución **combina** `agents` + `assigned_agent` de `liveConversations` + `assigned_agent`/`sender_agent` del hilo seleccionado (paridad `Index.tsx:738-763`), para no degradar los resúmenes de eventos Reverb.
+- [ ] El timer de typing es **condicional** (early-return si `typingIndicators` vacío, dep `[typingIndicators]`, tick 1 s), preservando el comportamiento actual; no hay tick incondicional 1 Hz.
+- [ ] Se preserva el timer *one-shot* de la ventana WhatsApp 24 h (`setTimeout` a `expiresMs - now + 50` con cap `2_147_483_647`, dep `[liveSelectedConversation]`, cleanup `clearTimeout`), y existe el estado `nowMs` con la acción `set-clock`; al cruzar el umbral, `isWhatsAppWindowExpired(..., nowMs)` pasa a `true` en render y `<MessageComposer outboundDisabled>` se deshabilita sin otro render externo.
+- [ ] Al cambiar la conversación seleccionada se despacha `set-clock` (paridad `Index.tsx:700`).
 - [ ] `buildConversationHref` comparte el tipo de filtros `000200` (additives opcionales) con `buildFilterQueryParams`.
 - [ ] `UTC_TIMESTAMP_FORMATTER` vive en `conversation-utils.ts` junto a `formatUtcTimestamp`; `isRecord` viaja a `conversation-utils.ts` (interno); `trimToUndefined`, `readErrorFromRecord`, `parseJsonSafe` permanecen locales en `Index.tsx`.
 - [ ] `useConversationsRealtime.ts` **no** importa exports de `@/lib/realtime` fuera de los 7 ya mockeados (o se amplían los 4 mocks en la misma tarea).
@@ -604,7 +630,9 @@ useEffect(() => {                                   // vida 3: timer CONDICIONAL
 - **Identidad de `handleComposerMessageCreated`**: cualquier callback creado en cada render que se pase a `<MessageComposer>` puede forzar remount — vigilar todas las deps de `useCallback` (hoy `useCallback(..., [])`; mantener deps vacías).
 - **Exports mockeados de `@/lib/realtime`**: los 4 `Index.*.test.tsx` mockean 7 exports exactos. Un import extra de `@/lib/realtime` en `useConversationsRealtime.ts` rompe los 4 test files. `startPresenceHeartbeat` viene de `@/lib/presence` (mockeado aparte).
 - **Contratos estrictos de `router.get`/`router.post`**: `Index.hardening-regression.test.tsx` aserta URLs, payloads y opciones exactas (`{ preserveState: true, preserveScroll: true, replace: true }`) — la refactorización de `useConversationFilters` debe producirlas idénticas.
-- **Spy estricto de `console.error`**: `Index.hardening-regression.test.tsx` falla si React emite cualquier warning (deps de hooks, actualización tras unmount, `key` faltante). El timer condicional y las guardas de cancelación deben evitar warnings.
+- **Spy estricto de `console.error`**: `Index.hardening-regression.test.tsx` falla si React emite cualquier warning (deps de hooks, actualización tras unmount, `key` faltante). Los dos timers y las guardas de cancelación deben evitar warnings.
+- **Auxiliares legados (`trimToUndefined`, `readErrorFromRecord`, `parseJsonSafe`)**: se quedan en `Index.tsx` porque solo los usa el flujo legado (verificado: `trimToUndefined` sólo en `handleCreateSubmit` L1326-1347; `readErrorFromRecord` en `createForm.errors` L1384/1472-1478; `parseJsonSafe` en `simulate-inbound` L1447). `buildFilterQueryParams` usa `.trim()` directo, no `trimToUndefined` → no hay acoplamiento real con `conversation-utils.ts`.
+- **Timer *one-shot* 24 h**: sin él, el composer no se deshabilita al cruzar el umbral sin otro render (regresión conductual). Su `useEffect` depende de `[liveSelectedConversation]` y debe estar dentro de `isBrowser()`; el `clearTimeout` es obligatorio para no dejar timers vivos tras desmontaje.
 - **Mocks de `router.reload` y `onFinish`**: el objeto recibido por el spy ahora incluye `onFinish` en su forma (`{ only, onFinish }`), lo que cambia la shape asertada. Cualquier test que emita **2+ eventos de recarga** debe invocar `onFinish` en su mock para liberar `reloadInFlight` (si no, la 2ª recarga queda encolada y nunca se ejecuta). Los mocks existentes (`reload: vi.fn()`) no asertan `only`, así que no requieren cambios; los nuevos tests de single-flight sí deben llamar `onFinish`.
 - **Recargas en tormenta**: sin single-flight, los 3 eventos post-COMMIT de `Assign`/`TakeControl` disparan 3 recargas; el patrón acordado lo colapsa.
 - **`hasActiveFilters` con additives**: al normalizar, asegurarse de que la rama de filtros vigentes sigue derivando exactamente igual que hoy (tests de paginación cubren la navegación).
