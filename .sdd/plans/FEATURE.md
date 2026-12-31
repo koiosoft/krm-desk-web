@@ -170,9 +170,11 @@ Reglas invariantes del reducer (cubiertas por tests deterministas):
 
 1. **Idempotencia ante duplicados** entre compositor optimista y eco Reverb: `merge-thread-message` y `upsert-attachment` no duplican por `uuid` (reutilizan `upsertThreadMessage`/`upsertAttachmentOnMessage`).
 2. **Timestamps fuera de orden**: las actualizaciones de conversación respetan el orden por `updated_at` (reutilizando `compareIsoTimestampsAsc`); nunca retrocede un estado más nuevo.
-3. **`sync-conversations` (acción única — reemplaza `resync-props`)** reemplaza lista y selección vigentes. Bloquea fugas de estado: conserva `typingIndicators` **solo si `state.liveSelectedConversation?.uuid === action.selected?.uuid`** (reload del mismo hilo); si el hilo cambió (o `selected === null`), `typingIndicators = {}`. Si `action.tenantUuid` cambia respecto al tenant anterior, también resetea `liveAvailability` a `initialAvailability` (que viaja en la acción o se provee como contexto) y `typingIndicators = {}`. `connectionStatus` se conserva.
+3. **`sync-conversations` (acción única — reemplaza `resync-props`)** reemplaza lista y selección vigentes. Bloquea fugas de estado: conserva `typingIndicators` **solo si `state.liveSelectedConversation?.uuid === action.selected?.uuid`** (reload del mismo hilo); si el hilo cambió (o `selected === null`), `typingIndicators = {}`. `liveAvailability` se actualiza a `action.initialAvailability` cuando **cambia `action.tenantUuid` respecto al tenant anterior** *o* cuando **cambia `initialAvailability`** (paridad con `Index.tsx:728-730`, que resincroniza `liveAvailability` ante cambios de `membership?.availability` sin cambio de tenant); si ni tenant ni `initialAvailability` cambian, conserva el valor actual. Si cambia el tenant, además `typingIndicators = {}`. `connectionStatus` se conserva.
 4. **Expiración de typing**: `expire-typing` elimina entradas con `expiresAt <= nowMs`; si no hay cambios devuelve la **misma referencia** de estado (evita renders/latidos innecesarios).
 5. **Atomicidad**: cada acción produce una sola nueva referencia de estado; lista, hilo y typing cambian coordinados. `merge-thread-message` replica la actualización atómica de `Index.tsx:1230`: actualiza `liveSelectedConversation.messages` **y**, si `message.direction === 'outbound'`, actualiza `last_message_at`/`updated_at` de la entrada correspondiente en `liveConversations` y reordena con `sortConversationsByRecency`.
+6. **Agentes como input, no estado**: el catálogo de agentes (`agents`, opción del hook) **no** vive en `ConversationLiveState`. Las acciones que hoy llaman `resolveAgentSummary` (`Index.tsx:950, 1047, 1092, 1126, 1189`) reciben el `Agent | null` **ya resuelto** en su payload (`apply-conversation-assign`, `merge-thread-message`, `set-typing`), o equivalentemente los campos crudos del evento junto a los agentes necesarios; el reducer **nunca** consulta un catálogo global. El hook resuelve con `agents` antes de `dispatch`.
+7. **`upsert-conversation` vs `apply-conversation-update`**: `upsert-conversation` **inserta o reemplaza** un elemento de `liveConversations` por `uuid` (creación no observada por reload); `apply-conversation-update` **fusiona campos** de un evento `ConversationUpdatedEvent` sobre el elemento existente y respeta el orden por `updated_at`. `apply-conversation-assign` fusiona sólo el agente/estado de asignación.
 
 ### 3.2 Contrato de serialización de filtros (retrocompatible + additives `000200`)
 
@@ -450,6 +452,11 @@ export function conversationLiveReducer(
             const sameThread = state.liveSelectedConversation?.uuid === action.selected?.uuid;
             const tenantChanged =
                 action.tenantUuid !== undefined && action.tenantUuid !== state.tenantUuid;
+            // Paridad Index.tsx:728-730: la disponibilidad se resincroniza también cuando cambia
+            // membership?.availability SIN cambio de tenant (Back/Forward tras POST /presence/availability).
+            const availabilityChanged =
+                action.initialAvailability !== undefined &&
+                action.initialAvailability !== state.liveAvailability;
             return {
                 ...state,
                 liveConversations: action.conversations,
@@ -458,7 +465,10 @@ export function conversationLiveReducer(
                 // Fuga bloqueada: sólo se conserva typing del MISMO hilo y MISMO tenant.
                 typingIndicators: sameThread && !tenantChanged ? state.typingIndicators : {},
                 connectionStatus: state.connectionStatus,
-                liveAvailability: tenantChanged ? action.initialAvailability ?? state.liveAvailability : state.liveAvailability,
+                liveAvailability:
+                    tenantChanged || availabilityChanged
+                        ? (action.initialAvailability ?? state.liveAvailability)
+                        : state.liveAvailability,
             };
         }
         // ... resto de casos
@@ -554,7 +564,9 @@ useEffect(() => {                                   // vida 3: timer CONDICIONAL
 - [ ] `buildFilterQueryParams` serializa **CSV** `inbox_uuids`/`channels` y escalares `tab`/`ai_state`/`window`/`q` de forma retrocompatible; con additives ausentes, la salida es byte-idéntica a la actual (omite vacíos). Verificado con test unitario.
 - [ ] Las recargas parciales Reverb en `useConversationsRealtime.ts` solicitan `only: ['conversations', 'tab_counts', 'filtered_total', 'inboxes']` (cierre del riesgo #5 de la auditoría).
 - [ ] Single-flight de `router.reload` vía `reload?: ({ only, onFinish }) => void` unificado (onFinish en el mismo objeto): primera recarga inmediata; concurrentes colapsadas en una al `onFinish`; `try/catch` síncrono libera `reloadInFlight` y descarta la cola **sin recursión**; `mountedRef` impide recargas encoladas tras desmontaje. Verificado con test.
-- [ ] `sync-conversations` es la **única** acción de resync (sin `resync-props`); conserva `typingIndicators` sólo si el hilo seleccionado es el mismo, lo limpia a `{}` al cambiar de hilo/tenant, y resetea `liveAvailability` a `initialAvailability` al cambiar `activeTenantUuid`.
+- [ ] `sync-conversations` es la **única** acción de resync (sin `resync-props`); conserva `typingIndicators` sólo si el hilo seleccionado es el mismo, lo limpia a `{}` al cambiar de hilo/tenant, y actualiza `liveAvailability` a `initialAvailability` cuando cambia `activeTenantUuid` **o** cuando cambia `initialAvailability` (mismo tenant, paridad con `Index.tsx:728-730`).
+- [ ] El reducer no consulta catálogo de agentes: las acciones de asignación/typing/mensaje reciben el `Agent \| null` ya resuelto (el hook resuelve con `agents` antes de `dispatch`).
+- [ ] `upsert-conversation` y `apply-conversation-update` tienen semántica distinta: upsert inserta/reemplaza por `uuid`; update fusiona campos respetando `updated_at`.
 - [ ] `merge-thread-message` actualiza atómicamente `liveSelectedConversation.messages` **y** la recencia (`last_message_at`/`updated_at` + `sortConversationsByRecency`) en `liveConversations` cuando el mensaje es `outbound` (paridad con `Index.tsx:1230`).
 - [ ] `buildFilterQueryParams` y `buildConversationHref` comparten un único `ConversationFilterInput` (con `assigned_agent_uuid?: string | null`, compatible con `ConversationFilters`).
 - [ ] `upsert-attachment` del reducer recibe `event: AttachmentUpdatedEvent` y reutiliza `upsertAttachmentOnMessage` (paridad con D14).
@@ -584,7 +596,7 @@ useEffect(() => {                                   // vida 3: timer CONDICIONAL
 4. **`useConversationFilters.ts`**: extraer de `Index.tsx` L1268/L1293 (las **dos** llamadas `router.get`: `applyFilters` y `clearFilters`) y de las **derivaciones** L1465-L1501 (`hasActiveFilters`, `activeTypers`, `pageTitle`, `isWhatsappExpired`, etc.). La selección de hilo y la paginación son `<Link>` (L2099, L2195, L2211, L2266) y **permanecen en el JSX**. Añadir normalización y resync; test con `visit` mock respetando `(url, data, options)`.
 5. **`ConversationBadges.tsx`**: extracción literal de L444-L638; comparar markup/casillas del DOM contra el original.
 6. **`useConversationsRealtime.ts`**: extraer L826-L1229 al reducer + 3 efectos separados + guardas + single-flight; test de cada ciclo y del SSR guard.
-7. **`Index.tsx`**: sustituir definiciones inline por imports; conservar JSX de las 3 secciones, los 9 `aria-label`, `createForm`, `POST /status`, `simulate-inbound`, paginación y `<MessageComposer>`; verificar `Index.composer-remount.test.tsx` en verde.
+7. **`Index.tsx`**: sustituir definiciones inline por imports; conservar JSX de las 3 secciones, los 9 `aria-label`, `createForm`, `POST /status`, `simulate-inbound`, paginación y `<MessageComposer>`; verificar `Index.composer-remount.test.tsx` en verde. **Al retirar `ConversationsIndexPageProps`**, la prop legada `can_simulate_inbound?: boolean` debe seguir tipada en la página: usar `ConversationsPageProps & { can_simulate_inbound?: boolean }` como tipo de props del componente (o un alias local con ese nombre si se prefiere), sin reintroducir el tipo local completo.
 8. **Verificación final**: correr todos los gates CLI y documentar evidencia (exit codes y conteos) según `CONVENTIONS.md §9` (SDD Closure Discipline).
 
 **Riesgos de ejecución a vigilar:**
