@@ -75,7 +75,9 @@ describe('updatePresenceAvailability', () => {
         expect(headers['Content-Type']).toBe('application/json');
         expect(headers).not.toHaveProperty('X-Socket-ID');
 
-        const parsedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const parsedBody = JSON.parse(
+            typeof init?.body === 'string' ? init.body : JSON.stringify(init?.body),
+        ) as Record<string, unknown>;
         expect(parsedBody).toEqual({ availability: 'away' });
         expect(parsedBody).not.toHaveProperty('socket_id');
     });
@@ -97,7 +99,9 @@ describe('updatePresenceAvailability', () => {
         const headers = init?.headers as Record<string, string>;
         expect(headers['X-Socket-ID']).toBe('1234.5678');
 
-        const parsedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const parsedBody = JSON.parse(
+            typeof init?.body === 'string' ? init.body : JSON.stringify(init?.body),
+        ) as Record<string, unknown>;
         expect(parsedBody).toEqual({ availability: 'online' });
         expect(parsedBody).not.toHaveProperty('socket_id');
     });

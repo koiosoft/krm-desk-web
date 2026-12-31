@@ -14,6 +14,7 @@ export default defineConfig(({ isSsrBuild }) => ({
             '.pi/**',
             '.sdd/**',
             'compose.yaml',
+            'docs/**',
         ],
         options: { denyWarnings: true, typeAware: true, typeCheck: true },
     },
@@ -21,7 +22,7 @@ export default defineConfig(({ isSsrBuild }) => ({
         printWidth: 120,
         tabWidth: 4,
         singleQuote: true,
-        ignorePatterns: ['**/*.md', 'resources/views/**', '.agents/**', '.pi/**', '.sdd/**', 'compose.yaml'],
+        ignorePatterns: ['**/*.md', 'resources/views/**', '.agents/**', '.pi/**', '.sdd/**', 'compose.yaml', 'docs/**'],
     },
     plugins: lazyPlugins(() => [
         laravel({
