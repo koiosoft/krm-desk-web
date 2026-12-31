@@ -9,6 +9,7 @@ Implementation and review tasks **MUST** consult the verified skill folders unde
 - `queues-and-workflows`
 - `testing-laravel-go-apps`
 - `inertia-frontend`
+- `ui-ast-to-react` (when implementing or reviewing UI from `docs/ui-specs/` ASTs)
 - `upgrading-laravel-go` (when upgrading the framework)
 
 ## 2. Layering & Dependencies

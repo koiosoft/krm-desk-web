@@ -27,6 +27,13 @@
 - **Automated Token Contract:** Layer-2 tokens MUST be enumerated by an automated style test that fails when a required operational token is missing, renamed, or left without a light/dark mapping. The token layer is a verifiable contract, not a convention.
 - **Design-Artifact Consumption:** Layer-2 token definitions originate from the approved design-artifact specification, so prototype color literals **MUST** be translated into named tokens at implementation time rather than carried into source.
 
+## 4.1. Visual Density & Surface Rules
+- **Flat Operational Hierarchy:** List views and workspace panels MUST use flat tonal separation and `1px` hairline borders rather than nested card-in-card containers or drop shadows on conversation rows.
+- **4px Rhythm & Radii:** Padding, gaps, and layout proportions MUST follow a `4px` base grid. Interactive controls and panels use subtle radii (`rounded-md` / `rounded-lg`), while status pills, filter chips, unread badges, and avatars use full pill radii (`rounded-full`).
+- **Numeric Legibility & Motion:** Timestamps, counters, and operational timers MUST apply `tabular-nums`. Interactive state transitions stay crisp (`100ms–180ms`) with no decorative looping animations.
+- **Tenant-Agnostic Chrome:** Shell navigation, workspace switchers, and identity labels MUST read dynamically from active tenant and user props rather than hardcoding tenant names or brand literals.
+- **Standard Iconography:** Interface icons MUST use `lucide-react` (`16px`, `strokeWidth={1.75}`), paired with `--channel-*` semantic tokens for channel micro-icons.
+
 ## 5. Native Typed Localization
 - **Exact Dictionary Parity:** The `es` and `en` translation dictionaries MUST maintain exact key parity. Missing, extra, or untyped keys between `es` and `en` MUST fail type checking or automated localization tests.
 - **Deterministic Server-Prop Locale Resolution:** The active locale MUST be resolved deterministically from Inertia server-shared props on both initial SSR and client hydration, defaulting to `es` when no explicit preference is set.
@@ -35,10 +42,16 @@
 - **SSR Guards:** Localization helpers, formatters, and locale-switching hooks MUST be SSR-safe and MUST guard browser-only APIs so server-side rendering and client hydration produce identical markup without runtime errors.
 
 ## 6. Design-Artifact Consumption Protocol
-- **AST Hierarchy Translation:** When implementing UI from design artifacts, engineers MUST translate the structural layout hierarchy (regions, grouping, spacing rhythm, and component boundaries) into idiomatic React components and TypeScript props.
-- **Prohibited Prototype Transcription:** Direct transcription of static prototype markup, inline styles, or hardcoded prototype color literals into application source files **MUST NOT** be performed.
-- **Primitive & Icon Mapping:** Visual elements from design artifacts MUST map onto existing shared shadcn/ui primitives under `@/*` and the project's standard icon library rather than introducing ad-hoc markup or duplicated SVG assets.
-- **Hierarchy & Token Verification:** Before completing a UI change derived from a design artifact, contributors MUST verify that the rendered DOM hierarchy preserves the intended layout structure and that all colors, spacing, and interactive states resolve through Layer-1 and Layer-2 semantic tokens.
+- **Artifact Roles (`docs/ui-specs/`):**
+  - `ast.json` is the **primary structural blueprint** (region topology, container nesting, grouping, element ordering, spacing rhythm, and layout density).
+  - `screen.png` is the **visual and proportional reference** (hierarchy, alignment, truncation balance, and relative proportions, without pixel-identical rigidity).
+  - `code.html` is **non-normative and MUST NOT be consumed** as implementation source; markup, inline styles, or utility dumps MUST NOT be copied from it.
+- **Source-of-Truth Precedence:** Conflicts between design artifacts and application constraints MUST resolve in strict descending order:
+  1. Backend contracts, Inertia props, and domain invariants (real status enums `open`, `abandoned`, `resolved`—never invented states such as `Pending`).
+  2. `FRONTEND_UI.md` and `resources/css/app.css` (Layer-1 White-Label tokens, Layer-2 fixed operational tokens, `shadcn/ui` primitives, `lucide-react`, and `resources/js/i18n/`).
+  3. `ast.json` (layout hierarchy, component boundaries, grouping, and desktop/mobile structural pairing).
+  4. `screen.png` (visual proportion and readability verification).
+- **Mandatory Skill Consultation:** Any task creating, modifying, or reviewing UI derived from `docs/ui-specs/` **MUST** follow `.agents/skills/ui-ast-to-react/SKILL.md` to translate the AST IR into React, Tailwind v4, `shadcn/ui`, `lucide-react`, semantic tokens, and typed `i18n` keys.
 
 ## 7. Realtime Live-State Architecture
 - **Pure Typed Reducer Ownership:** On Realtime-governed screens, live state **MUST** be derived by a single pure, fully typed reducer over named actions. Event handlers **MUST** dispatch actions rather than mutate state fields directly.
