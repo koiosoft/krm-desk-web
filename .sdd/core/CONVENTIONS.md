@@ -43,9 +43,12 @@ Implementation and review tasks **MUST** consult the verified skill folders unde
 - Cache keys **SHOULD** be designed to support tenant scoping from day one.
 
 ## 8. Frontend Coding Style
-- TypeScript **MUST** remain strict without `any`.
+- TypeScript **MUST** remain strict without `any`. The escape hatches `any`, `@ts-ignore`, and `eslint-disable` are forbidden; disabling a rule requires fixing the violation instead.
 - Server-derived data **SHOULD** flow through Inertia props rather than duplicated global client state; local component state **SHOULD** stay scoped to UI interactions.
 - Reusable UI **MUST** compose shadcn/ui primitives and use semantic CSS variables instead of hardcoded colors.
+- Reusable hooks **MUST NOT** couple directly to Inertia page props; they take explicit typed options and accept injectable side-effect collaborators.
+- State reducers **MUST** be pure and side-effect free: no ambient clock or DOM reads, with the current instant passed in explicitly, and monotonic guards applied when merging timestamps.
+- Presentational badge and indicator components **MUST** be pure functions of their props and live under their domain components directory.
 
 ## 9. Testing, Verification & SDD Closure Discipline
 - Tests **MUST** focus on application behavior rather than framework internals.

@@ -1,6 +1,6 @@
 # KRM-Desk — Arquitectura y Estado Actual
 
-> **Última actualización:** 2026-12-30 (cierre `FEATURE-2026-12-30-120419` / migración `000200`)
+> **Última actualización:** 2026-12-31 (cierres `FEATURE-2026-12-30-183340` — Ola 1 `2B-2B.1` — y `FEATURE-2026-12-31-125215` — Ola 2 `2B-2B.2`, commit `3554f75`)
 > **Raíz documental:** `web-platform/` (alineada con `docs/qa/`, `docs/architecture/erd/` y `.sdd/inputs/FOLLOW_UP.md`).
 > **Nota:** `docs/architecture/erd/schema/` es salida autogenerada por `tbls` (`schema.json` / `schema.svg`) y no debe editarse a mano (`tbls` no instalado en este entorno; regenerar cuando esté disponible).
 > **Fuente de verdad:** código real, migraciones Go/SQL hasta `000200`, `psql` sobre `krm_desk`, `go run . route:list` y `go list ./...`.
@@ -84,6 +84,22 @@ Estados permitidos: `[IMPLEMENTED]`, `[IN_PROGRESS]`, `[PLANNED]`.
 | `Inboxes/Index.tsx` | `GET /inboxes` | `[IMPLEMENTED]` |
 | `Error.tsx` | Fallback / errores HTTP | `[IMPLEMENTED]` |
 
+> **Nota de transición (Olas 3A–4):** `Conversations/Index.tsx` es hoy un **shell de orquestación** (`1,731` LOC, tras la extracción Strangler Fig de `2B-2B.2`) que conserva la UI y las cards heredadas mientras se completa la renovación visual. Los cimientos modulares que esa renovación consumirá ya están `[IMPLEMENTED]`: tokens semánticos de dos capas (`resources/css/app.css` + `resources/css/tokens.test.ts`), 16 primitivas `shadcn/ui` en `resources/js/components/ui/`, localización nativa tipada en `resources/js/i18n/`, y la capa reutilizable en `resources/js/hooks/` y `resources/js/lib/`. La renovación visual de `AppLayout`, `/conversations` y `/inboxes` permanece `[IN_PROGRESS]`.
+
+### Métricas verificadas al corte (`2B-2B.1` + `2B-2B.2`)
+
+| Métrica | Valor |
+| --- | --- |
+| Archivos de test Vitest | `17` |
+| Tests Vitest | `164` |
+| Archivos limpios en `npm run check` | `69` |
+| Chunks `*.test*` en build cliente / SSR | `0` |
+| `Conversations/Index.tsx` | `1,731` LOC (era `2,739`) |
+| Primitivas `shadcn/ui` | `16` (7 previas + 9 nuevas) |
+| Tokens operativos Layer-2 | `24` |
+| Llaves de diccionario `i18n` (`es` = `en`) | `88` |
+| Follow-ups abiertos | `0` |
+
 ---
 
 ## Cierres SDD y pendientes abiertos (`FOLLOW_UP.md`)
@@ -97,13 +113,15 @@ Ciclos registrados en `.sdd/logs/development-cycles/`:
 - `FEATURE-2026-12-24-191247` — Mensajería externa, `attachments`, `webhook_tenants` y `webhook_endpoints`.
 - `FEATURE-2026-12-25-134150` — Integración WhatsApp Cloud API y limpieza post-cierre.
 - `FEATURE-2026-12-30-120419` — Micro-ciclo PRE-2B-2B (`23/23` tareas): localización SSR-safe (`000200`), catálogo cerrado `system_event`, `item_title` en trazas RAG, `open_count` en inboxes, asignación manual (`POST /conversations/{uuid}/assign`) y disponibilidad explícita (`POST /presence/availability`).
+- `FEATURE-2026-12-30-183340` — **Sprint 2B-2B · Ola 1 (`2B-2B.1`)** (`17/17` tareas): capa operativa de tokens semánticos Layer-2 en `resources/css/app.css`, 9 primitivas `shadcn/ui` nuevas (total `16`), ampliación de contratos TS (`conversation`, `agent`, `tenant`, `index`), localización nativa tipada `es`/`en` con paridad estricta (`resources/js/i18n/`) y cliente de disponibilidad `POST /presence/availability` en `lib/presence.ts`.
+- `FEATURE-2026-12-31-125215` — **Sprint 2B-2B · Ola 2 (`2B-2B.2`, extracción Strangler Fig de `Conversations/Index.tsx`, commit `3554f75`)** (`7/7` tareas): promoción de props opcionales de dominio a `ConversationsPageProps`, utilidades puras y `conversationLiveReducer` (12 acciones) en `lib/conversation-utils.ts`, hooks `useConversationFilters` y `useConversationsRealtime` en `resources/js/hooks/`, extracción de `components/conversations/ConversationBadges.tsx` y conversión de `Conversations/Index.tsx` en shell de orquestación sin cambio de comportamiento observable (`2,739` → `1,731` LOC).
 
 Estado de pendientes conocidos (`.sdd/inputs/FOLLOW_UP.md`):
 - **0 ítems abiertos.** `E6` (recuperación de mensajes salientes atascados en `processing`) quedó resuelto en Sprint 2B-2A (`FEATURE-2026-12-29-200612`) junto con el scheduler de `automation` y el reconciliador post-COMMIT de `ai_turn_logs`.
 - **Resuelto en código actual:**
   - Override de `APP_ENV` en `make seed`: implementado en `Makefile` (`APP_ENV_SET` / `ORIG_APP_ENV`).
   - Tokens `:root`: definidos en `resources/css/app.css` con variables CSS Tailwind v4 (`oklch`).
-  - Consolidación de tipos TS: separados en `resources/js/types/{agent,conversation,inbox,tenant,index}.ts`.
+  - Consolidación de tipos TS: separados en `resources/js/types/{agent,conversation,inbox,tenant,index}.ts`, ambos ciclos `2B-2B.1` y `2B-2B.2` cerrados con `0` follow-ups abiertos.
 
 ---
 
