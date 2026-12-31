@@ -1,4 +1,5 @@
 ## Specification: TASK006
-Add resources/js/components/ui/tabs.tsx as a previously missing wrapper using React namespace imports, Tabs as TabsPrimitive from 'radix-ui', and cn from '@/lib/utils'.
-Implement the Tabs composition in resources/js/components/ui/tabs.tsx with named functions, a bottom export list, data-slot attributes, strict component prop types, and semantic active/focus styling consistent with existing primitives.
-Preserve Radix controlled and uncontrolled tab behavior in resources/js/components/ui/tabs.tsx without any, literal colors, Tailwind palette colors, browser-global access at import time, or new dependencies.
+Create resources/js/components/conversations/ConversationBadges.tsx and export AgentKindBadge, DeliveryStatusIndicator, InboxHistoryBadges, and MessageAttachments by literally extracting their existing definitions from resources/js/pages/Conversations/Index.tsx; preserve current prop signatures and nullable return behavior.
+Preserve every extracted component's markup, class names, aria-label, title, data-* attributes, and role in resources/js/components/conversations/ConversationBadges.tsx; change ownership and imports only, not DOM or visual presentation.
+Import shared domain types from @/types and extracted helpers/maps from @/lib/conversation-utils in resources/js/components/conversations/ConversationBadges.tsx; do not import types from the page module.
+Retain current shadcn/ui primitives and semantic styling in resources/js/components/conversations/ConversationBadges.tsx; introduce no new hardcoded colors, layout changes, or visual-spec consumption.

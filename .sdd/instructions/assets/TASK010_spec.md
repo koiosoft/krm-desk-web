@@ -1,4 +1,0 @@
-## Specification: TASK010
-Add resources/js/components/ui/checkbox.tsx as a thin shadcn-style wrapper using React namespace imports, Checkbox as CheckboxPrimitive from 'radix-ui', cn from '@/lib/utils', and existing lucide-react indicator icons.
-Implement Checkbox in resources/js/components/ui/checkbox.tsx as a named function with strict component props, data-slot attributes, a bottom named export list, and semantic checked/focus/disabled styling; preserve Radix indicator and checked-state behavior.
-Keep resources/js/components/ui/checkbox.tsx SSR-safe without any, non-null ref assertions, literal colors, palette color utilities, or package changes.

@@ -1,4 +1,0 @@
-## Specification: TASK012
-Add export type AgentAvailability = 'online' | 'away' | 'offline' in resources/js/types/agent.ts as the sole declaration of this union.
-Add a type re-export for AgentAvailability from './agent' in resources/js/types/index.ts and additive re-exports for AIControlState, ConversationTab, ConversationTabCounts, ConversationWindowFilter, and AITurnTrace from './conversation'; publish any new public value tuples if the implementation introduces them.
-Leave existing exports and Membership.availability typing unchanged in resources/js/types/agent.ts and resources/js/types/index.ts; do not narrow Membership.availability or AvailabilityUpdatedEvent.availability from string and do not edit Dashboard.tsx, Conversations/Index.tsx, or AppLayout.tsx.

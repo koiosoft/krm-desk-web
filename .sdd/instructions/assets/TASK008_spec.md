@@ -1,4 +1,0 @@
-## Specification: TASK008
-Add resources/js/components/ui/separator.tsx as a thin shadcn-style wrapper using import * as React from 'react', Separator as SeparatorPrimitive from 'radix-ui', and cn from '@/lib/utils'.
-Implement Separator in resources/js/components/ui/separator.tsx as a named function with strict Radix component props, data-slot='separator', a bottom named export list, and semantic styling while preserving orientation and decorative props.
-Avoid any, literal colors, Tailwind palette colors, module-scope browser access, and new package entries in resources/js/components/ui/separator.tsx.

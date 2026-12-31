@@ -1,4 +1,0 @@
-## Specification: TASK009
-Add resources/js/components/ui/textarea.tsx as a thin native textarea wrapper using import * as React from 'react' and cn from '@/lib/utils'; use React.ComponentProps<'textarea'> rather than introducing an unnecessary Radix dependency.
-Implement Textarea in resources/js/components/ui/textarea.tsx as a named function with data-slot='textarea', a bottom named export list, merged semantic border/focus/disabled styling, and complete forwarding of native textarea props.
-Keep resources/js/components/ui/textarea.tsx free of any, raw colors, palette color classes, module-scope browser access, and dependency changes.

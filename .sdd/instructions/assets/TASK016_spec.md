@@ -1,6 +1,0 @@
-## Specification: TASK016
-Add LocaleUpdateError extends Error and updateUserLocale(locale: SupportedLocale): Promise<{ locale: SupportedLocale } | null> in resources/js/i18n/index.ts without changing the pure translation exports.
-Implement updateUserLocale in resources/js/i18n/index.ts with its own plain fetch POST to /locale, readCsrfHeaders({ 'Content-Type': 'application/json' }), Accept: application/json, CSRF headers, credentials: 'same-origin', and JSON.stringify({ locale }); do not import @inertiajs/react or send X-Inertia.
-Guard updateUserLocale in resources/js/i18n/index.ts before browser access or fetch, performing no request during SSR and resolving to null — mirroring the SSR contract of updatePresenceAvailability. Never echo a fabricated "confirmed" locale on that path; null means "not confirmed by the server".
-Return the endpoint-confirmed locale from updateUserLocale in resources/js/i18n/index.ts, and surface failures as LocaleUpdateError for non-ok responses, redirected responses, and non-JSON content types; normalize JSON parsing failures to the typed error rather than leaking SyntaxError. An expired session may return redirected HTML with status 200.
-Keep resources/js/i18n/index.ts dependency-free and introduce no locale-selector wiring, displayed-locale mutation, router.reload call, or new SSR entry.

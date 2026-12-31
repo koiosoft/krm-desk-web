@@ -8,163 +8,105 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Establish additive frontend foundations for the conversations redesign: semantic tokens, nine shared UI primitives, expanded TypeScript contracts, typed Spanish/English localization, and an availability client, without backend changes or protected-page regressions.
+Extract Conversations/Index.tsx into pure utilities, filter navigation, reducer-backed realtime state, and inline display components while preserving all existing DOM, visual presentation, navigation, and legacy workflows.
 
 ## Key Artifacts (to focus on)
-- **Files**: resources/css/app.css, resources/js/components/ui/popover.tsx, resources/js/components/ui/sheet.tsx, resources/js/components/ui/select.tsx, resources/js/components/ui/tabs.tsx, resources/js/components/ui/tooltip.tsx, resources/js/components/ui/separator.tsx, resources/js/components/ui/textarea.tsx, resources/js/components/ui/dialog.tsx, resources/js/components/ui/checkbox.tsx, resources/js/types/conversation.ts, resources/js/types/agent.ts, resources/js/types/tenant.ts, resources/js/types/index.ts, resources/js/i18n/es.ts, resources/js/i18n/en.ts, resources/js/i18n/index.ts, resources/js/lib/presence.ts, resources/js/lib/realtime.ts, resources/js/lib/utils.ts, resources/js/i18n/i18n.test.ts, resources/js/lib/presence.availability.test.ts, resources/js/components/ui/primitives.test.tsx, resources/js/pages/Conversations/Index.additive-props.test.tsx, .sdd/core/specs/FRONTEND_UI.md, docs/ui-specs/krm_desk_design_system.md, handlers/conversations/ai_turn_traces.go, handlers/conversations/filters.go
-- **Classes/Interfaces**: AIControlState, ConversationTab, ConversationWindowFilter, ConversationTabCounts, AITurnTrace, Conversation, ConversationFilters, ConversationsPageProps, PageProps, AgentAvailability, PresenceAvailabilityResponse, SupportedLocale, TranslationKey, Translator, LocaleUpdateError, Popover, Sheet, Select, Tabs, Tooltip, Separator, Textarea, Dialog, Checkbox
+- **Files**: resources/js/types/conversation.ts, resources/js/types/index.ts, resources/js/lib/conversation-utils.ts, resources/js/hooks/useConversationFilters.ts, resources/js/hooks/useConversationsRealtime.ts, resources/js/components/conversations/ConversationBadges.tsx, resources/js/pages/Conversations/Index.tsx, resources/js/lib/conversation-utils.test.ts, resources/js/hooks/useConversationFilters.test.tsx, resources/js/hooks/useConversationsRealtime.test.tsx, resources/js/components/conversations/ConversationBadges.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, resources/js/pages/Conversations/Index.composer-remount.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx
+- **Classes/Interfaces**: ConversationsPageProps, ConversationFilterInput, SelectableInbox, TypingIndicatorEntry, ConversationLiveState, ConversationLiveAction, UseConversationFiltersOptions, UseConversationFiltersResult, UseConversationsRealtimeOptions, UseConversationsRealtimeResult, AgentKindBadge, DeliveryStatusIndicator, InboxHistoryBadges, MessageAttachments
 - **Configuration**: (none)
 
 ## Task List
 
-- TASK001 [ ] Add the complete operational semantic token layer in resources/css/app.css without modifying existing declarations. [ASSET: ./assets/TASK001_spec.md]
+- TASK001 [ ] Promote optional conversation domain props into the shared page interface. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK002 [ ] Implement the shared Popover primitive in resources/js/components/ui/popover.tsx. [ASSET: ./assets/TASK002_spec.md]
+- TASK002 [ ] Extract pure conversation utilities and implement backward-compatible filter serialization in resources/js/lib/conversation-utils.ts. [CONTEXT_REQUIRED: Retrieve the referenced Index.tsx helper implementations and omitted current signatures, particularly buildAttachmentUrl, resolveAgentSummary, and getAvailabilityDotClass, before performing literal extraction.] [ASSET: ./assets/TASK002_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
+- TASK003 [ ] Implement the pure typed conversation live-state reducer in resources/js/lib/conversation-utils.ts. [CONTEXT_REQUIRED: Retrieve the existing Reverb event types and Index.tsx event-update logic to preserve the unspecified update, assignment, and inbox action payload fields.] [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
+- TASK004 [ ] Implement isolated filter normalization and Inertia navigation in resources/js/hooks/useConversationFilters.ts. [ASSET: ./assets/TASK004_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK003 [ ] Implement the shared Dialog primitive in resources/js/components/ui/dialog.tsx. [ASSET: ./assets/TASK003_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK004 [ ] Implement the directional Sheet primitive in resources/js/components/ui/sheet.tsx. [ASSET: ./assets/TASK004_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK005 [ ] Implement the shared Select primitive in resources/js/components/ui/select.tsx. [ASSET: ./assets/TASK005_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK006 [ ] Implement the shared Tabs primitive in resources/js/components/ui/tabs.tsx. [ASSET: ./assets/TASK006_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK007 [ ] Implement the shared Tooltip primitive in resources/js/components/ui/tooltip.tsx. [ASSET: ./assets/TASK007_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK008 [ ] Implement the shared Separator primitive in resources/js/components/ui/separator.tsx. [ASSET: ./assets/TASK008_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK009 [ ] Implement the shared Textarea primitive in resources/js/components/ui/textarea.tsx. [ASSET: ./assets/TASK009_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK010 [ ] Implement the shared Checkbox primitive in resources/js/components/ui/checkbox.tsx. [ASSET: ./assets/TASK010_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK011 [ ] Extend the conversation TypeScript contract in resources/js/types/conversation.ts with backward-compatible operational fields. [ASSET: ./assets/TASK011_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK012 [ ] Declare the canonical availability type and publish the new contract types through resources/js/types/agent.ts and resources/js/types/index.ts. [ASSET: ./assets/TASK012_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK013 [ ] Add shared optional locale props in resources/js/types/tenant.ts. [ASSET: ./assets/TASK013_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK014 [ ] Create parity-checked Spanish and English dictionaries in resources/js/i18n/es.ts and resources/js/i18n/en.ts. [CONTEXT_REQUIRED: resolved — the leaf-key inventory is enumerated in ./assets/TASK014_spec.md; English strings are the frozen screen literals and Spanish is their neutral Latin American translation.] [ASSET: ./assets/TASK014_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK015 [ ] Implement deterministic translation and system-event formatting in resources/js/i18n/index.ts. [ASSET: ./assets/TASK015_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK016 [ ] Implement the guarded JSON locale-preference client in resources/js/i18n/index.ts. [ASSET: ./assets/TASK016_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
-- TASK017 [ ] Append an independent availability-update client to resources/js/lib/presence.ts. [ASSET: ./assets/TASK017_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend]
+- TASK005 [ ] Implement reducer-backed realtime ownership and isolated subscription lifecycles in resources/js/hooks/useConversationsRealtime.ts. [CONTEXT_REQUIRED: Retrieve Index.tsx subscription handlers and presence callback signatures to reproduce existing event routing and all three reload triggers exactly.] [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
+- TASK006 [ ] Extract the inline conversation display components into resources/js/components/conversations/ConversationBadges.tsx. [CONTEXT_REQUIRED: Retrieve Index.tsx component definitions and exact prop signatures for AgentKindBadge, DeliveryStatusIndicator, InboxHistoryBadges, and MessageAttachments.] [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
+- TASK007 [ ] Convert resources/js/pages/Conversations/Index.tsx into an orchestration shell without changing its observable behavior. [ASSET: ./assets/TASK007_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] In resources/js/i18n/i18n.test.ts, verify Spanish/English runtime key parity alongside the compile-time constraint, translation lookup, createTranslator, repeated and missing placeholder interpolation, own-property substitution, and plain-text handling.
-- UNIT002 [ ] In resources/js/i18n/i18n.test.ts, verify resolveLocale for es, en, uppercase and surrounding whitespace, null, undefined, empty strings, and unknown locales; stub navigator.language as en-US and prove unsupported or absent input still resolves to es without consulting browser storage or document.
-- UNIT003 [ ] In resources/js/i18n/i18n.test.ts, exercise all eight system-event codes in both languages, agent_name and reason interpolation, ignored non-whitelisted parameters, trimmed non-empty values, and verbatim fallback bodies for null, empty, and unknown codes; assert no raw systemEvent.* key is returned.
-- UNIT004 [ ] In resources/js/lib/presence.availability.test.ts, verify empty, whitespace-only, null, and absent socket IDs omit X-Socket-ID while non-empty IDs are trimmed; prove availability updates still execute without a socket and never include socket_id in the body.
+- UNIT001 [ ] Add resources/js/lib/conversation-utils.test.ts coverage for literal helper parity, timestamp ordering, UTC presentation, byte formatting, inbox selectability, agent resolution, simulator error fallback/sanitization, attachment upserts, and the non-WhatsApp window guard.
+- UNIT002 [ ] In resources/js/lib/conversation-utils.test.ts, assert exact legacy query objects and URLs when additives are absent or empty; cover CSV arrays, populated scalar additives, whitespace-only category/assignment/q omission, null assignment, and URL encoding without weakening legacy byte-parity assertions.
+- UNIT003 [ ] In resources/js/lib/conversation-utils.test.ts, exercise every reducer action with immutable fixtures; verify optimistic-message/Reverb-echo deduplication, attachment UUID deduplication using AttachmentUpdatedEvent, stale update rejection, and atomic outbound thread/list recency updates and sorting.
+- UNIT004 [ ] In resources/js/lib/conversation-utils.test.ts, verify sync-conversations replaces list/detail props, preserves typing only for the same non-null thread and tenant, clears typing for thread removal or change, resets availability on tenant changes including null, and retains connection status.
+- UNIT005 [ ] In resources/js/lib/conversation-utils.test.ts, verify expire-typing removes entries at expiresAt <= nowMs, returns the identical state reference when nothing expires, never mutates fixtures, and safely ignores unexpected reducer payloads.
+- UNIT006 [ ] Add resources/js/hooks/useConversationFilters.test.tsx with an injected visit spy; verify normalization, active-filter derivation, prop resynchronization after rerender, exact apply/clear URL-data-options signatures, and buildHref returning a URL without navigation.
+- UNIT007 [ ] Add resources/js/hooks/useConversationsRealtime.test.tsx with mocked subscriptions and injected reload; verify first reload immediacy, burst coalescing through the same options object's onFinish, synchronous exception recovery without recursion or rescue timers, no queued reload after unmount, and stable composer callback identity.
+- UNIT008 [ ] In resources/js/hooks/useConversationsRealtime.test.tsx, use fake timers to verify no interval for empty typing, one-second expiration for active typing, unchanged reducer identity before expiration, cleanup after expiration/unmount, and no browser or timer access when isBrowser() is false.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] In resources/js/i18n/i18n.test.ts under Vitest jsdom, mock the fetch boundary and verify exactly one POST /locale with JSON-only locale body, same-origin credentials, Accept and Content-Type headers, and CSRF headers from the existing helper. Verify the confirmed response locale is returned, including when it differs from the requested locale.
-- INT002 [ ] In resources/js/i18n/i18n.test.ts under Vitest jsdom, verify LocaleUpdateError for non-ok responses including invalid-locale rejection, redirected status-200 HTML login responses, non-JSON content types, malformed JSON, and request failures; mock the SSR guard and assert zero fetch calls and a null resolution.
-- INT003 [ ] In resources/js/lib/presence.availability.test.ts under Vitest jsdom, verify POST /presence/availability for online, away, and offline with exact availability-only JSON, same-origin credentials, CSRF and JSON headers, conditional X-Socket-ID, and successful response propagation. Cover unauthorized, forbidden, validation-error, redirected, non-JSON, malformed-JSON, and network-failure responses, asserting null resolution and onError reporting; verify SSR and missing fetch perform no request.
-- INT004 [ ] Rewrite resources/js/pages/Conversations/Index.additive-props.test.tsx to import its contract types from '@/types' instead of local mirrored interfaces. Compile a full additive page payload containing locale, supported_locales, tab_counts, filtered_total, all 13 trace fields, unread_count, ai_control_state, open_count, system_event, system_params, and item_title. Permit only a legacy intersection for inboxes, agents, contacts, and can_simulate_inbound; avoid tautological field-value assertions and retain clean-render and legacy-body-fallback coverage.
-- INT005 [ ] Verify type-level compatibility through npm run types:check, including dictionary missing/extra-key rejection, all barrel exports, complete trace projection, optional new fields, and untouched availability string fields. Verify npm run check reports zero errors and warnings and npm run build and npm run build:ssr exit successfully without creating resources/js/ssr.tsx.
-- INT006 [ ] Verify the required normative update to .sdd/core/specs/FRONTEND_UI.md: retain the title and existing sections unchanged, append the supplied Two-Layer Token Doctrine, Native Typed Localization, and Design-Artifact Consumption Protocol sections, and preserve their requirements for tenant-owned branding, fixed operational tokens, --channel-* naming, light/dark mappings, exact dictionary parity, deterministic server-prop locale resolution, JSON-persisted confirmed preference, closed system-event catalogue, SSR guards, AST hierarchy translation, prohibited prototype markup/color transcription, primitive/icon mapping, and hierarchy/token verification. Confirm the document contains no Pending, prototype HTML reference, or literal code block.
-- INT007 [ ] Run all automated tests exclusively with npx vitest run in jsdom using the existing alias and test discovery configuration. Preserve all 52 baseline cases across the existing eight test files and confirm the total does not decrease. Audit the change set for only the specified source, dictionary, test, and normative-spec files — including the new resources/js/components/ui/primitives.test.tsx — and require no Go, migration, database, package-manifest, lockfile, protected-page, excluded-directory, or deferred-feature changes.
+- INT001 [ ] In resources/js/hooks/useConversationsRealtime.test.tsx, integrate mocked Reverb and presence callbacks with the actual reducer; verify tenant subscriptions survive thread changes, selected-thread subscriptions clean up and remount correctly, late callbacks are ignored, and refreshed agents/filters are used without unnecessary subscription remounts.
+- INT002 [ ] In resources/js/hooks/useConversationsRealtime.test.tsx, simulate each existing reload-triggering event and a post-commit event burst; assert only ['conversations', 'tab_counts', 'filtered_total', 'inboxes'], finish the injected reload, rerender with refreshed Inertia props, and verify coordinated state resynchronization without typing or availability leakage.
+- INT003 [ ] Add resources/js/pages/Conversations/Index.extraction-regression.test.tsx to exercise page-to-hook-to-Inertia contracts with existing fixtures: filter application/clearing retain exact router.get arguments, selection and pagination remain Links, status POST and simulator fetch retain existing behavior, and an optimistic composer message followed by its Reverb echo appears once.
+- INT004 [ ] Verify the existing Vitest suite, including Index.hardening-regression.test.tsx and Index.composer-remount.test.tsx, remains green without weakening assertions or expanding realtime imports beyond existing mocks. Verify npm run types:check, npm run check with zero errors and warnings, npm run build, npm run build:ssr, and npx vitest run all exit successfully.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] In resources/js/pages/Conversations/Index.additive-props.test.tsx under Vitest jsdom, render the protected conversations page with the full typed additive payload and assert clean rendering, no console.error calls, and unchanged legacy message-body fallback. Keep the page implementation, DOM, and aria-labels untouched; do not assert future trace or filter rendering.
-- UIT002 [ ] Add a new shared-primitive render suite in resources/js/components/ui/primitives.test.tsx using Vitest jsdom, without wiring primitives into any production page. Verify Sheet defaults to data-side='right', side='bottom' produces data-side='bottom', directional variants are distinguishable, and Dialog composition retains accessible title, description, trigger, and dismissal behavior.
-- UIT003 [ ] Within resources/js/components/ui/primitives.test.tsx under Vitest jsdom, verify Select selection and keyboard behavior, Tabs trigger/content switching, Checkbox checked/indeterminate/disabled behavior, Textarea native input and disabled props, Separator orientation, and Popover/Tooltip trigger-content behavior. Check relevant rendered data-slot attributes and caller className merging without changing production consumers.
-- UIT004 [ ] Verify that all 24 light/dark token pairs and Tailwind mappings match the frozen contract and that changing tenant primary values leaves fixed operational tokens unchanged. Because the Vitest configuration sets css: false, assert this by reading resources/css/app.css as source text rather than via computed styles or a render; confirm the fixed unread and presence-dot pairs are identical in both blocks. Audit new primitive sources for semantic color utilities only and confirm Conversations/Index.tsx, Inboxes/Index.tsx, and AppLayout.tsx remain byte-identical, providing the protected-surface zero-regression guarantee.
+- UIT001 [ ] Add resources/js/components/conversations/ConversationBadges.test.tsx using Vitest and jsdom to compare the extracted components against existing rendered markup fixtures, including null branches, classes, title, aria-label, data-* attributes, roles, delivery states, inbox history, and attachment links.
+- UIT002 [ ] In resources/js/pages/Conversations/Index.extraction-regression.test.tsx, compare representative pre-extraction DOM fixtures with the shell output and assert all three sections and the nine exact accessible labels remain present, with unchanged classes and both legacy test cards intact.
+- UIT003 [ ] Use Vitest and jsdom to verify existing filter controls, thread Links, pagination Links, status controls, simulator form, and MessageComposer remain usable with preserved state/scroll behavior; assert live updates do not remount the composer or emit React console.error warnings. Do not use Playwright, Cypress, or Puppeteer.
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] Each of :root, .dark, and @theme inline contains exactly 24 additive Layer-2 entries matching the specified names and values.
-    - ACK002 [ ] The diff contains no modified, removed, or reordered existing CSS declarations.
-    - ACK003 [ ] Unread and presence-dot colors remain identical in light and dark mode and independent of tenant primary colors.
-    - ACK004 [ ] All mappings reference their corresponding semantic token and introduce no Layer-1 name collision.
+    - ACK001 [ ] ConversationsPageProps imported from @/types accepts each new domain prop and also accepts callers that omit all three.
+    - ACK002 [ ] The additions reuse ConversationInbox, Inbox, Agent, and Contact rather than duplicating their fields.
+    - ACK003 [ ] Legacy form data and the simulator flag are not promoted by this change.
 - TASK002:
-    - ACK005 [ ] Popover wrappers support the Radix trigger/content composition and preserve caller props and className.
-    - ACK006 [ ] Exports follow house naming, data-slot, strict typing, and semantic styling conventions.
-    - ACK007 [ ] The file imports safely without browser globals and requires no package manifest changes.
+    - ACK004 [ ] All listed helpers, maps, and hoisted domain types are available from the new utility module with the required signatures.
+    - ACK005 [ ] Absent or empty additive filters produce exactly the pre-refactor legacy query object and URL.
+    - ACK006 [ ] Populated inbox and channel arrays serialize as CSV, and empty filter values are omitted according to the contract.
+    - ACK007 [ ] Non-WhatsApp conversations never report an expired WhatsApp window.
+    - ACK008 [ ] Private utility helpers remain private, legacy error-parsing helpers remain page-local, and utility execution requires no browser globals.
 - TASK003:
-    - ACK008 [ ] Dialog supports accessible trigger, content, title, description, and close composition.
-    - ACK009 [ ] Caller props and className are preserved and merged through cn.
-    - ACK010 [ ] The new file type-checks and lints without warnings and is safe to import during SSR.
+    - ACK009 [ ] The reducer is pure, typed without any, and exposes only sync-conversations for prop resynchronization.
+    - ACK010 [ ] Duplicate message and attachment events do not duplicate UUIDs, and stale conversation updates do not regress newer state.
+    - ACK011 [ ] Thread and tenant changes clear typing; same-thread reloads preserve it; tenant changes reset availability while retaining connection status.
+    - ACK012 [ ] Outbound composer messages update thread messages and list recency in one reducer result.
+    - ACK013 [ ] Typing expiration uses an inclusive boundary and preserves state identity when no entries expire.
+    - ACK014 [ ] Unexpected payloads do not throw or mutate prior state.
 - TASK004:
-    - ACK011 [ ] All required Sheet exports are available with strict prop types.
-    - ACK012 [ ] Omitting side selects right; each allowed side produces the corresponding data-side and positioning.
-    - ACK013 [ ] The bottom variant supports the specified viewport-height cap and rounded top edge.
-    - ACK014 [ ] Sheet uses Dialog from the umbrella barrel and introduces no raw or palette color classes.
+    - ACK015 [ ] The hook operates in isolation without usePage and supports an injected visit function.
+    - ACK016 [ ] Whitespace-only legacy values and empty additives do not activate filters; populated additive values do.
+    - ACK017 [ ] Changed Inertia props replace obsolete normalized filters.
+    - ACK018 [ ] Apply and clear navigation preserve the exact URL, data, and three navigation options required by existing behavior.
+    - ACK019 [ ] buildHref returns a URL without initiating navigation, and the public API contains no thread-selection or pagination navigation methods.
 - TASK005:
-    - ACK015 [ ] Every required Select export is available through the new module.
-    - ACK016 [ ] Select preserves value changes, keyboard navigation, disabled-item behavior, and accessible labeling.
-    - ACK017 [ ] Caller props and styling are preserved without weakening types or changing dependencies.
+    - ACK020 [ ] All live state is reducer-owned, and the hook returns availability and connection status rather than requiring page-owned callbacks.
+    - ACK021 [ ] Changing only the selected thread remounts its subscription but leaves tenant subscription and presence lifetime intact.
+    - ACK022 [ ] Late events and completion callbacks cannot affect an obsolete thread or schedule work after unmount.
+    - ACK023 [ ] An empty typing map creates no interval; active typing expires on a guarded one-second interval with correct cleanup.
+    - ACK024 [ ] All three reload paths request the exact four partial props, start immediately, and collapse concurrent events into one follow-up.
+    - ACK025 [ ] A synchronous reload exception clears both scheduler flags without recursion or timeout and does not block the next event.
+    - ACK026 [ ] The composer callback retains identity across rerenders, and no additional realtime exports are imported.
+    - ACK027 [ ] With isBrowser() returning false, the hook performs no browser-global or timer operations and does not throw.
 - TASK006:
-    - ACK018 [ ] Tabs supports accessible list, trigger, and content composition with controlled or default selection.
-    - ACK019 [ ] Active and focus states use semantic styling and caller className is merged.
-    - ACK020 [ ] The module type-checks, lints without warnings, and imports safely during SSR.
+    - ACK028 [ ] All four components are exported with their existing props and conditional rendering behavior.
+    - ACK029 [ ] Equivalent inputs produce identical element structure, classes, accessibility attributes, and attachment presentation.
+    - ACK030 [ ] The module uses shared types and utility imports without depending on pages/Conversations/Index.tsx.
 - TASK007:
-    - ACK021 [ ] Tooltip supports provider-driven behavior and accessible trigger/content composition.
-    - ACK022 [ ] Caller props, className, and Radix positioning options remain usable.
-    - ACK023 [ ] The module follows house conventions and imports without browser-global access.
-- TASK008:
-    - ACK024 [ ] Horizontal and vertical orientation props reach the underlying Radix separator.
-    - ACK025 [ ] Decorative and accessible separator behavior remain available.
-    - ACK026 [ ] Semantic styles and caller className are merged through cn with strict types.
-- TASK009:
-    - ACK027 [ ] Native value, defaultValue, onChange, disabled, and accessibility props remain usable.
-    - ACK028 [ ] Textarea exposes the expected data-slot and merges caller className.
-    - ACK029 [ ] The implementation type-checks and lints without warnings.
-- TASK010:
-    - ACK030 [ ] Checked, unchecked, indeterminate, and disabled states preserve Radix behavior.
-    - ACK031 [ ] Keyboard interaction and accessible labeling remain supported.
-    - ACK032 [ ] The file follows the shared strict typing, data-slot, and semantic styling conventions.
-- TASK011:
-    - ACK033 [ ] All five new public conversation types are exported with the exact specified unions and field shapes.
-    - ACK034 [ ] AITurnTrace includes all 13 fields with the specified optionality and nullability.
-    - ACK035 [ ] Every addition to an existing interface is optional and existing hand-built fixtures continue compiling.
-    - ACK036 [ ] Existing conversation, message, chunk, and pagination fields remain unchanged.
-- TASK012:
-    - ACK037 [ ] AgentAvailability has exactly one declaration and is importable from '@/types'.
-    - ACK038 [ ] Every new conversation public type is importable from the public barrel.
-    - ACK039 [ ] Existing availability string fields and existing barrel exports remain unchanged.
-    - ACK040 [ ] Protected production surfaces compile without edits.
-- TASK013:
-    - ACK041 [ ] PageProps accepts locale and supported_locales while existing payloads may omit both.
-    - ACK042 [ ] TenantSummary.default_locale and existing tenant contracts remain unchanged.
-    - ACK043 [ ] Existing consumers and fixtures continue type-checking.
-- TASK014:
-    - ACK044 [ ] Spanish is the as-const master and English has exactly the same compile-time key set.
-    - ACK045 [ ] All specified namespaces and all eight exact event codes have entries in both languages.
-    - ACK046 [ ] Removing or adding an English key causes type checking to fail.
-    - ACK047 [ ] Dictionaries introduce no localization dependency or production consumer.
-- TASK015:
-    - ACK048 [ ] Locale resolution is deterministic, case-insensitive for es/en, and independent of ambient browser preferences.
-    - ACK049 [ ] Translation and translator factories perform plain-text interpolation without mutating dictionaries.
-    - ACK050 [ ] All eight recognized events produce translations with only whitelisted parameters.
-    - ACK051 [ ] Unknown or absent event codes preserve the fallback body exactly and never expose translation keys.
-    - ACK052 [ ] No production UI imports the module and no useLocale hook is exported.
-- TASK016:
-    - ACK053 [ ] A browser call sends exactly one JSON POST with the required headers, credentials, and locale-only body.
-    - ACK054 [ ] Successful calls return the server-confirmed locale rather than unconditionally echoing the requested value.
-    - ACK055 [ ] HTTP rejection, redirects, non-JSON responses, and malformed JSON surface as LocaleUpdateError.
-    - ACK056 [ ] SSR calls perform zero fetch calls and resolve to null, never echoing a fabricated confirmed locale.
-    - ACK057 [ ] The client has no Inertia dependency or production-component consumer.
-- TASK017:
-    - ACK058 [ ] The endpoint constant, response interface, function, and canonical type re-export are available.
-    - ACK059 [ ] The request body contains only availability, and requests work without a socket.
-    - ACK060 [ ] A trimmed non-empty socket ID is sent only as X-Socket-ID; empty or absent IDs omit the header.
-    - ACK061 [ ] SSR and unavailable-fetch calls resolve to null without requests.
-    - ACK062 [ ] Request and parsing failures resolve to null and invoke the supplied error callback.
-    - ACK063 [ ] Existing presence functions and postPresenceJson remain byte-identical.
+    - ACK031 [ ] Index.tsx delegates to all four extracted modules and is substantially smaller without duplicated live state or extracted definitions.
+    - ACK032 [ ] All three sections, nine accessible labels, existing classes, and legacy cards remain unchanged.
+    - ACK033 [ ] Status transitions, simulator submission, creation, thread selection, and pagination retain their existing request and navigation contracts.
+    - ACK034 [ ] MessageComposer retains its instance during live updates.
+    - ACK035 [ ] New modules obtain types from shared domain modules rather than the page, and excluded files remain untouched.
 
 ## End Reviewer List

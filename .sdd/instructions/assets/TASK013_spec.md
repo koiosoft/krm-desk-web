@@ -1,3 +1,0 @@
-## Specification: TASK013
-Extend PageProps in resources/js/types/tenant.ts from its existing fields with locale?: string and supported_locales?: string[], mirroring the server's shared Inertia props without requiring fixture changes.
-Preserve TenantSummary.default_locale and every other existing tenant field in resources/js/types/tenant.ts; keep Membership.availability as string wherever it is currently declared and introduce no backend or production-component changes.
