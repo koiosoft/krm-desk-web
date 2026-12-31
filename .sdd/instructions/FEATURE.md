@@ -8,105 +8,134 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Extract Conversations/Index.tsx into pure utilities, filter navigation, reducer-backed realtime state, and inline display components while preserving all existing DOM, visual presentation, navigation, and legacy workflows.
+Modernize the authenticated application shell and conversations inbox with localized, responsive components, filter-preserving pagination, and synchronized availability while preserving the legacy conversation viewer and manual testing workflows.
 
 ## Key Artifacts (to focus on)
-- **Files**: resources/js/types/conversation.ts, resources/js/types/index.ts, resources/js/lib/conversation-utils.ts, resources/js/hooks/useConversationFilters.ts, resources/js/hooks/useConversationsRealtime.ts, resources/js/components/conversations/ConversationBadges.tsx, resources/js/pages/Conversations/Index.tsx, resources/js/lib/conversation-utils.test.ts, resources/js/hooks/useConversationFilters.test.tsx, resources/js/hooks/useConversationsRealtime.test.tsx, resources/js/components/conversations/ConversationBadges.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, resources/js/pages/Conversations/Index.composer-remount.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx
-- **Classes/Interfaces**: ConversationsPageProps, ConversationFilterInput, SelectableInbox, TypingIndicatorEntry, ConversationLiveState, ConversationLiveAction, UseConversationFiltersOptions, UseConversationFiltersResult, UseConversationsRealtimeOptions, UseConversationsRealtimeResult, AgentKindBadge, DeliveryStatusIndicator, InboxHistoryBadges, MessageAttachments
+- **Files**: resources/js/layouts/AppLayout.tsx, resources/js/layouts/AppLayout.test.tsx, resources/js/lib/conversation-utils.ts, resources/js/lib/conversation-utils.test.ts, resources/js/hooks/useConversationFilters.ts, resources/js/hooks/useConversationsRealtime.ts, resources/js/i18n/es.ts, resources/js/i18n/en.ts, resources/js/components/conversations/InboxScopeRibbon.tsx, resources/js/components/conversations/InboxScopeRibbon.test.tsx, resources/js/components/conversations/ConversationsToolbar.tsx, resources/js/components/conversations/ConversationsToolbar.test.tsx, resources/js/components/conversations/ThreadList.tsx, resources/js/components/conversations/ThreadList.test.tsx, resources/js/components/conversations/ThreadRow.tsx, resources/js/pages/Conversations/Index.tsx, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, resources/js/pages/Conversations/Index.additive-props.test.tsx, resources/js/pages/Conversations/Index.composer-remount.test.tsx, resources/js/types/conversation.ts, resources/js/types/tenant.ts, resources/js/lib/realtime.test.ts, .agents/skills/ui-ast-to-react/SKILL.md, docs/ui-specs/conversations/01-desktop-list/ast.json, docs/ui-specs/conversations/05-mobile-list/ast.json, docs/ui-specs/conversations/04-desktop-popovers/ast.json
+- **Classes/Interfaces**: AppLayoutProps, InboxScopeRibbonProps, ConversationsToolbarProps, ThreadListProps, Conversation, ConversationFilters, ConversationInbox, Inbox, InboxChannel, ConversationTabCounts, TypingIndicatorEntry, PageProps
 - **Configuration**: (none)
 
 ## Task List
 
-- TASK001 [ ] Promote optional conversation domain props into the shared page interface. [ASSET: ./assets/TASK001_spec.md]
+- TASK001 [ ] Implement pure conversation presentation helpers and filter-preserving pagination in resources/js/lib/conversation-utils.ts and resources/js/hooks/useConversationFilters.ts. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK002 [ ] Extract pure conversation utilities and implement backward-compatible filter serialization in resources/js/lib/conversation-utils.ts. [CONTEXT_REQUIRED: Retrieve the referenced Index.tsx helper implementations and omitted current signatures, particularly buildAttachmentUrl, resolveAgentSummary, and getAvailabilityDotClass, before performing literal extraction.] [ASSET: ./assets/TASK002_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
-- TASK003 [ ] Implement the pure typed conversation live-state reducer in resources/js/lib/conversation-utils.ts. [CONTEXT_REQUIRED: Retrieve the existing Reverb event types and Index.tsx event-update logic to preserve the unspecified update, assignment, and inbox action payload fields.] [ASSET: ./assets/TASK003_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
-- TASK004 [ ] Implement isolated filter normalization and Inertia navigation in resources/js/hooks/useConversationFilters.ts. [ASSET: ./assets/TASK004_spec.md]
+- TASK002 [ ] Expose a stable confirmed-availability updater in resources/js/hooks/useConversationsRealtime.ts. [ASSET: ./assets/TASK002_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK005 [ ] Implement reducer-backed realtime ownership and isolated subscription lifecycles in resources/js/hooks/useConversationsRealtime.ts. [CONTEXT_REQUIRED: Retrieve Index.tsx subscription handlers and presence callback signatures to reproduce existing event routing and all three reload triggers exactly.] [ASSET: ./assets/TASK005_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
-- TASK006 [ ] Extract the inline conversation display components into resources/js/components/conversations/ConversationBadges.tsx. [CONTEXT_REQUIRED: Retrieve Index.tsx component definitions and exact prop signatures for AgentKindBadge, DeliveryStatusIndicator, InboxHistoryBadges, and MessageAttachments.] [ASSET: ./assets/TASK006_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
-- TASK007 [ ] Convert resources/js/pages/Conversations/Index.tsx into an orchestration shell without changing its observable behavior. [ASSET: ./assets/TASK007_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, jcodemunch]
+- TASK003 [ ] Complete matching localized shell and inbox labels in resources/js/i18n/es.ts and resources/js/i18n/en.ts. [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend]
+- TASK004 [ ] Redesign resources/js/layouts/AppLayout.tsx with responsive chrome, optional workspace height, and confirmed locale and availability controls. [ASSET: ./assets/TASK004_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK005 [ ] Implement resources/js/components/conversations/InboxScopeRibbon.tsx with responsive inbox pills and an accessible inbox popover. [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK006 [ ] Implement resources/js/components/conversations/ConversationsToolbar.tsx with tabs, cancellable search, filter controls, and exception-only realtime warnings. [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK007 [ ] Implement resources/js/components/conversations/ThreadRow.tsx as a typed, responsive conversation summary. [ASSET: ./assets/TASK007_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK008 [ ] Implement resources/js/components/conversations/ThreadList.tsx with native scrolling, empty states, and URL pagination. [ASSET: ./assets/TASK008_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK009 [ ] Integrate the modular inbox and full-height scroll bridge in resources/js/pages/Conversations/Index.tsx while preserving legacy controls and composer identity. [ASSET: ./assets/TASK009_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] Add resources/js/lib/conversation-utils.test.ts coverage for literal helper parity, timestamp ordering, UTC presentation, byte formatting, inbox selectability, agent resolution, simulator error fallback/sanitization, attachment upserts, and the non-WhatsApp window guard.
-- UNIT002 [ ] In resources/js/lib/conversation-utils.test.ts, assert exact legacy query objects and URLs when additives are absent or empty; cover CSV arrays, populated scalar additives, whitespace-only category/assignment/q omission, null assignment, and URL encoding without weakening legacy byte-parity assertions.
-- UNIT003 [ ] In resources/js/lib/conversation-utils.test.ts, exercise every reducer action with immutable fixtures; verify optimistic-message/Reverb-echo deduplication, attachment UUID deduplication using AttachmentUpdatedEvent, stale update rejection, and atomic outbound thread/list recency updates and sorting.
-- UNIT004 [ ] In resources/js/lib/conversation-utils.test.ts, verify sync-conversations replaces list/detail props, preserves typing only for the same non-null thread and tenant, clears typing for thread removal or change, resets availability on tenant changes including null and on same-tenant initialAvailability changes (keeping the current value when unchanged), retains connection status, updates nowMs on set-clock, and confirm the reducer never reads a global agent catalog (agent payloads arrive already resolved).
-- UNIT005 [ ] In resources/js/lib/conversation-utils.test.ts, verify expire-typing removes entries at expiresAt <= nowMs, returns the identical state reference when nothing expires, never mutates fixtures, and safely ignores unexpected reducer payloads.
-- UNIT006 [ ] Add resources/js/hooks/useConversationFilters.test.tsx with an injected visit spy; verify normalization, active-filter derivation, prop resynchronization after rerender, exact apply/clear URL-data-options signatures, and buildHref returning a URL without navigation.
-- UNIT007 [ ] Add resources/js/hooks/useConversationsRealtime.test.tsx with mocked subscriptions and injected reload; verify first reload immediacy, burst coalescing through the same options object's onFinish, synchronous exception recovery without recursion or rescue timers, no queued reload after unmount, and stable composer callback identity.
-- UNIT008 [ ] In resources/js/hooks/useConversationsRealtime.test.tsx, use fake timers to verify no interval for empty typing, one-second expiration for active typing, unchanged reducer identity before expiration, cleanup after expiration/unmount, no browser or timer access when isBrowser() is false, and the one-shot WhatsApp window timer firing set-clock at the boundary (including the 2_147_483_647 cap and clearTimeout on unmount).
+- UNIT001 [ ] Add resources/js/lib/conversation-utils.test.ts coverage for getWhatsAppWindowState: non-WhatsApp and absent-window inputs return none, elapsed windows return expired, positive durations below 4 hours return expiring, and exactly 4 hours or greater returns active using a fixed nowMs.
+- UNIT002 [ ] Add resources/js/lib/conversation-utils.test.ts coverage for buildPageHref retaining tab, q, inbox_uuids, channels, status, category, assigned_agent_uuid, ai_state, and window while setting the requested page; verify all typed channel-map entries, including meta mapped to text-channel-instagram.
+- UNIT003 [ ] Extend resources/js/pages/Conversations/Index.extraction-regression.test.tsx to verify the filter hook exposes filter-preserving buildPageHref and the realtime hook exposes a stable setAvailability callback that updates liveAvailability without a broadcast; retain every existing assertion.
+- UNIT004 [ ] Add resources/js/layouts/AppLayout.test.tsx Vitest/jsdom coverage for missing shared props, default locale and availability fallbacks, controlled availability, fullHeight versus standard scrolling, confirmed locale reload, translated locale failure, and availability failure preserving confirmed state.
+- UNIT005 [ ] Add resources/js/components/conversations/InboxScopeRibbon.test.tsx coverage for zero through four selected inboxes, clamped mobile/desktop overflow counts, responsive pill classes, accessible Popover with zero or one selection, chip removal, reset, open_count, and filteredTotal.
+- UNIT006 [ ] Add resources/js/components/conversations/ConversationsToolbar.test.tsx coverage for tab callbacks and count fallbacks, supplied advanced-filter badge, fake-timer search debounce, Enter submission, clear, tab-switch cancellation, unmount cancellation, and warning visibility for each connection state.
+- UNIT007 [ ] Add resources/js/components/conversations/ThreadList.test.tsx coverage for row content, real statuses, AI modes, channel icons, WhatsApp-window states, unread and typing metadata, aria-current selection, empty states, and Previous/Next URLs; verify DOM structure, data variants, responsive classes, and @container classes rather than computed jsdom layout.
+- UNIT008 [ ] Extend resources/js/pages/Conversations/Index.hardening-regression.test.tsx to verify advanced-filter count boundaries, excluding tab, q, and inbox_uuids and treating whitespace-only category or assigned-agent values as inactive, while retaining Status, Apply filters, and New conversation assertions.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] In resources/js/hooks/useConversationsRealtime.test.tsx, integrate mocked Reverb and presence callbacks with the actual reducer; verify tenant subscriptions survive thread changes, selected-thread subscriptions clean up and remount correctly, late callbacks are ignored, and refreshed agents/filters are used without unnecessary subscription remounts.
-- INT002 [ ] In resources/js/hooks/useConversationsRealtime.test.tsx, simulate each existing reload-triggering event and a post-commit event burst; assert only ['conversations', 'tab_counts', 'filtered_total', 'inboxes'], finish the injected reload, rerender with refreshed Inertia props, and verify coordinated state resynchronization without typing or availability leakage.
-- INT003 [ ] Add resources/js/pages/Conversations/Index.extraction-regression.test.tsx to exercise page-to-hook-to-Inertia contracts with existing fixtures: filter application/clearing retain exact router.get arguments, selection and pagination remain Links, status POST and simulator fetch retain existing behavior, and an optimistic composer message followed by its Reverb echo appears once.
-- INT004 [ ] Verify the existing Vitest suite, including Index.hardening-regression.test.tsx and Index.composer-remount.test.tsx, remains green without weakening assertions or expanding realtime imports beyond existing mocks. Verify npm run types:check, npm run check with zero errors and warnings, npm run build, npm run build:ssr, and npx vitest run all exit successfully.
+- INT001 [ ] Use resources/js/layouts/AppLayout.test.tsx with mocked existing HTTP helpers and Inertia router to verify POST /locale confirmation triggers router.reload({ only: ['locale'] }), failed requests do not change confirmed locale, and availability confirmation invokes the controlled updater only after success.
+- INT002 [ ] Use resources/js/pages/Conversations/Index.extraction-regression.test.tsx to verify the composed AppLayout-to-realtime availability flow updates the live selector without an echoed Reverb event and does not add duplicate subscriptions; retain existing filter and realtime regressions.
+- INT003 [ ] Verify resources/js/pages/Conversations/Index.pagination-errors.test.tsx retains Conversation pagination, 'Page 5 of 12', Previous/Next link roles and valid page parameters, filtered empty-state behavior, and Category/Status inputs. Set locale: 'en' in fixtures that assert English copy without weakening behavioral checks.
+- INT004 [ ] Verify resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, and resources/js/pages/Conversations/Index.additive-props.test.tsx preserve existing navigation, advanced filters, new-conversation behavior, and optional-prop resilience; update only locale fixtures where English assertions require it.
+- INT005 [ ] Run resources/js/pages/Conversations/Index.composer-remount.test.tsx unchanged and verify shell/filter/list updates do not remount MessageComposer. Run existing Inboxes/Index test suites unchanged and verify the inherited AppLayout causes no regression.
+- INT006 [ ] Verify npm run types:check, npm run check, npm run build, npm run build:ssr, and npx vitest run exit successfully; require zero lint errors or warnings, no test chunks in the SSR build, and at least 164 passing tests. Confirm existing primitives and token suites remain untouched and passing.
+- INT007 [ ] Inspect the final changed-file set to confirm no Go files, MessageComposer.tsx, docs/ui-specs/**, package dependencies, scroll-area.tsx, or new SSR/E2E harness files were changed or added.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] Add resources/js/components/conversations/ConversationBadges.test.tsx using Vitest and jsdom to compare the extracted components against existing rendered markup fixtures, including null branches, classes, title, aria-label, data-* attributes, roles, delivery states, inbox history, and attachment links.
-- UIT002 [ ] In resources/js/pages/Conversations/Index.extraction-regression.test.tsx, compare representative pre-extraction DOM fixtures with the shell output and assert all three sections and the nine exact accessible labels remain present, with unchanged classes and both legacy test cards intact.
-- UIT003 [ ] Use Vitest and jsdom to verify existing filter controls, thread Links, pagination Links, status controls, simulator form, and MessageComposer remain usable with preserved state/scroll behavior; assert live updates do not remount the composer or emit React console.error warnings. Do not use Playwright, Cypress, or Puppeteer.
+- UIT001 [ ] In resources/js/layouts/AppLayout.test.tsx verify responsive navbar classes, localized labels, accessible locale and availability controls, and fullHeight variants. Perform manual browser QA for the 52px desktop bar, compact single-row mobile bar, White-Label tokens, and unchanged Dashboard/Inboxes scrolling.
+- UIT002 [ ] In resources/js/components/conversations/InboxScopeRibbon.test.tsx verify DOM and responsive classes for the three-desktop/one-mobile cap and accessible popover controls. Manually verify actual responsive visibility and overflow counts at mobile and desktop widths.
+- UIT003 [ ] In resources/js/components/conversations/ConversationsToolbar.test.tsx verify tab selection, filter/search accessibility, warning variants, and mobile responsive classes; manually check the filter/search row and horizontal tab scrolling on narrow screens.
+- UIT004 [ ] In resources/js/components/conversations/ThreadList.test.tsx verify the three-line mobile DOM, selection ARIA, semantic token classes, and container-query variants. Manually resize the desktop list container to verify progressive degradation, preview truncation, timestamp alignment, and mobile three-line layout because jsdom does not evaluate @container queries.
+- UIT005 [ ] Manually verify /conversations at desktop and mobile viewport sizes has one navbar, fixed ribbon/toolbar bands, independently scrollable list and legacy content, visible pagination, and no clipped composer or manual testing controls; exercise New conversation, Open simulator, Customer message body, advanced filters, and the empty-selection state without adding a browser E2E harness.
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] ConversationsPageProps imported from @/types accepts each new domain prop and also accepts callers that omit all three.
-    - ACK002 [ ] The additions reuse ConversationInbox, Inbox, Agent, and Contact rather than duplicating their fields.
-    - ACK003 [ ] Legacy form data and the simulator flag are not promoted by this change.
+    - ACK001 [ ] The WhatsApp helper returns only the four specified states and does not show a WhatsApp window for other channels.
+    - ACK002 [ ] A positive remaining duration below 4 hours is expiring; an unexpired duration at or above 4 hours is active; an elapsed window is expired.
+    - ACK003 [ ] Pagination URLs contain the requested page and retain every normalized active filter.
+    - ACK004 [ ] The hook exposes buildPageHref without adding a usePage dependency.
+    - ACK005 [ ] The channel map covers every InboxChannel and retains the meta domain key.
 - TASK002:
-    - ACK004 [ ] All listed helpers, maps, and hoisted domain types are available from the new utility module with the required signatures.
-    - ACK005 [ ] Absent or empty additive filters produce exactly the pre-refactor legacy query object and URL.
-    - ACK006 [ ] Populated inbox and channel arrays serialize as CSV, and empty filter values are omitted according to the contract.
-    - ACK007 [ ] Non-WhatsApp conversations never report an expired WhatsApp window.
-    - ACK008 [ ] Private utility helpers remain private, legacy error-parsing helpers remain page-local, and utility execution requires no browser globals.
+    - ACK006 [ ] Calling setAvailability updates liveAvailability through the existing reducer action.
+    - ACK007 [ ] The callback identity remains stable across rerenders.
+    - ACK008 [ ] Adding the callback does not add subscriptions or change existing message and typing behavior.
+    - ACK009 [ ] Initial clock handling remains SSR-safe.
 - TASK003:
-    - ACK009 [ ] The reducer is pure, typed without any, and exposes only sync-conversations for prop resynchronization.
-    - ACK010 [ ] Duplicate message and attachment events do not duplicate UUIDs, and stale conversation updates do not regress newer state.
-    - ACK011 [ ] Thread and tenant changes clear typing; same-thread reloads preserve it; tenant changes and same-tenant availability changes reset availability while retaining connection status; the reducer remains agent-catalog-independent and distinguishes upsert from update semantics.
-    - ACK012 [ ] Outbound composer messages update thread messages and list recency in one reducer result.
-    - ACK013 [ ] Typing expiration uses an inclusive boundary and preserves state identity when no entries expire.
-    - ACK014 [ ] Unexpected payloads do not throw or mutate prior state.
+    - ACK010 [ ] Both dictionaries expose exactly the same keys under the existing strict typing contract.
+    - ACK011 [ ] Every new user-visible label can be resolved through the existing i18n API.
+    - ACK012 [ ] English pagination interpolates to 'Page 5 of 12' for current page 5 and last page 12.
+    - ACK013 [ ] No Pending conversation status is introduced.
 - TASK004:
-    - ACK015 [ ] The hook operates in isolation without usePage and supports an injected visit function.
-    - ACK016 [ ] Whitespace-only legacy values and empty additives do not activate filters; populated additive values do.
-    - ACK017 [ ] Changed Inertia props replace obsolete normalized filters.
-    - ACK018 [ ] Apply and clear navigation preserve the exact URL, data, and three navigation options required by existing behavior.
-    - ACK019 [ ] buildHref returns a URL without initiating navigation, and the public API contains no thread-selection or pagination navigation methods.
+    - ACK014 [ ] The desktop top bar is 52px and mobile navigation stays in one compact row.
+    - ACK015 [ ] fullHeight constrains the workspace to the viewport; default layout retains standard scrolling.
+    - ACK016 [ ] Missing shared locale, supported locales, and membership props render safely.
+    - ACK017 [ ] Locale confirmation triggers only a locale reload; locale failures retain confirmed state and show a translated error.
+    - ACK018 [ ] Availability callbacks occur only after successful confirmation and controlled mode adds no Reverb subscription.
+    - ACK019 [ ] Dashboard and Inboxes retain functional inherited navigation and content.
+    - ACK020 [ ] The implementation uses strict TypeScript and existing dependencies only.
 - TASK005:
-    - ACK020 [ ] All live state (including nowMs) is reducer-owned, and the hook returns availability, connection status, and the render clock rather than requiring page-owned callbacks.
-    - ACK021 [ ] Changing only the selected thread remounts its subscription but leaves tenant subscription and presence lifetime intact.
-    - ACK022 [ ] Late events and completion callbacks cannot affect an obsolete thread or schedule work after unmount.
-    - ACK023 [ ] An empty typing map creates no interval; active typing expires on a guarded one-second interval with correct cleanup; the one-shot WhatsApp 24-hour window timer is preserved (cap 2_147_483_647, clearTimeout on cleanup) and dispatches set-clock so the composer disables at the boundary without an unrelated rerender; the hook derives its agent catalog from agents plus liveConversations assigned_agent plus the selected thread's assigned_agent/sender_agent (parity Index.tsx:738-763), not from the agents prop alone.
-    - ACK024 [ ] All three reload paths request the exact four partial props, start immediately, and collapse concurrent events into one follow-up.
-    - ACK025 [ ] A synchronous reload exception clears both scheduler flags without recursion or timeout and does not block the next event.
-    - ACK026 [ ] The composer callback retains identity across rerenders, and no additional realtime exports are imported.
-    - ACK027 [ ] With isBrowser() returning false, the hook performs no browser-global or timer operations and does not throw.
+    - ACK021 [ ] Responsive classes expose at most three selected pills on desktop and one on mobile.
+    - ACK022 [ ] Overflow counts are clamped and never display zero or negative overflow.
+    - ACK023 [ ] The inbox popover remains accessible with zero or one selected inbox.
+    - ACK024 [ ] Removing a chip and resetting scope invoke the correct supplied callbacks.
+    - ACK025 [ ] The displayed total comes from filteredTotal and popover counts come from open_count.
+    - ACK026 [ ] No matchMedia-based state or DropdownMenu is introduced.
 - TASK006:
-    - ACK028 [ ] All four components are exported with their existing props and conditional rendering behavior.
-    - ACK029 [ ] Equivalent inputs produce identical element structure, classes, accessibility attributes, and attachment presentation.
-    - ACK030 [ ] The module uses shared types and utility imports without depending on pages/Conversations/Index.tsx.
+    - ACK027 [ ] Each tab invokes onTabChange once and displays its provided count or zero.
+    - ACK028 [ ] The filter badge displays only the supplied advanced-filter count.
+    - ACK029 [ ] Search changes debounce, while Enter and clear act immediately without a later stale update.
+    - ACK030 [ ] Tab changes and unmount cancel pending search callbacks.
+    - ACK031 [ ] Only disconnected, reconnecting, and failed statuses render the warning banner.
+    - ACK032 [ ] The mobile toolbar preserves its filter/search row and horizontally scrollable tabs.
 - TASK007:
-    - ACK031 [ ] Index.tsx delegates to all four extracted modules and is substantially smaller without duplicated live state or extracted definitions.
-    - ACK032 [ ] All three sections, nine accessible labels, existing classes, and legacy cards remain unchanged.
-    - ACK033 [ ] Status transitions, simulator submission, creation, thread selection, and pagination retain their existing request and navigation contracts.
-    - ACK034 [ ] MessageComposer retains its instance during live updates.
-    - ACK035 [ ] New modules obtain types from shared domain modules rather than the page, and excluded files remain untouched.
+    - ACK033 [ ] Rows expose the required three-line mobile structure and desktop container-query variants.
+    - ACK034 [ ] Selected navigation has aria-current="true" and a filter-preserving conversation URL.
+    - ACK035 [ ] Rows show actual status, AI state, unread count, channel, timestamp, and available agent or typing data.
+    - ACK036 [ ] Non-WhatsApp rows do not show a WhatsApp-window badge.
+    - ACK037 [ ] No Pending label or hardcoded mock-list data is rendered.
+    - ACK038 [ ] Counters and timestamps use tabular-nums and operational colors use semantic tokens.
+- TASK008:
+    - ACK039 [ ] Each supplied conversation renders one row with the correct selection and live metadata.
+    - ACK040 [ ] The list retains the Conversation list landmark and native constrained scrolling.
+    - ACK041 [ ] Pagination exposes the Conversation pagination navigation landmark and English 'Page 5 of 12' when applicable.
+    - ACK042 [ ] Previous and Next are links with valid page parameters that preserve filters.
+    - ACK043 [ ] Filtered empty state offers a working clear-filters action.
+    - ACK044 [ ] The list contains container-query support without introducing scroll-area.tsx.
+- TASK009:
+    - ACK045 [ ] The page has one global navbar and renders the new ribbon, toolbar, and list.
+    - ACK046 [ ] Confirmed availability changes update liveAvailability even without an originating-socket echo.
+    - ACK047 [ ] Advanced-filter count excludes tab, search, and inbox scope, while hasActiveFilters retains them.
+    - ACK048 [ ] The desktop advanced-filter panel starts open and its existing controls remain usable.
+    - ACK049 [ ] The list, thread viewer, and manual testing card remain reachable and scrollable on desktop and mobile.
+    - ACK050 [ ] Conversation navigation and pagination preserve active filters.
+    - ACK051 [ ] MessageComposer does not remount because of the shell or list integration.
+    - ACK052 [ ] Legacy New conversation, simulator, customer-message, and empty-selection interactions remain operational.
+    - ACK053 [ ] No out-of-scope files, dependencies, backend contracts, or UI harnesses are changed.
 
 ## End Reviewer List
