@@ -824,4 +824,41 @@ describe('expire-typing and defensive reducer handling (UNIT005)', () => {
             expect(next.liveSelectedConversation?.updated_at).toBe('2026-12-31T12:00:00.000Z');
         }
     });
+
+    it('advances last_message_at, updated_at, and list order when merging a newer inbound message', () => {
+        const olderConv = makeConversation({
+            uuid: 'conv-older',
+            last_message_at: '2026-12-31T10:00:00.000Z',
+            updated_at: '2026-12-31T10:00:00.000Z',
+        });
+        const newerConv = makeConversation({
+            uuid: 'conv-newer',
+            last_message_at: '2026-12-31T12:00:00.000Z',
+            updated_at: '2026-12-31T12:00:00.000Z',
+        });
+        const state = initialConversationLiveState([newerConv, olderConv], makeConversationDetail(olderConv), {
+            tenantUuid: 't-1',
+            nowMs: 1_000,
+        });
+        const newerInbound = makeMessage({
+            uuid: 'msg-newer-in',
+            direction: 'inbound',
+            sender_type: 'contact',
+            created_at: '2026-12-31T14:00:00.000Z',
+            updated_at: '2026-12-31T14:00:00.000Z',
+        });
+
+        const next = conversationLiveReducer(state, {
+            type: 'merge-thread-message',
+            conversationUuid: 'conv-older',
+            message: newerInbound,
+            reorderList: true,
+        });
+
+        expect(next.liveConversations[0].uuid).toBe('conv-older');
+        expect(next.liveConversations[0].last_message_at).toBe('2026-12-31T14:00:00.000Z');
+        expect(next.liveConversations[0].updated_at).toBe('2026-12-31T14:00:00.000Z');
+        expect(next.liveSelectedConversation?.last_message_at).toBe('2026-12-31T14:00:00.000Z');
+        expect(next.liveSelectedConversation?.updated_at).toBe('2026-12-31T14:00:00.000Z');
+    });
 });
