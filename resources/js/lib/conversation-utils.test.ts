@@ -761,4 +761,67 @@ describe('expire-typing and defensive reducer handling (UNIT005)', () => {
         expect(next.liveSelectedConversation?.last_message_at).toBe('2026-12-31T12:00:00.000Z');
         expect(next.liveSelectedConversation?.updated_at).toBe('2026-12-31T12:00:00.000Z');
     });
+
+    it('does not regress last_message_at or updated_at when merging an older inbound message', () => {
+        const conv = makeConversation({
+            uuid: 'conv-1',
+            last_message_at: '2026-12-31T12:00:00.000Z',
+            updated_at: '2026-12-31T12:00:00.000Z',
+        });
+        const state = initialConversationLiveState([conv], makeConversationDetail(conv), {
+            tenantUuid: 't-1',
+            nowMs: 1_000,
+        });
+        const olderInbound = makeMessage({
+            uuid: 'msg-older-in',
+            direction: 'inbound',
+            sender_type: 'contact',
+            created_at: '2026-12-31T10:00:00.000Z',
+            updated_at: '2026-12-31T10:00:00.000Z',
+        });
+
+        const next = conversationLiveReducer(state, {
+            type: 'merge-thread-message',
+            conversationUuid: 'conv-1',
+            message: olderInbound,
+        });
+
+        expect(next.liveConversations[0].last_message_at).toBe('2026-12-31T12:00:00.000Z');
+        expect(next.liveConversations[0].updated_at).toBe('2026-12-31T12:00:00.000Z');
+        expect(next.liveSelectedConversation?.last_message_at).toBe('2026-12-31T12:00:00.000Z');
+        expect(next.liveSelectedConversation?.updated_at).toBe('2026-12-31T12:00:00.000Z');
+    });
+
+    it('does not regress valid timestamps when merging outbound or inbound messages with an invalid timestamp', () => {
+        const conv = makeConversation({
+            uuid: 'conv-1',
+            last_message_at: '2026-12-31T12:00:00.000Z',
+            updated_at: '2026-12-31T12:00:00.000Z',
+        });
+        const state = initialConversationLiveState([conv], makeConversationDetail(conv), {
+            tenantUuid: 't-1',
+            nowMs: 1_000,
+        });
+
+        for (const direction of ['outbound', 'inbound'] as const) {
+            const invalidMsg = makeMessage({
+                uuid: `msg-invalid-${direction}`,
+                direction,
+                sender_type: direction === 'outbound' ? 'agent' : 'contact',
+                created_at: 'not-a-timestamp',
+                updated_at: 'not-a-timestamp',
+            });
+
+            const next = conversationLiveReducer(state, {
+                type: 'merge-thread-message',
+                conversationUuid: 'conv-1',
+                message: invalidMsg,
+            });
+
+            expect(next.liveConversations[0].last_message_at).toBe('2026-12-31T12:00:00.000Z');
+            expect(next.liveConversations[0].updated_at).toBe('2026-12-31T12:00:00.000Z');
+            expect(next.liveSelectedConversation?.last_message_at).toBe('2026-12-31T12:00:00.000Z');
+            expect(next.liveSelectedConversation?.updated_at).toBe('2026-12-31T12:00:00.000Z');
+        }
+    });
 });

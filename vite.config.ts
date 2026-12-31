@@ -31,6 +31,19 @@ export default defineConfig(({ isSsrBuild }) => ({
             detectTls: false,
         }),
         inertia(),
+        {
+            name: 'exclude-inertia-test-pages',
+            transform(code, id) {
+                if (!id.endsWith('/resources/js/app.tsx') || !code.includes('import.meta.glob([')) {
+                    return null;
+                }
+                const updated = code.replace(
+                    'import.meta.glob([',
+                    "import.meta.glob(['!./pages/**/*.test.{ts,tsx}', '!./Pages/**/*.test.{ts,tsx}', ",
+                );
+                return updated === code ? null : { code: updated, map: null };
+            },
+        },
         react(),
         tailwindcss(),
     ]),
