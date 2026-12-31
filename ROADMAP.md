@@ -1,0 +1,59 @@
+# KRM-Desk — Roadmap y Tablero de Ejecución
+
+> **Regla de separación:** Este archivo es el único lugar destinado a hitos completados, secuencia de olas y trabajo futuro. Toda la documentación técnica (`.sdd/core/`, `ARCHITECTURE.md`, `docs/architecture/`) describe únicamente el estado vigente del sistema en tiempo presente.
+
+- **Última actualización:** 2026-12-31
+- **Último hito cerrado:** Sprint 2B-2B — Ola 2 (`2B-2B.2`, commit `3554f75`)
+- **Foco activo:** Sprint 2B-2B (`PR-7`) → **Ola 3A (`2B-2B.3A`: Shell + Bandeja Base)**
+- **Hito objetivo actual:** Dogfooding de KOIOSOFT (Tenant #1) en producción real
+
+---
+
+## Fase 1 — MVP y Dogfooding de KOIOSOFT (Tenant #1)
+
+### 1.1. Backend Core, Multi-Tenant e i18n
+- [x] **Sprint 1:** Cimientos Multi-Tenant en Laravel Go + PostgreSQL 18 RLS (`19/19` tablas tenant-scoped con `ENABLE + FORCE RLS`, autenticación, workspaces y Tenant Switcher).
+- [x] **Sprint 2A / 2B-1 / 2B-2A:** WhatsApp, Supervisor IA nativo (JEV vía OpenRouter), RAG híbrido, motor base de `automation`, presencia en tiempo real (Reverb) y flujo conversacional completo.
+- [x] **Pre-2B-2B (Migración `000200`):** Localización SSR-safe (`APP_LOCALE`, `POST /locale`, override de 3 niveles), catálogo de 8 `system_event`, `item_title` en trazas RAG, `open_count` en inboxes, `POST /conversations/{uuid}/assign`, `POST /presence/availability` y preservación de `away` en `Heartbeat`.
+
+### 1.2. Sprint 2B-2B (`PR-7`) — Rediseño Modular de `/conversations` (*Strangler Fig*)
+*Insumos congelados en `docs/ui-specs/conversations/` (`01`–`07`: `ast.json` + `screen.png`) y `docs/ui-specs/krm_desk_design_system*.md`.*
+
+- [x] **Ola 1 (`2B-2B.1`) — Cimientos Frontend** (`fcf60d6`, `9174a4c`): 24 tokens semánticos Layer-2 (`app.css` + `tokens.test.ts`), 9 primitivas `shadcn/ui` nuevas (16 totales), contratos TS `000200`, módulo nativo `resources/js/i18n/` (`es`/`en`, 88 llaves) y `updatePresenceAvailability`.
+- [x] **Ola 2 (`2B-2B.2`) — Extracción *Strangler Fig*** (`3554f75`): extracción de `conversation-utils.ts` (helpers puros + `conversationLiveReducer` + serialización CSV), `useConversationFilters.ts`, `useConversationsRealtime.ts` (*single-flight* `only: ['conversations', 'tab_counts', 'filtered_total', 'inboxes']`), `ConversationBadges.tsx` y exclusión de tests en bundle cliente/SSR (`164/164` tests Vitest).
+- [→] **Ola 3A (`2B-2B.3A`) — App Shell + Bandeja Base:** nuevo `AppLayout` (navbar `52px`, 1 fila móvil, idioma vía `POST /locale` y disponibilidad global vía `POST /presence/availability`), `InboxScopeRibbon` (`+N more ▾`), `ConversationsToolbar`, `ThreadList`/`ThreadRow` (`@container` Desktop + 3 líneas Mobile) y `scroll-area.tsx` si aplica. *(Specs: `01-desktop-list`, `05-mobile-list`, popover `+N more` de `04-desktop-popovers`.)*
+- [ ] **Ola 3B (`2B-2B.3B`) — Filtros Reactivos:** `<FiltersContent/>` compartido en Sidebar colapsable Desktop (`≥768px`) y Bottom Sheet `85dvh` Mobile (`<768px`) con `open_count`, modos IA (`Sofía IA`, `AI Paused`, `Human`) y estados reales (`Open`, `Abandoned`, `Resolved`). *(Specs: `03-desktop-filters-sidebar`, `06-mobile-filters-sheet`.)*
+- [ ] **Ola 4 (`2B-2B.4`) — Visor de Chat + Panel `(i)` + Retiro del Monolito:** `<ConversationDetail/>` (overlay no bloqueante + `Pin` `≥1440px` + `↗` + fullscreen Mobile), `<ThreadDetailsContent/>` `(i)` con `POST /assign` y `item_title`, acciones `Take Control` / `Return to AI` / `Resolve` / `POST /read`, renderizado traducido de los 8 `system_event`, compositor 24 h y retiro de tarjetas de prueba legadas. *(Specs: `02-desktop-chat-panel`, bloque `(i)` de `04-desktop-popovers`, `07-mobile-chat-fullscreen`.)*
+
+### 1.3. Cierre `PR-7` y Arranque de Dogfooding
+- [ ] **QA visual manual:** contraste en navegador Desktop (`1280px` / `≥1440px`) y Mobile (`390px`) contra las 7 capturas `screen.png`.
+- [ ] **Sincronización documental de presente:** actualizar `docs/architecture/c4/c3-frontend.md`, `docs/architecture/frontend/frontend-map.md`, `docs/architecture/frontend-and-comms.md` y `ARCHITECTURE.md` reflejando la arquitectura final de `/conversations`.
+- [ ] **Validación E2E en vivo + medición real de costos:** pruebas en navegador + Postman + OpenRouter real (WhatsApp, JEV, RAG, `automation`, presencia) y medición del consumo real de tokens (Qwen + JEV) para calibrar el simulador financiero.
+- [ ] **Despliegue de Dogfooding:** selección de VPS definitivo y puesta en operación de KOIOSOFT como Tenant #1 en WhatsApp.
+
+---
+
+## Fase 2 — Salida Comercial SaaS (Enero 2027)
+
+### 2.1. Sprint 3 — Canales Diferenciadores + `PR-8`
+- [ ] **Meta Graph API:** integración nativa de Instagram DM y Facebook Messenger supervisada por JEV.
+- [ ] **MercadoLibre:** preguntas pre-venta + mensajería post-venta (`pack_id`) + worker de refresco OAuth cada 6 h, protegido por JEV.
+- [ ] **`PR-8` (Paridad Frontend):** modernización de `Inboxes/Index.tsx`, migración de `Dashboard` e `Inboxes` a `resources/js/i18n/` y limpieza final de `lib/realtime.ts`.
+
+### 2.2. Sprint 4 — Blindaje AGPLv3, Autoservicio y Monetización
+- [ ] **`KRM-Desk/Widget` propio:** reemplazo completo y eliminación del adaptador temporal `libre-adapter` (cierre de blindaje Clean Room / AGPLv3).
+- [ ] **RBAC (`role`/`authz`) y White-Label (`setting`):** gestión de roles/permisos y personalización de marca por tenant desde UI.
+- [ ] **Paneles de autoservicio en React:** configuración de reglas de `automation`, Knowledge Base (RAG) y criterios de supervisión JEV.
+- [ ] **Monetización y Pagos:** sistema de créditos (`1x`/`5x`, recargas, tope en planes anuales) y pantalla de Reporte de Pagos (Bs. + Binance KYB).
+
+---
+
+## Frente Paralelo — Fiscal, Operativo y Comercial
+- [ ] **Validación contable y fiscal (Venezuela):** confirmar con contador el plan de cuentas BA VEN-NIF 12, tratamiento de IVA (16%) por importación de servicios digitales, retenciones de ISLR al exterior y respaldo documental de reembolsos.
+- [ ] **Operación financiera:** activar alertas de saldo mínimo y colchón operativo (VPS + OpenRouter) y actualizar el Excel financiero con el consumo real medido en Dogfooding.
+- [ ] **Go-to-Market (primeros 10 clientes):** cerrar oferta de lanzamiento, guion de prospección (tiendas activas en MercadoLibre/WhatsApp), video demo corto y landing comercial con agente en vivo.
+
+---
+
+## Fase 3 — Expansión Post-Ventas (Planes Pro / Enterprise, Feb 2027+)
+- [ ] Módulos avanzados de operación: Help Center, CSAT, Reportes, SLA, Horarios laborales, Macros, Equipos, Auto-asignador, OIDC/SSO, Auditoría avanzada y Rate Limiting granular.

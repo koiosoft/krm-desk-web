@@ -19,10 +19,10 @@ Este documento coordina los tres contratos de frontend y transporte de KRM-Desk:
 - **Modelo de datos:** [erd/erd-summary.md](erd/erd-summary.md) y [erd/erd-notes.md](erd/erd-notes.md).
 - **Componentes frontend:** [c4/c3-frontend.md](c4/c3-frontend.md).
 
-## Flujo de comunicaciones frontend (post-Olas `2B-2B.1` / `2B-2B.2`)
+## Flujo de comunicaciones frontend
 
 - **Recargas parciales Reverb consolidadas:** los tres disparadores Reverb sobre `/conversations` se resuelven hoy en `resources/js/hooks/useConversationsRealtime.ts`, que posee el estado en vivo vía `conversationLiveReducer` y programa **una** recarga parcial Inertia **single-flight con coalescing** sobre `only: ['conversations', 'tab_counts', 'filtered_total', 'inboxes']`. Un estallido de eventos se colapsa en una única recarga en cola; las recargas pendientes se abandonan al desmontar. Ya no hay lógica de suscripción ni de recarga dentro de `Conversations/Index.tsx`.
-- **Clientes HTTP nuevos, aún sin cableado visual:** `resources/js/i18n/index.ts` expone `updateUserLocale` contra `POST /locale` y `resources/js/lib/presence.ts` expone `updatePresenceAvailability` contra `POST /presence/availability`. Ambos clientes están `[IMPLEMENTED]` en la capa `lib/`/`i18n/`; su consumo visual en `AppLayout` queda pendiente para **Ola 3A** (`AppLayout` hoy no lee `locale` / `supported_locales`).
+- **Clientes HTTP sin consumidor visual:** `resources/js/i18n/index.ts` expone `updateUserLocale` contra `POST /locale` y `resources/js/lib/presence.ts` expone `updatePresenceAvailability` contra `POST /presence/availability`. Ninguno tiene hoy consumidor en la UI: `AppLayout` no lee `locale` ni `supported_locales`.
 - **Serialización CSV canónica de filtros:** `buildFilterQueryParams` en `resources/js/lib/conversation-utils.ts` produce la query string canónica de filtros, alineada con `ConversationFilters.QueryValues()` del backend, de modo que los hrefs construidos en cliente y el parseo del servidor permanecen compatibles byte a byte.
 - **Protección del bundle:** el plugin `exclude-inertia-test-pages` en `vite.config.ts` inyecta las exclusiones `!./pages/**/*.test.{ts,tsx}` y `!./Pages/**/*.test.{ts,tsx}` en el glob de Inertia, garantizando `0` chunks `*.test*` en el bundle de producción y en SSR. `docs/**` queda excluido del gate `vp check`.
 

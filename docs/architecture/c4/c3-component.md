@@ -1,11 +1,11 @@
 # C3 — Diagrama de Componentes (Backend Go)
 
 > **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Componentes Go reales (`handlers/`, `services/`, `inbox/`, `jobs/`, `ws/`).  
-> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+> **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid
 flowchart LR
-    subgraph Handlers["handlers/ [IMPLEMENTED]"]
+    subgraph Handlers["handlers/"]
         h_auth["auth / tenant_switch"]
         h_conv["conversations"]
         h_inbox["inboxes"]
@@ -14,7 +14,7 @@ flowchart LR
         h_wh["webhook"]
     end
 
-    subgraph Core["Dominio / Servicios [IMPLEMENTED]"]
+    subgraph Core["Dominio / Servicios"]
         s_tc["services.TenantContext"]
         s_si["services.session_index"]
         s_att["services.attachment_validation"]
@@ -25,7 +25,7 @@ flowchart LR
         c_ev["conversation/events.go"]
     end
 
-    subgraph Async["jobs/ & ws/ [IMPLEMENTED]"]
+    subgraph Async["jobs/ & ws/"]
         j_in["jobs.process_incoming_message"]
         j_out["jobs.send_outgoing_message"]
         j_ws["jobs.process_whatsapp_status"]

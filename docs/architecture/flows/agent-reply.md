@@ -1,7 +1,7 @@
 # Flujo — Respuesta de Agente
 
 > **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Secuencia de respuesta de agente, validación, envío saliente y broadcast Reverb.  
-> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+> **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid
 sequenceDiagram
@@ -17,7 +17,7 @@ sequenceDiagram
     UI->>H: POST /conversations/{uuid}/messages
     H->>MW: WithTenantTx(tenant_id, user_id)
     opt Adjunto o media
-        H->>Val: Valida MIME, tamaño y compatibilidad con inbox (supports_vision [PLANNED])
+        H->>Val: Valida MIME, tamaño y compatibilidad con inbox
         Val-->>H: OK o error de validación
     end
     H->>DB: Inserta message (sender_type='agent', sender_agent_id, status='pending')

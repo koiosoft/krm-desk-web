@@ -1,6 +1,6 @@
 # KRM-Desk — Arquitectura y Estado Actual
 
-> **Última actualización:** 2026-12-31 (cierres `FEATURE-2026-12-30-183340` — Ola 1 `2B-2B.1` — y `FEATURE-2026-12-31-125215` — Ola 2 `2B-2B.2`, commit `3554f75`)
+> **Última actualización:** 2026-12-31
 > **Raíz documental:** `web-platform/` (alineada con `docs/qa/`, `docs/architecture/erd/` y `.sdd/inputs/FOLLOW_UP.md`).
 > **Nota:** `docs/architecture/erd/schema/` es salida autogenerada por `tbls` (`schema.json` / `schema.svg`) y no debe editarse a mano (`tbls` no instalado en este entorno; regenerar cuando esté disponible).
 > **Fuente de verdad:** código real, migraciones Go/SQL hasta `000200`, `psql` sobre `krm_desk`, `go run . route:list` y `go list ./...`.
@@ -36,57 +36,55 @@
 
 ## Matriz de estado actual
 
-Estados permitidos: `[IMPLEMENTED]`, `[IN_PROGRESS]`, `[PLANNED]`.
+`[IN_PROGRESS]` marks an area still in transition; unmarked rows are present in the code as described.
 
 ### Módulos y paquetes Go
 
-| Módulo / Paquete | Estado | Notas |
-| --- | --- | --- |
-| Auth y sesión (`handlers/auth`, `models/user.go`) | `[IMPLEMENTED]` | Login, logout; sesiones en Redis (`SESSION_DRIVER=redis`, `services/session_index.go`) |
-| Redis (`redis:7-alpine`, `services/session_index.go`) | `[IMPLEMENTED]` | Sesiones, caché y cola por defecto (`SESSION_DRIVER=redis`, `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`) |
-| Multi-tenant y RLS (`middleware`, `services/tenant_context.go`) | `[IMPLEMENTED]` | `WithUserTx`, `WithTenantTx`, `WithTenantOnlyTx` |
-| Tenant switcher (`handlers/tenant_switch`) | `[IMPLEMENTED]` | Cambio de workspace activo |
-| Inboxes (`handlers/inboxes`, `inbox/config.go`) | `[IMPLEMENTED]` | CRUD, toggle, rotate secret |
-| Conversaciones y mensajes (`handlers/conversations`, `conversation/`) | `[IMPLEMENTED]` | Listado paginado, detalle, envío, cambio de estado, typing, `POST /conversations/{uuid}/assign`, `system_event` / `system_params` en notas de sistema, `open_count` en inboxes, `item_title` en trazas RAG |
-| Localización SSR-safe (`config/locale.go`, `models/locale.go`, `handlers/locale`) | `[IMPLEMENTED]` | Base backend `APP_LOCALE` (default `es`), resolución 3 niveles (`user` → `tenant` → `app`), props compartidas Inertia `locale` / `supported_locales`, `POST /locale` |
-| Adjuntos (`handlers/attachment`, `services/local_media_storage.go`, `services/attachment_validation.go`) | `[IMPLEMENTED]` | Almacenamiento local; `s3` permitido por CHECK en BD pero sin driver |
-| Presencia (`handlers/presence`, `ws/presence.go`, `jobs/check_agent_offline.go`) | `[IMPLEMENTED]` | Heartbeat (preserva `away` en BD y Redis), `POST /presence/availability`, disconnect y job offline |
-| Webhooks (`handlers/webhook`, `routes/webhooks.go`) | `[IMPLEMENTED]` | Verificación GET y recepción POST sin sesión/CSRF |
-| Reverb / Broadcasting (`ws/authorization.go`, `ws/broadcast.go`, `ws/broadcaster.go`, `routes/channels.go`) | `[IMPLEMENTED]` | Puerto tipado `ws.Broadcaster` (`ReverbBroadcaster` / `RecordingBroadcaster`); canales privados `tenant.{tenant_uuid}.inboxes` y `tenant.{tenant_uuid}.conversation.{conversation_uuid}` |
-| Canal Email (`inbox/email.go`) | `[IMPLEMENTED]` | Driver/configuración implementada |
-| Canal WhatsApp Cloud API (`inbox/whatsapp.go`, `jobs/download_whatsapp_media.go`, `jobs/process_whatsapp_status.go`) | `[IMPLEMENTED]` | Webhook, descarga de media y estados de entrega |
-| Canal Livechat | `[IN_PROGRESS]` | Valor en `inboxes_channel_check` y `interaction_type`; sin driver en `inbox/` |
-| Canales Meta (Instagram/Facebook) | `[PLANNED]` | Valor `meta` en `inboxes_channel_check`; sin driver ni rutas propias |
-| Canal MercadoLibre | `[PLANNED]` | Valor `mercadolibre` en `inboxes_channel_check`; sin driver ni rutas propias |
-| Capa de agentes IA / LLM y Supervisor JEV (`llm/`, `services/`, `jobs/`) | `[IMPLEMENTED]` | `LLMDriver` (`openai_compatible` + `Embed`), coalescencia, JEV, `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs` |
-| Base de conocimiento Fase 1 y RAG híbrido (`pgvector`) | `[IMPLEMENTED]` | `knowledge_collections`, `knowledge_items`, `knowledge_chunks` (`vector` 1.0.0), `ai_profile_knowledge_collections`, RRF híbrido con `lexical_fallback` |
-| Scheduler / `automation` (`commands/schedule.go`, `E6`) | `[IMPLEMENTED]` | Transición a `abandoned`, recuperación de salientes `processing` (`E6`), reconciliador post-COMMIT sobre `ai_turn_logs` (sin tabla `outbox_events`) |
+| Módulo / Paquete | Notas |
+| --- | --- |
+| Auth y sesión (`handlers/auth`, `models/user.go`) | Login, logout; sesiones en Redis (`SESSION_DRIVER=redis`, `services/session_index.go`) |
+| Redis (`redis:7-alpine`, `services/session_index.go`) | Sesiones, caché y cola por defecto (`SESSION_DRIVER=redis`, `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`) |
+| Multi-tenant y RLS (`middleware`, `services/tenant_context.go`) | `WithUserTx`, `WithTenantTx`, `WithTenantOnlyTx` |
+| Tenant switcher (`handlers/tenant_switch`) | Cambio de workspace activo |
+| Inboxes (`handlers/inboxes`, `inbox/config.go`) | CRUD, toggle, rotate secret |
+| Conversaciones y mensajes (`handlers/conversations`, `conversation/`) | Listado paginado, detalle, envío, cambio de estado, typing, `POST /conversations/{uuid}/assign`, `system_event` / `system_params` en notas de sistema, `open_count` en inboxes, `item_title` en trazas RAG |
+| Localización SSR-safe (`config/locale.go`, `models/locale.go`, `handlers/locale`) | Base backend `APP_LOCALE` (default `es`), resolución 3 niveles (`user` → `tenant` → `app`), props compartidas Inertia `locale` / `supported_locales`, `POST /locale` |
+| Adjuntos (`handlers/attachment`, `services/local_media_storage.go`, `services/attachment_validation.go`) | Almacenamiento local; `s3` permitido por CHECK en BD pero sin driver |
+| Presencia (`handlers/presence`, `ws/presence.go`, `jobs/check_agent_offline.go`) | Heartbeat (preserva `away` en BD y Redis), `POST /presence/availability`, disconnect y job offline |
+| Webhooks (`handlers/webhook`, `routes/webhooks.go`) | Verificación GET y recepción POST sin sesión/CSRF |
+| Reverb / Broadcasting (`ws/authorization.go`, `ws/broadcast.go`, `ws/broadcaster.go`, `routes/channels.go`) | Puerto tipado `ws.Broadcaster` (`ReverbBroadcaster` / `RecordingBroadcaster`); canales privados `tenant.{tenant_uuid}.inboxes` y `tenant.{tenant_uuid}.conversation.{conversation_uuid}` |
+| Canal Email (`inbox/email.go`) | Driver/configuración implementada |
+| Canal WhatsApp Cloud API (`inbox/whatsapp.go`, `jobs/download_whatsapp_media.go`, `jobs/process_whatsapp_status.go`) | Webhook, descarga de media y estados de entrega |
+| Canal Livechat `[IN_PROGRESS]` | Valor en `inboxes_channel_check` y `interaction_type`; sin driver en `inbox/` |
+| Capa de agentes IA / LLM y Supervisor JEV (`llm/`, `services/`, `jobs/`) | `LLMDriver` (`openai_compatible` + `Embed`), coalescencia, JEV, `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs` |
+| Base de conocimiento Fase 1 y RAG híbrido (`pgvector`) | `knowledge_collections`, `knowledge_items`, `knowledge_chunks` (`vector` 1.0.0), `ai_profile_knowledge_collections`, RRF híbrido con `lexical_fallback` |
+| Scheduler / `automation` (`commands/schedule.go`, `E6`) | Transición a `abandoned`, recuperación de salientes `processing` (`E6`), reconciliador post-COMMIT sobre `ai_turn_logs` (sin tabla `outbox_events`) |
 
 ### Tablas de base de datos (30)
 
-| Grupo | Tablas | Estado |
-| --- | --- | --- |
-| Dominio / Canales (13) | `tenants`, `tenant_users`, `users`, `agents`, `contacts`, `visitors`, `contact_notes`, `inboxes`, `conversations`, `messages`, `attachments`, `webhook_tenants`, `webhook_endpoints` | `[IMPLEMENTED]` |
-| Motor IA (5) | `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs` | `[IMPLEMENTED]` |
-| Base de Conocimiento / RAG (4) | `knowledge_collections`, `knowledge_items`, `knowledge_chunks`, `ai_profile_knowledge_collections` | `[IMPLEMENTED]` |
-| Infraestructura (8) | `migrations`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `job_batch_jobs`, `failed_jobs` | `[IMPLEMENTED]` |
+| Grupo | Tablas |
+| --- | --- |
+| Dominio / Canales (13) | `tenants`, `tenant_users`, `users`, `agents`, `contacts`, `visitors`, `contact_notes`, `inboxes`, `conversations`, `messages`, `attachments`, `webhook_tenants`, `webhook_endpoints` |
+| Motor IA (5) | `ai_providers`, `ai_models`, `ai_profiles`, `agent_ai_configs`, `ai_turn_logs` |
+| Base de Conocimiento / RAG (4) | `knowledge_collections`, `knowledge_items`, `knowledge_chunks`, `ai_profile_knowledge_collections` |
+| Infraestructura (8) | `migrations`, `sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `job_batch_jobs`, `failed_jobs` |
 
 > **Nota de runtime:** las 7 tablas de infraestructura (`sessions`, `cache`, `cache_locks`, `jobs`, `job_batches`, `job_batch_jobs`, `failed_jobs`) existen en PostgreSQL por el esquema base de Laravel for Go, pero el runtime por defecto en `.env.example` usa **Redis** (`SESSION_DRIVER=redis`, `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`).
 
 ### Vistas React / Inertia
 
-| Vista | Ruta | Estado |
-| --- | --- | --- |
-| `Welcome.tsx` | `GET /` | `[IMPLEMENTED]` |
-| `Auth/Login.tsx` | `GET /login` | `[IMPLEMENTED]` |
-| `Dashboard.tsx` | `GET /dashboard` | `[IMPLEMENTED]` |
-| `Conversations/Index.tsx` | `GET /conversations`, `GET /conversations/{uuid}` | `[IMPLEMENTED]` |
-| `Inboxes/Index.tsx` | `GET /inboxes` | `[IMPLEMENTED]` |
-| `Error.tsx` | Fallback / errores HTTP | `[IMPLEMENTED]` |
+| Vista | Ruta |
+| --- | --- |
+| `Welcome.tsx` | `GET /` |
+| `Auth/Login.tsx` | `GET /login` |
+| `Dashboard.tsx` | `GET /dashboard` |
+| `Conversations/Index.tsx` | `GET /conversations`, `GET /conversations/{uuid}` |
+| `Inboxes/Index.tsx` | `GET /inboxes` |
+| `Error.tsx` | Fallback / errores HTTP |
 
-> **Nota de transición (Olas 3A–4):** `Conversations/Index.tsx` es hoy un **shell de orquestación** (`1,731` LOC, tras la extracción Strangler Fig de `2B-2B.2`) que conserva la UI y las cards heredadas mientras se completa la renovación visual. Los cimientos modulares que esa renovación consumirá ya están `[IMPLEMENTED]`: tokens semánticos de dos capas (`resources/css/app.css` + `resources/css/tokens.test.ts`), 16 primitivas `shadcn/ui` en `resources/js/components/ui/`, localización nativa tipada en `resources/js/i18n/`, y la capa reutilizable en `resources/js/hooks/` y `resources/js/lib/`. La renovación visual de `AppLayout`, `/conversations` y `/inboxes` permanece `[IN_PROGRESS]`.
+> **Nota de transición:** `Conversations/Index.tsx` es hoy un **shell de orquestación** (`1,731` LOC) que conserva la UI y las cards heredadas mientras se completa la renovación visual. Los cimientos modulares ya existen: tokens semánticos de dos capas (`resources/css/app.css` + `resources/css/tokens.test.ts`), 16 primitivas `shadcn/ui` en `resources/js/components/ui/`, localización nativa tipada en `resources/js/i18n/`, y la capa reutilizable en `resources/js/hooks/` y `resources/js/lib/`. La renovación visual de `AppLayout`, `/conversations` y `/inboxes` permanece `[IN_PROGRESS]`.
 
-### Métricas verificadas al corte (`2B-2B.1` + `2B-2B.2`)
+### Métricas verificadas
 
 | Métrica | Valor |
 | --- | --- |
@@ -113,15 +111,15 @@ Ciclos registrados en `.sdd/logs/development-cycles/`:
 - `FEATURE-2026-12-24-191247` — Mensajería externa, `attachments`, `webhook_tenants` y `webhook_endpoints`.
 - `FEATURE-2026-12-25-134150` — Integración WhatsApp Cloud API y limpieza post-cierre.
 - `FEATURE-2026-12-30-120419` — Micro-ciclo PRE-2B-2B (`23/23` tareas): localización SSR-safe (`000200`), catálogo cerrado `system_event`, `item_title` en trazas RAG, `open_count` en inboxes, asignación manual (`POST /conversations/{uuid}/assign`) y disponibilidad explícita (`POST /presence/availability`).
-- `FEATURE-2026-12-30-183340` — **Sprint 2B-2B · Ola 1 (`2B-2B.1`)** (`17/17` tareas): capa operativa de tokens semánticos Layer-2 en `resources/css/app.css`, 9 primitivas `shadcn/ui` nuevas (total `16`), ampliación de contratos TS (`conversation`, `agent`, `tenant`, `index`), localización nativa tipada `es`/`en` con paridad estricta (`resources/js/i18n/`) y cliente de disponibilidad `POST /presence/availability` en `lib/presence.ts`.
-- `FEATURE-2026-12-31-125215` — **Sprint 2B-2B · Ola 2 (`2B-2B.2`, extracción Strangler Fig de `Conversations/Index.tsx`, commit `3554f75`)** (`7/7` tareas): promoción de props opcionales de dominio a `ConversationsPageProps`, utilidades puras y `conversationLiveReducer` (12 acciones) en `lib/conversation-utils.ts`, hooks `useConversationFilters` y `useConversationsRealtime` en `resources/js/hooks/`, extracción de `components/conversations/ConversationBadges.tsx` y conversión de `Conversations/Index.tsx` en shell de orquestación sin cambio de comportamiento observable (`2,739` → `1,731` LOC).
+- `FEATURE-2026-12-30-183340` — `17/17` tareas: capa operativa de tokens semánticos Layer-2 en `resources/css/app.css`, 9 primitivas `shadcn/ui` nuevas (total `16`), ampliación de contratos TS (`conversation`, `agent`, `tenant`, `index`), localización nativa tipada `es`/`en` con paridad estricta (`resources/js/i18n/`) y cliente de disponibilidad `POST /presence/availability` en `lib/presence.ts`.
+- `FEATURE-2026-12-31-125215` — `7/7` tareas: promoción de props opcionales de dominio a `ConversationsPageProps`, utilidades puras y `conversationLiveReducer` (12 acciones) en `lib/conversation-utils.ts`, hooks `useConversationFilters` y `useConversationsRealtime` en `resources/js/hooks/`, extracción de `components/conversations/ConversationBadges.tsx` y conversión de `Conversations/Index.tsx` en shell de orquestación sin cambio de comportamiento observable (`2,739` → `1,731` LOC).
 
 Estado de pendientes conocidos (`.sdd/inputs/FOLLOW_UP.md`):
 - **0 ítems abiertos.** `E6` (recuperación de mensajes salientes atascados en `processing`) quedó resuelto en Sprint 2B-2A (`FEATURE-2026-12-29-200612`) junto con el scheduler de `automation` y el reconciliador post-COMMIT de `ai_turn_logs`.
 - **Resuelto en código actual:**
   - Override de `APP_ENV` en `make seed`: implementado en `Makefile` (`APP_ENV_SET` / `ORIG_APP_ENV`).
   - Tokens `:root`: definidos en `resources/css/app.css` con variables CSS Tailwind v4 (`oklch`).
-  - Consolidación de tipos TS: separados en `resources/js/types/{agent,conversation,inbox,tenant,index}.ts`, ambos ciclos `2B-2B.1` y `2B-2B.2` cerrados con `0` follow-ups abiertos.
+  - Consolidación de tipos TS: separados en `resources/js/types/{agent,conversation,inbox,tenant,index}.ts`.
 
 ---
 

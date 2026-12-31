@@ -1,26 +1,25 @@
 # C2 — Diagrama de Contenedores
 
 > **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Contenedores principales de runtime y persistencia de KRM-Desk.  
-> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+> **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid
 flowchart TB
     subgraph Client["Navegador"]
-        spa["SPA Inertia + React + TS<br/>(resources/js)<br/>[IMPLEMENTED]"]
+        spa["SPA Inertia + React + TS<br/>(resources/js)"]
     end
 
     subgraph App["Backend Go (go.laravel.com)"]
-        web["Web / Inertia / Webhook Router<br/>(routes/web.go, routes/webhooks.go)<br/>[IMPLEMENTED]"]
-        worker["Queue Worker<br/>(jobs/*)<br/>[IMPLEMENTED]"]
-        reverb["Reverb WebSocket Server<br/>(routes/channels.go, ws/*)<br/>[IMPLEMENTED]"]
-        sched["Scheduler automation (E6)<br/>[PLANNED]"]
+        web["Web / Inertia / Webhook Router<br/>(routes/web.go, routes/webhooks.go)"]
+        worker["Queue Worker<br/>(jobs/*)"]
+        reverb["Reverb WebSocket Server<br/>(routes/channels.go, ws/*)"]
+        sched["Scheduler automation (E6)<br/>(commands/schedule.go)"]
     end
 
     subgraph Data["Persistencia y Broker"]
-        pg[("PostgreSQL + RLS<br/>(21 tablas)<br/>[IMPLEMENTED]")]
-        redis[("Redis 7 (redis:7-alpine)<br/>127.0.0.1:6379<br/>[IMPLEMENTED]")]
-        disk[("Local Media Storage<br/>(services/local_media_storage.go)<br/>[IMPLEMENTED]")]
-        s3[("Object Storage S3<br/>[PLANNED]")]
+        pg[("PostgreSQL + RLS<br/>(21 tablas)")]
+        redis[("Redis 7 (redis:7-alpine)<br/>127.0.0.1:6379")]
+        disk[("Local Media Storage<br/>(services/local_media_storage.go)")]
     end
 
     spa -->|"HTTPS (Inertia / JSON)"| web
@@ -31,7 +30,6 @@ flowchart TB
     worker -->|"WithTenantOnlyTx"| pg
     worker -->|"Consume jobs (QUEUE_CONNECTION=redis)"| redis
     worker --> disk
-    worker -.-> s3
     worker -->|"Broadcast"| reverb
     web -->|"Broadcast"| reverb
     reverb -->|"Auth (ws/authorization.go)"| pg

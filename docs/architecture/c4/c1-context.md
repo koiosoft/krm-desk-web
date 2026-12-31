@@ -1,18 +1,16 @@
 # C1 — Diagrama de Contexto
 
 > **Fecha:** 2026-12-26 (pre-Sprint 2B) — **Alcance:** Contexto de sistema y canales externos de KRM-Desk.  
-> **Leyenda:** `[IMPLEMENTED]` · `[IN_PROGRESS]` · `[PLANNED]`
+> **Leyenda:** `[IN_PROGRESS]` marca un área en transición.
 
 ```mermaid
 flowchart LR
-    agent["Agente Humano / Admin<br/>[IMPLEMENTED]"]
-    contact["Contacto Externo<br/>[IMPLEMENTED]"]
-    krm["KRM-Desk SaaS<br/>(Laravel for Go + Inertia/React)<br/>[IMPLEMENTED]"]
-    wa["WhatsApp Cloud API<br/>[IMPLEMENTED]"]
-    email["Proveedor Email<br/>[IMPLEMENTED]"]
+    agent["Agente Humano / Admin"]
+    contact["Contacto Externo"]
+    krm["KRM-Desk SaaS<br/>(Laravel for Go + Inertia/React)"]
+    wa["WhatsApp Cloud API"]
+    email["Proveedor Email"]
     livechat["Livechat Widget<br/>[IN_PROGRESS]"]
-    meta["Meta (IG/FB)<br/>[PLANNED]"]
-    meli["MercadoLibre<br/>[PLANNED]"]
 
     agent -->|"HTTPS / Inertia / WebSocket"| krm
     contact -->|"Mensajes"| wa
@@ -20,8 +18,6 @@ flowchart LR
     wa <-->|"Webhooks / Graph API"| krm
     email <-->|"Inbound/Outbound"| krm
     livechat -.-> krm
-    meta -.-> krm
-    meli -.-> krm
 ```
 
 [← Volver a ARCHITECTURE.md](../../../ARCHITECTURE.md)
