@@ -1,5 +1,3 @@
 ## Specification: TASK003
-Add missing shell, locale, availability, ribbon, toolbar, row, empty-state, and pagination keys in resources/js/i18n/es.ts and resources/js/i18n/en.ts; change incomplete dictionaries to matching typed dictionaries while retaining exact compile-time key parity.
-Add or complete locale.error in both dictionary files for the non-destructive locale-update error, and provide translated realtime warnings for disconnected, reconnecting, and failed states.
-Provide the required English pagination and bridge-facing copy in resources/js/i18n/en.ts, including 'Page {current} of {last}', 'Previous', 'Next', and 'No conversations match the current filters'; provide corresponding Spanish values in resources/js/i18n/es.ts.
-Provide localized inbox actions, quick tabs, real database status labels, AI mode labels, and WhatsApp-window labels in both dictionaries; support the specified AI display labels and Open, Abandoned, and Resolved states without introducing a Pending status.
+Extend exclusions in vitest.config.ts to omit e2e/** and *.spec.ts while retaining existing unit-test discovery and exclusions; Vitest must not execute Playwright specs.
+Extend the Inertia page glob and exclude-inertia-test-pages handling in vite.config.ts from excluding only pages/**/*.test.* to also excluding *.spec.ts and e2e/**; preserve existing test-page exclusions for both client and SSR builds.
