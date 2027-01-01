@@ -1,44 +1,18 @@
 import { Filter, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { countActivePanelFilters, toDraft } from '@/components/conversations/filter-helpers';
 import { FiltersContent, type FiltersContentProps } from '@/components/conversations/FiltersContent';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { createTranslator } from '@/i18n';
 import type { ConversationFilterInput } from '@/lib/conversation-utils';
 import { isBrowser } from '@/lib/realtime';
-import type { ConversationFilters } from '@/types';
 
 export interface FiltersSidebarProps extends Omit<FiltersContentProps, 'draft' | 'onDraftChange'> {
     open: boolean;
     onClose: () => void;
     onApply: (next: ConversationFilterInput) => void;
-}
-
-function toDraft(appliedFilters: ConversationFilters): ConversationFilterInput {
-    return {
-        category: appliedFilters.category ?? '',
-        status: appliedFilters.status ?? '',
-        assigned_agent_uuid: appliedFilters.assigned_agent_uuid ?? '',
-        inbox_uuids: [...(appliedFilters.inbox_uuids ?? [])],
-        channels: [...(appliedFilters.channels ?? [])],
-        tab: appliedFilters.tab ?? '',
-        ai_state: appliedFilters.ai_state ?? '',
-        window: appliedFilters.window ?? '',
-        q: appliedFilters.q ?? '',
-    };
-}
-
-function countActivePanelFilters(draft: ConversationFilterInput): number {
-    let count = 0;
-    if ((draft.inbox_uuids?.length ?? 0) > 0) count += 1;
-    if ((draft.channels?.length ?? 0) > 0) count += 1;
-    if (draft.ai_state) count += 1;
-    if (draft.status) count += 1;
-    if (draft.window) count += 1;
-    if (draft.category.trim().length > 0) count += 1;
-    if ((draft.assigned_agent_uuid ?? '').trim().length > 0) count += 1;
-    return count;
 }
 
 export function FiltersSidebar({
