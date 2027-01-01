@@ -39,7 +39,7 @@ export default defineConfig(({ isSsrBuild }) => ({
                 }
                 const updated = code.replace(
                     'import.meta.glob([',
-                    "import.meta.glob(['!./pages/**/*.test.{ts,tsx}', '!./Pages/**/*.test.{ts,tsx}', ",
+                    "import.meta.glob(['!./pages/**/*.test.{ts,tsx}', '!./Pages/**/*.test.{ts,tsx}', '!./pages/**/*.spec.{ts,tsx}', '!./Pages/**/*.spec.{ts,tsx}', '!./e2e/**', ",
                 );
                 return updated === code ? null : { code: updated, map: null };
             },

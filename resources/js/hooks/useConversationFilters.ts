@@ -23,6 +23,7 @@ export interface UseConversationFiltersResult {
     hasActiveFilters: boolean;
     applyFilters: (next: ConversationFilters) => void;
     clearFilters: () => void;
+    clearPanelFilters: () => void;
     buildHref: (conversationUuid: string | null, overrideFilters?: ConversationFilters) => string;
     buildPageHref: (page: number) => string;
 }
@@ -134,6 +135,18 @@ export function useConversationFilters({
         navigate(targetUrl, {}, DEFAULT_VISIT_OPTIONS);
     }, [navigate, targetUrl]);
 
+    const clearPanelFilters = useCallback(() => {
+        const cleared = normalizeFilters({
+            category: '',
+            status: '',
+            assigned_agent_uuid: null,
+            tab: normalizedFilters.tab,
+            q: normalizedFilters.q,
+        });
+        setNormalizedFilters(cleared);
+        navigate(targetUrl, buildFilterQueryParams(cleared), DEFAULT_VISIT_OPTIONS);
+    }, [navigate, normalizedFilters.q, normalizedFilters.tab, targetUrl]);
+
     const buildHref = useCallback(
         (conversationUuid: string | null, overrideFilters?: ConversationFilters) =>
             buildConversationHref(conversationUuid, overrideFilters ?? normalizedFilters),
@@ -150,6 +163,7 @@ export function useConversationFilters({
         hasActiveFilters,
         applyFilters,
         clearFilters,
+        clearPanelFilters,
         buildHref,
         buildPageHref,
     };

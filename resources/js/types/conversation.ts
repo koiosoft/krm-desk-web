@@ -164,6 +164,11 @@ export interface ConversationTabCounts {
 }
 
 /**
+ * Per-status conversation counts derived from ConversationStatus / CONVERSATION_STATUSES.
+ */
+export type ConversationStatusCounts = Record<ConversationStatus, number>;
+
+/**
  * Selected conversation payload including ordered messages.
  */
 export interface ConversationDetail extends Conversation {
@@ -220,6 +225,7 @@ export interface ConversationsPageProps extends PageProps {
     agents?: Agent[];
     contacts?: Contact[];
     tab_counts?: ConversationTabCounts;
+    status_counts?: ConversationStatusCounts;
     filtered_total?: number;
     ai_turn_traces?: AITurnTrace[];
 }

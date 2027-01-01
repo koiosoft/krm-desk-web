@@ -811,9 +811,11 @@ describe('Conversations/Index combined-filter pagination and error compatibility
             expect(params.get('status')).toBe('open');
         }
 
-        // Legacy filter inputs reflect compatible filter state cleanly.
+        // Open the initially closed filters panel and verify legacy filter inputs.
+        fireEvent.click(screen.getByRole('button', { name: /^(Open filters|Filters, \d+ active)$/ }));
         expect((screen.getByLabelText('Category') as HTMLInputElement).value).toBe('support');
-        expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('open');
+        const statusSection = screen.getByRole('region', { name: 'Status' });
+        expect(within(statusSection).getByRole('button', { name: 'Open' }).getAttribute('aria-pressed')).toBe('true');
 
         fireEvent.click(prevLink);
         fireEvent.click(nextLink);

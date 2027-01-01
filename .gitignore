@@ -22,3 +22,5 @@ Thumbs.db
 .config/cai/tokens.yml
 .sdd/logs/
 storage/app/private/
+test-results/
+playwright-report/

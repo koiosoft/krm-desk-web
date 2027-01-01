@@ -8,10 +8,12 @@
         "dev:vite": "vp dev",
         "build": "vp build",
         "build:ssr": "vp build && vp build --ssr",
+        "preview": "vp preview",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
         "test": "vitest run",
         "test:watch": "vitest",
+        "test:e2e": "playwright test",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },
@@ -36,6 +38,7 @@
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
     },
     "devDependencies": {
+        "@playwright/test": "^1.66.1",
         "@testing-library/react": "^16.3.3",
         "@types/node": "^22.13.5",
         "concurrently": "^10.0.6",

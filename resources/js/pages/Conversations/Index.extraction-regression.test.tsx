@@ -299,7 +299,9 @@ describe('Conversations/Index extraction regression (INT003)', () => {
             />,
         );
 
-        fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'resolved' } });
+        fireEvent.click(screen.getByRole('button', { name: /^(Open filters|Filters, \d+ active)$/ }));
+        const statusSection = screen.getByRole('region', { name: 'Status' });
+        fireEvent.click(within(statusSection).getByRole('button', { name: 'Resolved' }));
         fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
 
         expect(mockRouterGet).toHaveBeenNthCalledWith(
@@ -309,7 +311,7 @@ describe('Conversations/Index extraction regression (INT003)', () => {
             { preserveState: true, preserveScroll: true, replace: true },
         );
 
-        fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+        fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]);
         expect(mockRouterGet).toHaveBeenNthCalledWith(
             2,
             `/conversations/${CONVERSATION_1.uuid}`,
@@ -441,6 +443,7 @@ describe('Conversations/Index extraction regression (INT003)', () => {
         render(<ConversationsIndex {...makeProps()} />);
 
         expect(screen.getByLabelText('Conversation list')).toBeTruthy();
+        fireEvent.click(screen.getByRole('button', { name: /Open filters|Filters/i }));
         expect(screen.getByLabelText('Category')).toBeTruthy();
         expect(screen.getByLabelText('Status')).toBeTruthy();
         expect(within(screen.getByLabelText('Conversation list')).getAllByRole('link').length).toBeGreaterThanOrEqual(
@@ -552,5 +555,91 @@ describe('Conversations/Index extraction regression (INT003)', () => {
         rerender({ initialAvailability: 'online' });
         expect(result.current.setAvailability).toBe(firstSetter);
         expect(result.current.liveAvailability).toBe('away');
+    });
+
+    it('resynchronizes open sidebar draft on ribbon toggles, toolbar global reset, and server filter updates with canonical navigation and one visit per apply (INT002)', () => {
+        const secondInbox: ConversationInbox = {
+            uuid: '01950000-0000-7000-8000-000000000102',
+            name: 'WhatsApp Sales',
+            channel: 'whatsapp',
+            category: 'sales',
+            is_active: true,
+            deleted_at: null,
+        };
+        const baseFilters = {
+            category: 'support',
+            status: 'open' as const,
+            assigned_agent_uuid: '',
+            inbox_uuids: [INBOX.uuid],
+            channels: [] as string[],
+            tab: 'open' as const,
+            q: 'refund',
+        };
+
+        const { rerender } = render(
+            <ConversationsIndex
+                {...makeProps({
+                    inboxes: [INBOX, secondInbox],
+                    filters: baseFilters,
+                })}
+            />,
+        );
+
+        // Badge counts only advanced filters (category + status = 2), excluding inbox_uuids, tab, q.
+        const filtersButton = screen.getByRole('button', { name: 'Filters, 2 active' });
+        expect(filtersButton.textContent?.trim()).toBe('Filters2');
+
+        // Open the sidebar so draft state is live.
+        fireEvent.click(filtersButton);
+        expect((screen.getByLabelText('Category') as HTMLInputElement).value).toBe('support');
+
+        // Mutate draft without applying.
+        fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'billing-draft' } });
+        expect((screen.getByLabelText('Category') as HTMLInputElement).value).toBe('billing-draft');
+
+        // Server filter update resynchronizes the open sidebar draft.
+        rerender(
+            <ConversationsIndex
+                {...makeProps({
+                    inboxes: [INBOX, secondInbox],
+                    filters: { ...baseFilters, category: 'sales' },
+                })}
+            />,
+        );
+        expect((screen.getByLabelText('Category') as HTMLInputElement).value).toBe('sales');
+        expect(screen.getByRole('button', { name: 'Filters, 2 active' })).toBeTruthy();
+
+        // Applying filters emits exactly one router.get visit with canonical params.
+        mockRouterGet.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
+        expect(mockRouterGet).toHaveBeenCalledTimes(1);
+        expect(mockRouterGet).toHaveBeenCalledWith(
+            `/conversations/${CONVERSATION_1.uuid}`,
+            expect.objectContaining({
+                category: 'sales',
+                status: 'open',
+                inbox_uuids: INBOX.uuid,
+                tab: 'open',
+                q: 'refund',
+            }),
+            { preserveState: true, preserveScroll: true, replace: true },
+        );
+
+        // Ribbon remove chip triggers canonical navigation.
+        mockRouterGet.mockClear();
+        fireEvent.click(screen.getByRole('button', { name: `Remove ${INBOX.name}` }));
+        expect(mockRouterGet).toHaveBeenCalledTimes(1);
+        const ribbonArgs = mockRouterGet.mock.calls[0][1] as Record<string, unknown>;
+        expect(ribbonArgs.inbox_uuids).toBeUndefined();
+
+        // Toolbar global reset clears filters in one visit.
+        mockRouterGet.mockClear();
+        fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[0]);
+        expect(mockRouterGet).toHaveBeenCalledTimes(1);
+        expect(mockRouterGet).toHaveBeenCalledWith(
+            `/conversations/${CONVERSATION_1.uuid}`,
+            {},
+            { preserveState: true, preserveScroll: true, replace: true },
+        );
     });
 });

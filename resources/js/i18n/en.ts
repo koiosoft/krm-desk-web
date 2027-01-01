@@ -57,6 +57,13 @@ export const en = {
     'conversations.filters.inboxPlaceholder': 'Filter inboxes...',
     'conversations.filters.searchAndFilters': 'Search and filters',
     'conversations.filters.clear': 'Clear filters',
+    'conversations.filters.clearAll': 'Clear all',
+    'conversations.filters.apply': 'Apply filters',
+    'conversations.filters.showThreads': 'Show threads',
+    'conversations.filters.showCountThreads': 'Show {count} threads',
+    'conversations.filters.matchingCount': '{count} matching',
+    'conversations.filters.showingMatchingConversations': 'Showing {count} matching conversations',
+    'conversations.filters.selectedInboxes': '{count} selected',
     'conversations.filters.clearSearch': 'Clear search',
     'conversations.filters.removeInbox': 'Remove {inbox}',
 
@@ -69,9 +76,12 @@ export const en = {
     'conversations.actions.openInNewTab': 'Open in separate tab',
 
     'conversations.window.title': 'WhatsApp 24h Window',
+    'conversations.window.any': 'Any',
     'conversations.window.active': '24h window active',
     'conversations.window.expiring': '24h window expires in less than 4h',
+    'conversations.window.expiringShort': 'Expiring (<4h)',
     'conversations.window.expired': '24h window expired',
+    'conversations.window.expiredShort': '24h Expired',
 
     'conversations.pagination.page': 'Page {current} of {last}',
     'conversations.pagination.previous': 'Previous',

@@ -441,3 +441,59 @@ describe('INT002: updateUserLocale error handling and SSR guard', () => {
         expect(fetchMock).not.toHaveBeenCalled();
     });
 });
+
+describe('UNIT007: filter panel labels, count summaries, and CTA states', () => {
+    const FILTER_KEYS = [
+        'conversations.filters.clearAll',
+        'conversations.filters.apply',
+        'conversations.filters.showThreads',
+        'conversations.filters.showCountThreads',
+        'conversations.filters.matchingCount',
+        'conversations.filters.showingMatchingConversations',
+        'conversations.filters.selectedInboxes',
+        'conversations.window.any',
+        'conversations.window.expiringShort',
+        'conversations.window.expiredShort',
+    ] as const;
+
+    it('defines non-empty matching keys in both es and en dictionaries', () => {
+        for (const key of FILTER_KEYS) {
+            expect(Object.prototype.hasOwnProperty.call(es, key)).toBe(true);
+            expect(Object.prototype.hasOwnProperty.call(en, key)).toBe(true);
+            expect(es[key].length).toBeGreaterThan(0);
+            expect(en[key].length).toBeGreaterThan(0);
+        }
+    });
+
+    it('interpolates dynamic counts for filter summaries and mobile CTA states in es and en', () => {
+        expect(t('en', 'conversations.filters.showCountThreads', { count: '12' })).toBe('Show 12 threads');
+        expect(t('es', 'conversations.filters.showCountThreads', { count: '12' })).toBe('Mostrar 12 hilos');
+
+        expect(t('en', 'conversations.filters.matchingCount', { count: '7' })).toBe('7 matching');
+        expect(t('es', 'conversations.filters.matchingCount', { count: '7' })).toBe('7 coinciden');
+
+        expect(t('en', 'conversations.filters.showingMatchingConversations', { count: '24' })).toBe(
+            'Showing 24 matching conversations',
+        );
+        expect(t('es', 'conversations.filters.showingMatchingConversations', { count: '24' })).toBe(
+            'Mostrando 24 conversaciones que coinciden',
+        );
+
+        expect(t('en', 'conversations.filters.selectedInboxes', { count: '3' })).toBe('3 selected');
+        expect(t('es', 'conversations.filters.selectedInboxes', { count: '3' })).toBe('3 seleccionadas');
+
+        expect(t('en', 'conversations.filters.apply')).toBe('Apply filters');
+        expect(t('es', 'conversations.filters.apply')).toBe('Aplicar filtros');
+        expect(t('en', 'conversations.filters.showThreads')).toBe('Show threads');
+        expect(t('es', 'conversations.filters.showThreads')).toBe('Mostrar hilos');
+        expect(t('en', 'conversations.filters.clearAll')).toBe('Clear all');
+        expect(t('es', 'conversations.filters.clearAll')).toBe('Limpiar todo');
+
+        expect(t('en', 'conversations.window.any')).toBe('Any');
+        expect(t('es', 'conversations.window.any')).toBe('Cualquiera');
+        expect(t('en', 'conversations.window.expiringShort')).toBe('Expiring (<4h)');
+        expect(t('es', 'conversations.window.expiringShort')).toBe('Por vencer (<4h)');
+        expect(t('en', 'conversations.window.expiredShort')).toBe('24h Expired');
+        expect(t('es', 'conversations.window.expiredShort')).toBe('24h expirada');
+    });
+});

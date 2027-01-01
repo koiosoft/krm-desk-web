@@ -3,14 +3,12 @@ import {
     ArrowLeft,
     Check,
     Clock,
-    Filter,
     FlaskConical,
     Inbox as InboxIcon,
     Loader2,
     Lock,
     MessageSquare,
     Plus,
-    RotateCcw,
     Send,
     X,
 } from 'lucide-react';
@@ -23,6 +21,8 @@ import {
     MessageAttachments,
 } from '@/components/conversations/ConversationBadges';
 import { ConversationsToolbar } from '@/components/conversations/ConversationsToolbar';
+import { FiltersSheet } from '@/components/conversations/FiltersSheet';
+import { FiltersSidebar } from '@/components/conversations/FiltersSidebar';
 import { InboxScopeRibbon } from '@/components/conversations/InboxScopeRibbon';
 import { MessageComposer } from '@/components/conversations/MessageComposer';
 import { ThreadList } from '@/components/conversations/ThreadList';
@@ -46,6 +46,7 @@ import {
     getStatusBadgeVariant,
     isInboxSelectableForCreation,
     isWhatsAppWindowExpired,
+    type ConversationFilterInput,
     type SelectableInbox,
 } from '@/lib/conversation-utils';
 import { getRealtimeSocketId, isBrowser, readCsrfHeaders } from '@/lib/realtime';
@@ -80,7 +81,6 @@ const SELECT_CLASS_NAME =
 const TEXTAREA_CLASS_NAME =
     'min-h-20 w-full min-w-0 resize-y rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs transition-[color,box-shadow] outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:aria-invalid:ring-destructive/40';
 
-const CUSTOM_AGENT_FILTER_SENTINEL = '__custom__';
 const MANUAL_INBOX_SENTINEL = '__manual__';
 const MANUAL_CONTACT_SENTINEL = '__manual__';
 
@@ -127,6 +127,7 @@ export default function ConversationsIndex({
     filters,
     filtered_total: filteredTotal,
     tab_counts: tabCounts,
+    status_counts: statusCounts,
     status: flashStatus,
     inboxes: inboxesProp,
     agents: agentsProp,
@@ -143,6 +144,7 @@ export default function ConversationsIndex({
         hasActiveFilters,
         applyFilters: applyConversationFilters,
         clearFilters: clearConversationFilters,
+        clearPanelFilters,
         buildHref,
         buildPageHref,
     } = useConversationFilters({
@@ -169,12 +171,23 @@ export default function ConversationsIndex({
         initialAvailability: membership?.availability ?? 'offline',
     });
 
-    // Local draft state for the existing filter form controls.
-    const [isLegacyFiltersOpen, setIsLegacyFiltersOpen] = useState(true);
-    const [filterCategory, setFilterCategory] = useState(normalizedFilters.category ?? '');
-    const [filterStatus, setFilterStatus] = useState<ConversationStatus | ''>(normalizedFilters.status ?? '');
-    const [filterAgentUuid, setFilterAgentUuid] = useState(normalizedFilters.assigned_agent_uuid ?? '');
-    const [isCustomAgentFilter, setIsCustomAgentFilter] = useState(false);
+    const [isFiltersOpen, setIsFiltersOpen] = useState(false);
+    const [isDesktop, setIsDesktop] = useState(false);
+
+    useEffect(() => {
+        if (!isBrowser() || typeof window.matchMedia !== 'function') {
+            return;
+        }
+        const mediaQuery = window.matchMedia('(min-width: 768px)');
+        setIsDesktop(mediaQuery.matches);
+        const handleChange = (event: MediaQueryListEvent) => {
+            setIsDesktop(event.matches);
+        };
+        mediaQuery.addEventListener('change', handleChange);
+        return () => {
+            mediaQuery.removeEventListener('change', handleChange);
+        };
+    }, []);
 
     // Manual conversation creation state.
     const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -200,12 +213,6 @@ export default function ConversationsIndex({
         setSimulateError(null);
         setSimulateNotice(null);
     }, [selectedConversationProp]);
-
-    useEffect(() => {
-        setFilterCategory(normalizedFilters.category ?? '');
-        setFilterStatus(normalizedFilters.status ?? '');
-        setFilterAgentUuid(normalizedFilters.assigned_agent_uuid ?? '');
-    }, [normalizedFilters.category, normalizedFilters.status, normalizedFilters.assigned_agent_uuid]);
 
     // Build derived catalogs from optional server props plus loaded conversations.
     const knownAgents = useMemo(() => {
@@ -286,22 +293,15 @@ export default function ConversationsIndex({
         return Array.from(categories).sort((a, b) => a.localeCompare(b));
     }, [inboxesProp, liveConversations, liveSelectedConversation, normalizedFilters.category]);
 
-    function applyFilters(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        applyConversationFilters({
-            ...normalizedFilters,
-            category: filterCategory,
-            status: filterStatus,
-            assigned_agent_uuid: filterAgentUuid || null,
-        });
+    function clearFilters() {
+        clearConversationFilters();
     }
 
-    function clearFilters() {
-        setFilterCategory('');
-        setFilterStatus('');
-        setFilterAgentUuid('');
-        setIsCustomAgentFilter(false);
-        clearConversationFilters();
+    function handleApplyPanelFilters(next: ConversationFilterInput) {
+        applyConversationFilters({
+            ...next,
+            assigned_agent_uuid: next.assigned_agent_uuid ?? null,
+        });
     }
 
     function handleToggleInbox(inboxUuid: string) {
@@ -510,12 +510,6 @@ export default function ConversationsIndex({
     const createAgentError = readErrorFromRecord(createErrors, 'assigned_agent_uuid');
     const subjectError = readErrorFromRecord(createErrors, 'subject');
 
-    const agentSelectValue = isCustomAgentFilter
-        ? CUSTOM_AGENT_FILTER_SENTINEL
-        : filterAgentUuid && !knownAgents.some((agent) => agent.uuid === filterAgentUuid)
-          ? CUSTOM_AGENT_FILTER_SENTINEL
-          : filterAgentUuid;
-
     const activeFilterCount =
         Number(Boolean(normalizedFilters.channels?.length)) +
         Number(normalizedFilters.status !== '') +
@@ -567,7 +561,7 @@ export default function ConversationsIndex({
                     locale={resolvedLocale}
                     onTabChange={handleTabChange}
                     onSearchChange={handleSearchChange}
-                    onToggleFilters={() => setIsLegacyFiltersOpen((prev) => !prev)}
+                    onToggleFilters={() => setIsFiltersOpen((prev) => !prev)}
                     onClearFilters={clearFilters}
                     className="shrink-0"
                 />
@@ -581,10 +575,42 @@ export default function ConversationsIndex({
                     </div>
                 ) : null}
 
-                <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-12">
+                <div className="flex min-h-0 flex-1 overflow-hidden">
+                    {isDesktop ? (
+                        <FiltersSidebar
+                            open={isFiltersOpen}
+                            onClose={() => setIsFiltersOpen(false)}
+                            onApply={handleApplyPanelFilters}
+                            appliedFilters={normalizedFilters}
+                            inboxes={availableInboxesForCreation}
+                            agents={knownAgents}
+                            locale={resolvedLocale}
+                            onClearPanelFilters={clearPanelFilters}
+                            statusCounts={statusCounts}
+                            matchingCount={filteredTotal}
+                            ribbonVisibleCount={3}
+                            categories={discoveredCategories}
+                        />
+                    ) : (
+                        <FiltersSheet
+                            open={isFiltersOpen}
+                            onOpenChange={setIsFiltersOpen}
+                            onConfirm={handleApplyPanelFilters}
+                            appliedFilters={normalizedFilters}
+                            inboxes={availableInboxesForCreation}
+                            agents={knownAgents}
+                            locale={resolvedLocale}
+                            onClearPanelFilters={clearPanelFilters}
+                            statusCounts={statusCounts}
+                            matchingCount={filteredTotal}
+                            ribbonVisibleCount={1}
+                            categories={discoveredCategories}
+                        />
+                    )}
+
                     <div
                         className={cn(
-                            'min-h-0 flex-col overflow-hidden border-r border-border bg-surface lg:col-span-5 xl:col-span-4',
+                            'min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-border bg-surface',
                             hasSelectedConversation ? 'hidden lg:flex' : 'flex',
                         )}
                     >
@@ -604,7 +630,7 @@ export default function ConversationsIndex({
 
                     <div
                         className={cn(
-                            'min-h-0 flex-col gap-4 overflow-y-auto bg-background p-4 [contain:paint] lg:col-span-7 xl:col-span-8',
+                            'min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto bg-background p-4 [contain:paint]',
                             hasSelectedConversation ? 'flex' : 'hidden lg:flex',
                         )}
                     >
@@ -635,129 +661,6 @@ export default function ConversationsIndex({
                                 )}
                             </Button>
                         </div>
-
-                        {isLegacyFiltersOpen ? (
-                            <aside aria-label="Advanced filters">
-                                <Card className="py-4">
-                                    <CardHeader className="border-b border-border pb-3">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <CardTitle className="flex items-center gap-2 text-sm">
-                                                <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                                                <span>Filters</span>
-                                            </CardTitle>
-                                            {hasActiveFilters ? (
-                                                <Button
-                                                    type="button"
-                                                    variant="ghost"
-                                                    size="xs"
-                                                    onClick={clearFilters}
-                                                    className="gap-1 text-muted-foreground"
-                                                >
-                                                    <RotateCcw className="size-3" aria-hidden="true" />
-                                                    <span>Reset</span>
-                                                </Button>
-                                            ) : null}
-                                        </div>
-                                    </CardHeader>
-
-                                    <CardContent>
-                                        <form onSubmit={applyFilters} className="flex flex-col gap-3">
-                                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                                                <div className="flex flex-col gap-1">
-                                                    <Label htmlFor="filter-category" className="text-xs">
-                                                        Category
-                                                    </Label>
-                                                    <Input
-                                                        id="filter-category"
-                                                        name="category"
-                                                        list="conversation-filter-categories"
-                                                        value={filterCategory}
-                                                        onChange={(e) => setFilterCategory(e.target.value)}
-                                                        placeholder="All categories"
-                                                        className="h-8 text-xs"
-                                                    />
-                                                    <datalist id="conversation-filter-categories">
-                                                        {discoveredCategories.map((category) => (
-                                                            <option key={category} value={category} />
-                                                        ))}
-                                                    </datalist>
-                                                </div>
-
-                                                <div className="flex flex-col gap-1">
-                                                    <Label htmlFor="filter-status" className="text-xs">
-                                                        Status
-                                                    </Label>
-                                                    <select
-                                                        id="filter-status"
-                                                        name="status"
-                                                        value={filterStatus}
-                                                        onChange={(e) =>
-                                                            setFilterStatus(e.target.value as ConversationStatus | '')
-                                                        }
-                                                        className={cn(SELECT_CLASS_NAME, 'h-8 text-xs')}
-                                                    >
-                                                        <option value="">All statuses</option>
-                                                        {CONVERSATION_STATUSES.map((statusOption) => (
-                                                            <option key={statusOption} value={statusOption}>
-                                                                {STATUS_LABELS[statusOption]}
-                                                            </option>
-                                                        ))}
-                                                    </select>
-                                                </div>
-                                            </div>
-
-                                            <div className="flex flex-col gap-1">
-                                                <Label htmlFor="filter-assigned-agent" className="text-xs">
-                                                    Assigned agent (optional)
-                                                </Label>
-                                                <select
-                                                    id="filter-assigned-agent"
-                                                    value={agentSelectValue}
-                                                    onChange={(e) => {
-                                                        const nextValue = e.target.value;
-                                                        if (nextValue === CUSTOM_AGENT_FILTER_SENTINEL) {
-                                                            setIsCustomAgentFilter(true);
-                                                            return;
-                                                        }
-                                                        setIsCustomAgentFilter(false);
-                                                        setFilterAgentUuid(nextValue);
-                                                    }}
-                                                    className={cn(SELECT_CLASS_NAME, 'h-8 text-xs')}
-                                                >
-                                                    <option value="">All agents</option>
-                                                    {knownAgents.map((agent) => (
-                                                        <option key={agent.uuid} value={agent.uuid}>
-                                                            {agent.display_name} ({agent.kind})
-                                                        </option>
-                                                    ))}
-                                                    <option value={CUSTOM_AGENT_FILTER_SENTINEL}>
-                                                        Filter by agent UUID...
-                                                    </option>
-                                                </select>
-
-                                                {agentSelectValue === CUSTOM_AGENT_FILTER_SENTINEL ? (
-                                                    <Input
-                                                        id="filter-assigned-agent-uuid"
-                                                        name="assigned_agent_uuid"
-                                                        aria-label="Assigned agent UUID"
-                                                        value={filterAgentUuid}
-                                                        onChange={(e) => setFilterAgentUuid(e.target.value)}
-                                                        placeholder="Enter agent UUID"
-                                                        className="mt-1.5 h-8 font-mono text-xs"
-                                                    />
-                                                ) : null}
-                                            </div>
-
-                                            <div className="flex items-center justify-end gap-2">
-                                                <Button type="submit" size="xs" variant="secondary">
-                                                    Apply filters
-                                                </Button>
-                                            </div>
-                                        </form>
-                                    </CardContent>
-                                </Card>
-                            </aside>
-                        ) : null}
 
                         {isCreateOpen ? (
                             <Card aria-label="Create manual test conversation">

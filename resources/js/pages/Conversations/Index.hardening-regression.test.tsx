@@ -582,8 +582,10 @@ describe('Conversations/Index hardening regression (UIT002)', () => {
             expect.objectContaining({ preserveState: true, preserveScroll: true }),
         );
 
-        // Filter form submission flow.
-        fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'open' } });
+        // Filter form submission flow (open initially closed filters panel first).
+        fireEvent.click(screen.getByRole('button', { name: /^(Open filters|Filters, \d+ active)$/ }));
+        const statusSection = screen.getByRole('region', { name: 'Status' });
+        fireEvent.click(within(statusSection).getByRole('button', { name: 'Open' }));
         fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }));
         expect(mockRouterGet).toHaveBeenCalledWith(
             `/conversations/${CONVERSATION_UNASSIGNED_AFTER_DELETION.uuid}`,
@@ -758,6 +760,7 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
 
         const activeFilterButton = screen.getByRole('button', { name: 'Filters, 3 active' });
         expect(activeFilterButton.textContent?.trim()).toBe('Filters3');
+        fireEvent.click(activeFilterButton);
         expect(screen.getByLabelText('Status')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Apply filters' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'New conversation' })).toBeTruthy();

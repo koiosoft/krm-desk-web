@@ -55,6 +55,13 @@ export const es = {
     'conversations.filters.inboxPlaceholder': 'Filtrar bandejas...',
     'conversations.filters.searchAndFilters': 'Búsqueda y filtros',
     'conversations.filters.clear': 'Limpiar filtros',
+    'conversations.filters.clearAll': 'Limpiar todo',
+    'conversations.filters.apply': 'Aplicar filtros',
+    'conversations.filters.showThreads': 'Mostrar hilos',
+    'conversations.filters.showCountThreads': 'Mostrar {count} hilos',
+    'conversations.filters.matchingCount': '{count} coinciden',
+    'conversations.filters.showingMatchingConversations': 'Mostrando {count} conversaciones que coinciden',
+    'conversations.filters.selectedInboxes': '{count} seleccionadas',
     'conversations.filters.clearSearch': 'Limpiar búsqueda',
     'conversations.filters.removeInbox': 'Quitar {inbox}',
 
@@ -67,9 +74,12 @@ export const es = {
     'conversations.actions.openInNewTab': 'Abrir en una pestaña separada',
 
     'conversations.window.title': 'Ventana de 24h de WhatsApp',
+    'conversations.window.any': 'Cualquiera',
     'conversations.window.active': 'Ventana de 24h activa',
     'conversations.window.expiring': 'La ventana de 24h vence en menos de 4h',
+    'conversations.window.expiringShort': 'Por vencer (<4h)',
     'conversations.window.expired': 'La ventana de 24h expiró',
+    'conversations.window.expiredShort': '24h expirada',
 
     'conversations.pagination.page': 'Página {current} de {last}',
     'conversations.pagination.previous': 'Anterior',

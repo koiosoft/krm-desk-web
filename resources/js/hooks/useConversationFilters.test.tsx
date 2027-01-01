@@ -129,4 +129,52 @@ describe('useConversationFilters (UNIT006)', () => {
         ).toBe('/conversations?status=abandoned&channels=whatsapp');
         expect(visit).not.toHaveBeenCalled();
     });
+
+    it('clearPanelFilters removes all seven panel fields, preserves tab and q, normalizes canonically, and navigates once', () => {
+        const visit = vi.fn();
+        const initialFilters: ConversationFilters = {
+            category: '  sales  ',
+            status: 'open',
+            assigned_agent_uuid: '  agent-1  ',
+            inbox_uuids: ['in-1', 'in-2'],
+            channels: ['whatsapp', 'email'],
+            ai_state: 'ai_active',
+            window: 'expiring',
+            tab: 'mine',
+            q: '  urgent refund  ',
+        };
+        const { result } = renderHook(() =>
+            useConversationFilters({
+                filters: initialFilters,
+                selectedConversationUuid: 'conv/42',
+                visit,
+            }),
+        );
+
+        act(() => {
+            result.current.clearPanelFilters();
+        });
+
+        expect(result.current.normalizedFilters).toEqual({
+            category: '',
+            status: '',
+            assigned_agent_uuid: null,
+            tab: 'mine',
+            q: 'urgent refund',
+        });
+        expect(result.current.hasActiveFilters).toBe(true);
+        expect(visit).toHaveBeenCalledTimes(1);
+        expect(visit).toHaveBeenLastCalledWith(
+            '/conversations/conv%2F42',
+            {
+                tab: 'mine',
+                q: 'urgent refund',
+            },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+            },
+        );
+    });
 });
