@@ -78,7 +78,7 @@ vi.mock('@inertiajs/react', async () => {
                 reset: vi.fn(),
             };
         },
-        usePage: () => ({ props: {}, url: '/conversations' }),
+        usePage: () => ({ props: { locale: 'en' }, url: '/conversations' }),
     };
 });
 
@@ -467,6 +467,7 @@ function makeAdditiveProps(
         auth: { user: { name: 'Hardening Agent', email: 'hardening@example.test' } },
         active_tenant: TENANT,
         tenants: [TENANT],
+        locale: 'en',
         membership: { role: 'admin', availability: 'online', last_active_at: null },
         status: null,
         conversations: paginateAdditive(items),
@@ -498,6 +499,7 @@ function makeProps(selected: ConversationDetail | null): IndexProps {
         auth: { user: { name: 'Hardening Agent', email: 'hardening@example.test' } },
         active_tenant: TENANT,
         tenants: [TENANT],
+        locale: 'en',
         membership: { role: 'admin', availability: 'online', last_active_at: null },
         status: null,
         conversations: paginate([CONVERSATION_UNASSIGNED_AFTER_DELETION, CONVERSATION_ASSIGNED_HUMAN]),
@@ -717,6 +719,48 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
         rerender(<ConversationsIndex {...makeProps(null)} />);
         expect(screen.getByText('Select a conversation')).toBeTruthy();
 
+        expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+
+    it('counts active advanced filters excluding tab, q, inbox_uuids and ignoring whitespace-only values (UNIT008 + INT004)', () => {
+        const props = makeProps(DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM);
+        const { rerender } = render(
+            <ConversationsIndex
+                {...props}
+                filters={{
+                    category: '   ',
+                    status: '',
+                    assigned_agent_uuid: '  ',
+                    tab: 'mine',
+                    q: 'refund',
+                    inbox_uuids: [WHATSAPP_INBOX.uuid],
+                }}
+            />,
+        );
+
+        const filterButton = screen.getByRole('button', { name: 'Open filters' });
+        expect(filterButton.getAttribute('aria-label')).toBe('Open filters');
+        expect(filterButton.textContent?.trim()).toBe('Filters');
+
+        rerender(
+            <ConversationsIndex
+                {...props}
+                filters={{
+                    category: 'billing',
+                    status: 'open',
+                    assigned_agent_uuid: 'agent-123',
+                    tab: 'mine',
+                    q: 'refund',
+                    inbox_uuids: [WHATSAPP_INBOX.uuid],
+                }}
+            />,
+        );
+
+        const activeFilterButton = screen.getByRole('button', { name: 'Filters, 3 active' });
+        expect(activeFilterButton.textContent?.trim()).toBe('Filters3');
+        expect(screen.getByLabelText('Status')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Apply filters' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'New conversation' })).toBeTruthy();
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });
 });

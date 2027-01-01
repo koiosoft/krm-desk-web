@@ -1,7 +1,11 @@
 import { router } from '@inertiajs/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { buildConversationHref, buildFilterQueryParams } from '@/lib/conversation-utils';
+import {
+    buildConversationHref,
+    buildFilterQueryParams,
+    buildPageHref as buildConversationPageHref,
+} from '@/lib/conversation-utils';
 import type { ConversationFilters } from '@/types';
 
 export interface UseConversationFiltersOptions {
@@ -20,6 +24,7 @@ export interface UseConversationFiltersResult {
     applyFilters: (next: ConversationFilters) => void;
     clearFilters: () => void;
     buildHref: (conversationUuid: string | null, overrideFilters?: ConversationFilters) => string;
+    buildPageHref: (page: number) => string;
 }
 
 const DEFAULT_VISIT_OPTIONS = {
@@ -135,11 +140,17 @@ export function useConversationFilters({
         [normalizedFilters],
     );
 
+    const buildPageHref = useCallback(
+        (page: number) => buildConversationPageHref(page, normalizedFilters),
+        [normalizedFilters],
+    );
+
     return {
         normalizedFilters,
         hasActiveFilters,
         applyFilters,
         clearFilters,
         buildHref,
+        buildPageHref,
     };
 }

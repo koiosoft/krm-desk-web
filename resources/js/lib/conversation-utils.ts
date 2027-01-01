@@ -61,6 +61,18 @@ export const CHANNEL_ICONS: Record<InboxChannel, LucideIcon> = {
     mercadolibre: ShoppingBag,
 };
 
+export const CHANNEL_COLOR_CLASSES: Record<InboxChannel, string> = {
+    whatsapp: 'text-channel-whatsapp',
+    meta: 'text-channel-instagram',
+    mercadolibre: 'text-channel-mercadolibre',
+    livechat: 'text-channel-livechat',
+    email: 'text-channel-email',
+};
+
+export type WhatsAppWindowState = 'none' | 'active' | 'expiring' | 'expired';
+
+export const WHATSAPP_WINDOW_EXPIRING_THRESHOLD_MS = 4 * 60 * 60 * 1000;
+
 export const STATUS_LABELS: Record<ConversationStatus, string> = {
     open: 'Open',
     resolved: 'Resolved',
@@ -158,6 +170,12 @@ export function buildConversationHref(conversationUuid: string | null, filters: 
     return queryString.length > 0 ? `${basePath}?${queryString}` : basePath;
 }
 
+export function buildPageHref(page: number, filters: ConversationFilterInput): string {
+    const search = new URLSearchParams(buildFilterQueryParams(filters));
+    search.set('page', String(page));
+    return `/conversations?${search.toString()}`;
+}
+
 export function compareIsoTimestampsAsc(left: string, right: string): number {
     const leftMs = Date.parse(left);
     const rightMs = Date.parse(right);
@@ -219,21 +237,36 @@ export function buildAttachmentUrl(attachmentUuid: string): string {
     return `/attachments/${encodeURIComponent(attachmentUuid)}`;
 }
 
-export function isWhatsAppWindowExpired(conversation: Conversation | null, nowMs: number): boolean {
-    if (!conversation || conversation.inbox.channel !== 'whatsapp') {
-        return false;
+export function getWhatsAppWindowState(
+    conversation: { inbox: { channel: string }; messaging_window_expires_at?: string | null },
+    nowMs: number,
+): WhatsAppWindowState {
+    if (conversation.inbox.channel !== 'whatsapp') {
+        return 'none';
     }
 
     if (!conversation.messaging_window_expires_at) {
-        return true;
+        return 'expired';
     }
 
     const expiresMs = Date.parse(conversation.messaging_window_expires_at);
-    if (Number.isNaN(expiresMs)) {
-        return true;
+    if (Number.isNaN(expiresMs) || expiresMs <= nowMs) {
+        return 'expired';
     }
 
-    return expiresMs <= nowMs;
+    if (expiresMs - nowMs < WHATSAPP_WINDOW_EXPIRING_THRESHOLD_MS) {
+        return 'expiring';
+    }
+
+    return 'active';
+}
+
+export function isWhatsAppWindowExpired(conversation: Conversation | null, nowMs: number): boolean {
+    if (!conversation) {
+        return false;
+    }
+
+    return getWhatsAppWindowState(conversation, nowMs) === 'expired';
 }
 
 export function upsertAttachmentOnMessage(

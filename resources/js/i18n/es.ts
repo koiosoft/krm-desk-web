@@ -54,6 +54,8 @@ export const es = {
     'conversations.filters.searchPlaceholder': 'Buscar contacto o mensaje...',
     'conversations.filters.inboxPlaceholder': 'Filtrar bandejas...',
     'conversations.filters.searchAndFilters': 'Búsqueda y filtros',
+    'conversations.filters.clear': 'Limpiar filtros',
+    'conversations.filters.clearSearch': 'Limpiar búsqueda',
     'conversations.filters.removeInbox': 'Quitar {inbox}',
 
     'conversations.actions.resolve': 'Resolver',
@@ -65,8 +67,19 @@ export const es = {
     'conversations.actions.openInNewTab': 'Abrir en una pestaña separada',
 
     'conversations.window.title': 'Ventana de 24h de WhatsApp',
+    'conversations.window.active': 'Ventana de 24h activa',
     'conversations.window.expiring': 'La ventana de 24h vence en menos de 4h',
     'conversations.window.expired': 'La ventana de 24h expiró',
+
+    'conversations.pagination.page': 'Página {current} de {last}',
+    'conversations.pagination.previous': 'Anterior',
+    'conversations.pagination.next': 'Siguiente',
+
+    'conversations.empty.title': 'Ninguna conversación coincide con los filtros actuales',
+    'conversations.empty.description': 'Ajusta la búsqueda o los filtros para ver más conversaciones.',
+
+    'conversations.row.unassigned': 'Sin asignar',
+    'conversations.row.unread': '{count} sin leer',
 
     'conversations.composer.reply': 'Responder',
     'conversations.composer.internalNote': 'Nota interna',
@@ -82,6 +95,9 @@ export const es = {
     'conversations.info.closePanel': 'Cerrar panel de conversación',
 
     'conversations.reconnect.banner': 'Se perdió la conexión en tiempo real. Reconectando...',
+    'conversations.reconnect.disconnected': 'Desconectado del servidor en tiempo real.',
+    'conversations.reconnect.reconnecting': 'Reconectando en tiempo real...',
+    'conversations.reconnect.failed': 'No se pudo restablecer la conexión en tiempo real.',
     'conversations.reconnect.retry': 'Reintentar ahora',
     'conversations.reconnect.offline': 'Sin conexión',
 

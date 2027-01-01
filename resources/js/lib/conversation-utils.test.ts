@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    CHANNEL_COLOR_CLASSES,
     CHANNEL_ICONS,
     CHANNEL_LABELS,
     DELIVERY_STATUS_LABELS,
     STATUS_LABELS,
     TYPING_EXPIRY_MS,
+    WHATSAPP_WINDOW_EXPIRING_THRESHOLD_MS,
     buildAttachmentUrl,
     buildConversationHref,
     buildFilterQueryParams,
+    buildPageHref,
     compareIsoTimestampsAsc,
     conversationLiveReducer,
     extractSimulateErrorMessage,
@@ -17,6 +20,7 @@ import {
     getAvailabilityDotClass,
     getConnectionDotClass,
     getStatusBadgeVariant,
+    getWhatsAppWindowState,
     initialConversationLiveState,
     isInboxSelectableForCreation,
     isWhatsAppWindowExpired,
@@ -152,6 +156,13 @@ describe('conversation-utils helpers (UNIT001)', () => {
             mercadolibre: 'Mercado Libre',
         });
         expect(Object.keys(CHANNEL_ICONS)).toEqual(['email', 'livechat', 'whatsapp', 'meta', 'mercadolibre']);
+        expect(CHANNEL_COLOR_CLASSES).toEqual({
+            whatsapp: 'text-channel-whatsapp',
+            meta: 'text-channel-instagram',
+            mercadolibre: 'text-channel-mercadolibre',
+            livechat: 'text-channel-livechat',
+            email: 'text-channel-email',
+        });
         expect(STATUS_LABELS).toEqual({
             open: 'Open',
             resolved: 'Resolved',
@@ -332,6 +343,48 @@ describe('conversation-utils helpers (UNIT001)', () => {
             ),
         ).toBe(false);
     });
+
+    it('classifies WhatsApp window states in getWhatsAppWindowState', () => {
+        const nowMs = Date.parse('2026-12-31T12:00:00.000Z');
+        expect(
+            getWhatsAppWindowState(
+                { inbox: { channel: 'email' }, messaging_window_expires_at: '2026-12-31T12:30:00.000Z' },
+                nowMs,
+            ),
+        ).toBe('none');
+        expect(
+            getWhatsAppWindowState({ inbox: { channel: 'whatsapp' }, messaging_window_expires_at: null }, nowMs),
+        ).toBe('expired');
+        expect(
+            getWhatsAppWindowState({ inbox: { channel: 'whatsapp' }, messaging_window_expires_at: 'invalid' }, nowMs),
+        ).toBe('expired');
+        expect(
+            getWhatsAppWindowState(
+                { inbox: { channel: 'whatsapp' }, messaging_window_expires_at: '2026-12-31T12:00:00.000Z' },
+                nowMs,
+            ),
+        ).toBe('expired');
+        expect(
+            getWhatsAppWindowState(
+                {
+                    inbox: { channel: 'whatsapp' },
+                    messaging_window_expires_at: new Date(
+                        nowMs + WHATSAPP_WINDOW_EXPIRING_THRESHOLD_MS - 1,
+                    ).toISOString(),
+                },
+                nowMs,
+            ),
+        ).toBe('expiring');
+        expect(
+            getWhatsAppWindowState(
+                {
+                    inbox: { channel: 'whatsapp' },
+                    messaging_window_expires_at: new Date(nowMs + WHATSAPP_WINDOW_EXPIRING_THRESHOLD_MS).toISOString(),
+                },
+                nowMs,
+            ),
+        ).toBe('active');
+    });
 });
 
 describe('query and URL builders (UNIT002)', () => {
@@ -388,6 +441,19 @@ describe('query and URL builders (UNIT002)', () => {
         expect(buildConversationHref('conv/1', populatedInput)).toBe(
             '/conversations/conv%2F1?category=billing&status=resolved&assigned_agent_uuid=agent-2&inbox_uuids=in-1%2Cin-2&channels=whatsapp%2Cemail&tab=mine&ai_state=ai_active&window=expiring&q=hello+world',
         );
+    });
+
+    it('composes filter query parameters with page in buildPageHref', () => {
+        expect(buildPageHref(2, { category: '', status: '' })).toBe('/conversations?page=2');
+        expect(
+            buildPageHref(3, {
+                category: 'support',
+                status: 'open',
+                tab: 'mine',
+                inbox_uuids: ['in-1', 'in-2'],
+                q: ' refund ',
+            }),
+        ).toBe('/conversations?category=support&status=open&inbox_uuids=in-1%2Cin-2&tab=mine&q=refund&page=3');
     });
 });
 

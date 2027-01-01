@@ -10,10 +10,8 @@ import {
     Lock,
     MessageSquare,
     Plus,
-    Radio,
     RotateCcw,
     Send,
-    UserCheck,
     X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
@@ -24,7 +22,10 @@ import {
     InboxHistoryBadges,
     MessageAttachments,
 } from '@/components/conversations/ConversationBadges';
+import { ConversationsToolbar } from '@/components/conversations/ConversationsToolbar';
+import { InboxScopeRibbon } from '@/components/conversations/InboxScopeRibbon';
 import { MessageComposer } from '@/components/conversations/MessageComposer';
+import { ThreadList } from '@/components/conversations/ThreadList';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useConversationFilters } from '@/hooks/useConversationFilters';
 import { useConversationsRealtime } from '@/hooks/useConversationsRealtime';
+import { resolveLocale } from '@/i18n';
 import AppLayout from '@/layouts/AppLayout';
 import { getTenantInitials } from '@/lib/brand';
 import {
@@ -41,8 +43,6 @@ import {
     STATUS_LABELS,
     extractSimulateErrorMessage,
     formatUtcTimestamp,
-    getAvailabilityDotClass,
-    getConnectionDotClass,
     getStatusBadgeVariant,
     isInboxSelectableForCreation,
     isWhatsAppWindowExpired,
@@ -55,6 +55,7 @@ import {
     type Agent,
     type Contact,
     type ConversationStatus,
+    type ConversationTab,
     type ConversationsPageProps,
 } from '@/types';
 
@@ -120,9 +121,12 @@ async function parseJsonSafe(response: Response): Promise<unknown> {
 export default function ConversationsIndex({
     active_tenant: activeTenant,
     membership,
+    locale: localeProp,
     conversations,
     selected_conversation: selectedConversationProp,
     filters,
+    filtered_total: filteredTotal,
+    tab_counts: tabCounts,
     status: flashStatus,
     inboxes: inboxesProp,
     agents: agentsProp,
@@ -132,6 +136,7 @@ export default function ConversationsIndex({
     const activeTenantUuid = activeTenant?.uuid ?? null;
     const selectedConversationUuid = selectedConversationProp?.uuid ?? null;
     const canSimulateInbound = canSimulateInboundProp === true;
+    const resolvedLocale = resolveLocale(localeProp);
 
     const {
         normalizedFilters,
@@ -139,6 +144,7 @@ export default function ConversationsIndex({
         applyFilters: applyConversationFilters,
         clearFilters: clearConversationFilters,
         buildHref,
+        buildPageHref,
     } = useConversationFilters({
         filters,
         selectedConversationUuid,
@@ -150,6 +156,7 @@ export default function ConversationsIndex({
         typingIndicators,
         connectionStatus,
         liveAvailability,
+        setAvailability,
         nowMs,
         handleComposerMessageCreated,
     } = useConversationsRealtime({
@@ -163,6 +170,7 @@ export default function ConversationsIndex({
     });
 
     // Local draft state for the existing filter form controls.
+    const [isLegacyFiltersOpen, setIsLegacyFiltersOpen] = useState(true);
     const [filterCategory, setFilterCategory] = useState(normalizedFilters.category ?? '');
     const [filterStatus, setFilterStatus] = useState<ConversationStatus | ''>(normalizedFilters.status ?? '');
     const [filterAgentUuid, setFilterAgentUuid] = useState(normalizedFilters.assigned_agent_uuid ?? '');
@@ -294,6 +302,39 @@ export default function ConversationsIndex({
         setFilterAgentUuid('');
         setIsCustomAgentFilter(false);
         clearConversationFilters();
+    }
+
+    function handleToggleInbox(inboxUuid: string) {
+        const current = normalizedFilters.inbox_uuids ?? [];
+        const next = current.includes(inboxUuid)
+            ? current.filter((uuid) => uuid !== inboxUuid)
+            : [...current, inboxUuid];
+        applyConversationFilters({
+            ...normalizedFilters,
+            inbox_uuids: next.length > 0 ? next : undefined,
+        });
+    }
+
+    function handleClearInboxes() {
+        applyConversationFilters({
+            ...normalizedFilters,
+            inbox_uuids: undefined,
+        });
+    }
+
+    function handleTabChange(tab: ConversationTab) {
+        applyConversationFilters({
+            ...normalizedFilters,
+            tab,
+        });
+    }
+
+    function handleSearchChange(q: string) {
+        const trimmed = q.trim();
+        applyConversationFilters({
+            ...normalizedFilters,
+            q: trimmed.length > 0 ? trimmed : undefined,
+        });
     }
 
     function openCreatePanel() {
@@ -475,13 +516,20 @@ export default function ConversationsIndex({
           ? CUSTOM_AGENT_FILTER_SENTINEL
           : filterAgentUuid;
 
+    const activeFilterCount =
+        Number(Boolean(normalizedFilters.channels?.length)) +
+        Number(normalizedFilters.status !== '') +
+        Number(normalizedFilters.category.trim() !== '') +
+        Number((normalizedFilters.assigned_agent_uuid ?? '').trim() !== '') +
+        Number(Boolean(normalizedFilters.ai_state)) +
+        Number(Boolean(normalizedFilters.window));
+
     const pageTitle = liveSelectedConversation
         ? `${liveSelectedConversation.contact.name} · Conversations`
         : activeTenant
           ? `Conversations · ${activeTenant.name}`
           : 'Conversations';
 
-    const tenantName = activeTenant?.name ?? 'Active workspace';
     const SelectedChannelIcon = liveSelectedConversation
         ? (CHANNEL_ICONS[liveSelectedConversation.inbox.channel] ?? InboxIcon)
         : InboxIcon;
@@ -492,972 +540,897 @@ export default function ConversationsIndex({
         : 'WhatsApp 24-hour messaging window has expired. Outbound replies are blocked; internal notes remain available.';
 
     return (
-        <AppLayout title={pageTitle}>
-            <div className="flex flex-col gap-5">
-                <section className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-                    <div className="flex flex-col gap-1">
-                        <p className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Inbox</p>
-                        <h1 className="text-2xl font-semibold tracking-tight text-foreground">Conversations</h1>
-                        <p className="text-sm text-muted-foreground">
-                            Monitor and reply to customer threads in{' '}
-                            <span className="font-medium text-foreground">{tenantName}</span>.
-                        </p>
-                    </div>
+        <AppLayout
+            title={pageTitle}
+            fullHeight
+            availability={liveAvailability}
+            connectionStatus={connectionStatus}
+            onAvailabilityChange={setAvailability}
+        >
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <InboxScopeRibbon
+                    inboxes={inboxesProp ?? []}
+                    selectedInboxUuids={normalizedFilters.inbox_uuids ?? []}
+                    filteredTotal={filteredTotal ?? conversations.total}
+                    locale={resolvedLocale}
+                    onToggleInbox={handleToggleInbox}
+                    onClearInboxes={handleClearInboxes}
+                    className="shrink-0"
+                />
 
-                    <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="outline" className="gap-1.5" data-connection-status={connectionStatus}>
-                            <span
-                                className={cn('size-2 rounded-full', getConnectionDotClass(connectionStatus))}
-                                aria-hidden="true"
-                            />
-                            <Radio className="size-3 text-muted-foreground" aria-hidden="true" />
-                            <span className="capitalize">{connectionStatus}</span>
-                        </Badge>
-
-                        <Badge
-                            variant="outline"
-                            className="gap-1.5 capitalize"
-                            data-presence-availability={liveAvailability}
-                        >
-                            <span
-                                className={cn('size-2 rounded-full', getAvailabilityDotClass(liveAvailability))}
-                                aria-hidden="true"
-                            />
-                            <span>{liveAvailability}</span>
-                        </Badge>
-
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant={isCreateOpen ? 'outline' : 'default'}
-                            onClick={() => {
-                                if (isCreateOpen) {
-                                    setIsCreateOpen(false);
-                                } else {
-                                    openCreatePanel();
-                                }
-                            }}
-                            className="gap-1.5"
-                        >
-                            {isCreateOpen ? (
-                                <>
-                                    <X className="size-3.5" aria-hidden="true" />
-                                    <span>Close form</span>
-                                </>
-                            ) : (
-                                <>
-                                    <Plus className="size-3.5" aria-hidden="true" />
-                                    <span>New conversation</span>
-                                </>
-                            )}
-                        </Button>
-                    </div>
-                </section>
+                <ConversationsToolbar
+                    activeTab={normalizedFilters.tab ?? 'open'}
+                    tabCounts={tabCounts}
+                    searchQuery={normalizedFilters.q ?? ''}
+                    activeFilterCount={activeFilterCount}
+                    connectionStatus={connectionStatus}
+                    locale={resolvedLocale}
+                    onTabChange={handleTabChange}
+                    onSearchChange={handleSearchChange}
+                    onToggleFilters={() => setIsLegacyFiltersOpen((prev) => !prev)}
+                    onClearFilters={clearFilters}
+                    className="shrink-0"
+                />
 
                 {typeof flashStatus === 'string' && flashStatus.length > 0 ? (
                     <div
                         role="status"
-                        className="rounded-lg border border-border bg-muted px-4 py-3 text-sm text-foreground"
+                        className="shrink-0 border-b border-border bg-muted px-4 py-2 text-sm text-foreground"
                     >
                         {flashStatus}
                     </div>
                 ) : null}
 
-                {isCreateOpen ? (
-                    <Card aria-label="Create manual test conversation">
-                        <CardHeader className="border-b border-border">
-                            <div className="flex items-start justify-between gap-4">
-                                <div className="flex flex-col gap-1">
-                                    <CardTitle className="text-base">New manual test conversation</CardTitle>
-                                    <CardDescription>
-                                        Create an open conversation on an active inbox and resolve or create the contact
-                                        by email or phone.
-                                    </CardDescription>
-                                </div>
-                                <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label="Close new conversation form"
-                                    onClick={() => setIsCreateOpen(false)}
-                                >
-                                    <X className="size-4" aria-hidden="true" />
-                                </Button>
-                            </div>
-                        </CardHeader>
-
-                        <CardContent>
-                            <form onSubmit={handleCreateSubmit} className="flex flex-col gap-4" noValidate>
-                                <div className="grid gap-4 md:grid-cols-2">
-                                    <div className="flex flex-col gap-1.5">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <Label htmlFor="create-inbox-uuid">Active inbox</Label>
-                                            {availableInboxesForCreation.length > 0 ? (
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setIsManualInboxInput((prev) => !prev)}
-                                                    className="text-xs font-medium text-primary hover:underline"
-                                                >
-                                                    {isManualInboxInput ? 'Select from list' : 'Enter UUID manually'}
-                                                </button>
-                                            ) : null}
-                                        </div>
-
-                                        {!isManualInboxInput && availableInboxesForCreation.length > 0 ? (
-                                            <select
-                                                id="create-inbox-uuid"
-                                                name="inbox_uuid"
-                                                value={createForm.data.inbox_uuid}
-                                                onChange={(e) => {
-                                                    if (e.target.value === MANUAL_INBOX_SENTINEL) {
-                                                        setIsManualInboxInput(true);
-                                                        createForm.setData('inbox_uuid', '');
-                                                        return;
-                                                    }
-                                                    createForm.setData('inbox_uuid', e.target.value);
-                                                }}
-                                                aria-invalid={Boolean(inboxUuidError)}
-                                                className={SELECT_CLASS_NAME}
-                                            >
-                                                <option value="">Select an active inbox</option>
-                                                {availableInboxesForCreation.map((inbox) => (
-                                                    <option key={inbox.uuid} value={inbox.uuid}>
-                                                        {inbox.name} ({CHANNEL_LABELS[inbox.channel] ?? inbox.channel} ·{' '}
-                                                        {inbox.category})
-                                                    </option>
-                                                ))}
-                                                <option value={MANUAL_INBOX_SENTINEL}>
-                                                    Enter inbox UUID manually...
-                                                </option>
-                                            </select>
-                                        ) : (
-                                            <div className="flex flex-col gap-1.5">
-                                                <Input
-                                                    id="create-inbox-uuid"
-                                                    name="inbox_uuid"
-                                                    value={createForm.data.inbox_uuid}
-                                                    onChange={(e) => createForm.setData('inbox_uuid', e.target.value)}
-                                                    placeholder="Active inbox UUID"
-                                                    aria-invalid={Boolean(inboxUuidError)}
-                                                />
-                                                {availableInboxesForCreation.length === 0 ? (
-                                                    <p className="text-xs text-muted-foreground">
-                                                        No active non-deleted inboxes were found in loaded threads.{' '}
-                                                        <Link href="/inboxes" className="text-primary hover:underline">
-                                                            Manage inboxes
-                                                        </Link>{' '}
-                                                        or paste an active inbox UUID.
-                                                    </p>
-                                                ) : null}
-                                            </div>
-                                        )}
-
-                                        {inboxUuidError ? (
-                                            <p role="alert" className="text-xs text-destructive">
-                                                {inboxUuidError}
-                                            </p>
-                                        ) : null}
-                                    </div>
-
-                                    <div className="flex flex-col gap-1.5">
-                                        <Label htmlFor="create-subject">Subject (optional)</Label>
-                                        <Input
-                                            id="create-subject"
-                                            name="subject"
-                                            maxLength={255}
-                                            value={createForm.data.subject}
-                                            onChange={(e) => createForm.setData('subject', e.target.value)}
-                                            placeholder="Order #1042 follow-up"
-                                            aria-invalid={Boolean(subjectError)}
-                                        />
-                                        {subjectError ? (
-                                            <p role="alert" className="text-xs text-destructive">
-                                                {subjectError}
-                                            </p>
-                                        ) : null}
-                                    </div>
-                                </div>
-
-                                <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3">
-                                    <div className="flex flex-wrap items-center justify-between gap-2">
-                                        <span className="text-xs font-medium text-foreground">Contact</span>
-                                        <div
-                                            className="flex items-center gap-1.5"
-                                            role="group"
-                                            aria-label="Contact mode"
-                                        >
-                                            <Button
-                                                type="button"
-                                                size="xs"
-                                                variant={createForm.data.contact_mode === 'new' ? 'default' : 'outline'}
-                                                onClick={() => createForm.setData('contact_mode', 'new')}
-                                            >
-                                                New / resolve contact
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="xs"
-                                                variant={
-                                                    createForm.data.contact_mode === 'existing' ? 'default' : 'outline'
-                                                }
-                                                onClick={() => {
-                                                    createForm.setData('contact_mode', 'existing');
-                                                    setIsManualContactInput(knownContacts.length === 0);
-                                                }}
-                                            >
-                                                Existing contact
-                                            </Button>
-                                        </div>
-                                    </div>
-
-                                    {createForm.data.contact_mode === 'new' ? (
-                                        <div className="grid gap-3 sm:grid-cols-3">
-                                            <div className="flex flex-col gap-1.5">
-                                                <Label htmlFor="create-contact-name">Contact name</Label>
-                                                <Input
-                                                    id="create-contact-name"
-                                                    name="contact.name"
-                                                    required
-                                                    maxLength={255}
-                                                    value={createForm.data.contact_name}
-                                                    onChange={(e) => createForm.setData('contact_name', e.target.value)}
-                                                    placeholder="Carla Customer"
-                                                    aria-invalid={Boolean(contactNameError)}
-                                                />
-                                                {contactNameError ? (
-                                                    <p role="alert" className="text-xs text-destructive">
-                                                        {contactNameError}
-                                                    </p>
-                                                ) : null}
-                                            </div>
-
-                                            <div className="flex flex-col gap-1.5">
-                                                <Label htmlFor="create-contact-email">Email (optional)</Label>
-                                                <Input
-                                                    id="create-contact-email"
-                                                    name="contact.email"
-                                                    type="email"
-                                                    maxLength={255}
-                                                    value={createForm.data.contact_email}
-                                                    onChange={(e) =>
-                                                        createForm.setData('contact_email', e.target.value)
-                                                    }
-                                                    placeholder="carla@example.com"
-                                                    aria-invalid={Boolean(contactEmailError)}
-                                                />
-                                                {contactEmailError ? (
-                                                    <p role="alert" className="text-xs text-destructive">
-                                                        {contactEmailError}
-                                                    </p>
-                                                ) : null}
-                                            </div>
-
-                                            <div className="flex flex-col gap-1.5">
-                                                <Label htmlFor="create-contact-phone">Phone (optional)</Label>
-                                                <Input
-                                                    id="create-contact-phone"
-                                                    name="contact.phone"
-                                                    maxLength={50}
-                                                    value={createForm.data.contact_phone}
-                                                    onChange={(e) =>
-                                                        createForm.setData('contact_phone', e.target.value)
-                                                    }
-                                                    placeholder="+5215550001111"
-                                                    aria-invalid={Boolean(contactPhoneError)}
-                                                />
-                                                {contactPhoneError ? (
-                                                    <p role="alert" className="text-xs text-destructive">
-                                                        {contactPhoneError}
-                                                    </p>
-                                                ) : null}
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="flex flex-col gap-1.5">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <Label htmlFor="create-contact-uuid">Contact</Label>
-                                                {knownContacts.length > 0 ? (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => setIsManualContactInput((prev) => !prev)}
-                                                        className="text-xs font-medium text-primary hover:underline"
-                                                    >
-                                                        {isManualContactInput
-                                                            ? 'Select from known contacts'
-                                                            : 'Enter contact UUID manually'}
-                                                    </button>
-                                                ) : null}
-                                            </div>
-
-                                            {!isManualContactInput && knownContacts.length > 0 ? (
-                                                <select
-                                                    id="create-contact-uuid"
-                                                    name="contact_uuid"
-                                                    value={createForm.data.contact_uuid}
-                                                    onChange={(e) => {
-                                                        if (e.target.value === MANUAL_CONTACT_SENTINEL) {
-                                                            setIsManualContactInput(true);
-                                                            createForm.setData('contact_uuid', '');
-                                                            return;
-                                                        }
-                                                        createForm.setData('contact_uuid', e.target.value);
-                                                    }}
-                                                    aria-invalid={Boolean(contactUuidError)}
-                                                    className={SELECT_CLASS_NAME}
-                                                >
-                                                    <option value="">Select a contact</option>
-                                                    {knownContacts.map((contact) => (
-                                                        <option key={contact.uuid} value={contact.uuid}>
-                                                            {contact.name}
-                                                            {contact.email ? ` (${contact.email})` : ''}
-                                                        </option>
-                                                    ))}
-                                                    <option value={MANUAL_CONTACT_SENTINEL}>
-                                                        Enter contact UUID manually...
-                                                    </option>
-                                                </select>
-                                            ) : (
-                                                <Input
-                                                    id="create-contact-uuid"
-                                                    name="contact_uuid"
-                                                    value={createForm.data.contact_uuid}
-                                                    onChange={(e) => createForm.setData('contact_uuid', e.target.value)}
-                                                    placeholder="Existing contact UUID"
-                                                    aria-invalid={Boolean(contactUuidError)}
-                                                />
-                                            )}
-
-                                            {contactUuidError ? (
-                                                <p role="alert" className="text-xs text-destructive">
-                                                    {contactUuidError}
-                                                </p>
-                                            ) : null}
-                                        </div>
-                                    )}
-                                </div>
-
-                                <div className="flex flex-col gap-1.5">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <Label htmlFor="create-assigned-agent">Assign agent (optional)</Label>
-                                        {activeAgentsForAssignment.length > 0 ? (
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setIsCustomCreateAgentInput((prev) => !prev);
-                                                    createForm.setData('assigned_agent_uuid', '');
-                                                }}
-                                                className="text-xs font-medium text-primary hover:underline"
-                                            >
-                                                {isCustomCreateAgentInput
-                                                    ? 'Select from active agents'
-                                                    : 'Enter agent UUID manually'}
-                                            </button>
-                                        ) : null}
-                                    </div>
-
-                                    {!isCustomCreateAgentInput && activeAgentsForAssignment.length > 0 ? (
-                                        <select
-                                            id="create-assigned-agent"
-                                            name="assigned_agent_uuid"
-                                            value={createForm.data.assigned_agent_uuid}
-                                            onChange={(e) => createForm.setData('assigned_agent_uuid', e.target.value)}
-                                            aria-invalid={Boolean(createAgentError)}
-                                            className={SELECT_CLASS_NAME}
-                                        >
-                                            <option value="">Unassigned</option>
-                                            {activeAgentsForAssignment.map((agent) => (
-                                                <option key={agent.uuid} value={agent.uuid}>
-                                                    {agent.display_name} ({agent.kind})
-                                                </option>
-                                            ))}
-                                        </select>
-                                    ) : (
-                                        <Input
-                                            id="create-assigned-agent"
-                                            name="assigned_agent_uuid"
-                                            value={createForm.data.assigned_agent_uuid}
-                                            onChange={(e) => createForm.setData('assigned_agent_uuid', e.target.value)}
-                                            placeholder="Optional active agent UUID"
-                                            aria-invalid={Boolean(createAgentError)}
-                                        />
-                                    )}
-
-                                    {createAgentError ? (
-                                        <p role="alert" className="text-xs text-destructive">
-                                            {createAgentError}
-                                        </p>
-                                    ) : null}
-                                </div>
-
-                                <div className="flex items-center justify-end gap-2">
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        onClick={() => setIsCreateOpen(false)}
-                                        disabled={createForm.processing}
-                                    >
-                                        Cancel
-                                    </Button>
-                                    <Button type="submit" disabled={createForm.processing} className="gap-1.5">
-                                        {createForm.processing ? (
-                                            <>
-                                                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                                                <span>Creating...</span>
-                                            </>
-                                        ) : (
-                                            <>
-                                                <Plus className="size-3.5" aria-hidden="true" />
-                                                <span>Create conversation</span>
-                                            </>
-                                        )}
-                                    </Button>
-                                </div>
-                            </form>
-                        </CardContent>
-                    </Card>
-                ) : null}
-
-                {/* Unified responsive split-pane: both panes stay mounted; below lg shows list OR full-screen thread */}
-                <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-                    <aside
-                        aria-label="Conversation list"
+                <div className="grid min-h-0 flex-1 overflow-hidden lg:grid-cols-12">
+                    <div
                         className={cn(
-                            'flex-col gap-4 lg:col-span-5 xl:col-span-4',
+                            'min-h-0 flex-col overflow-hidden border-r border-border bg-surface lg:col-span-5 xl:col-span-4',
                             hasSelectedConversation ? 'hidden lg:flex' : 'flex',
                         )}
                     >
-                        <Card className="py-4">
-                            <CardHeader className="border-b border-border pb-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <CardTitle className="flex items-center gap-2 text-sm">
-                                        <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                                        <span>Filters</span>
-                                    </CardTitle>
-                                    {hasActiveFilters ? (
-                                        <Button
-                                            type="button"
-                                            variant="ghost"
-                                            size="xs"
-                                            onClick={clearFilters}
-                                            className="gap-1 text-muted-foreground"
-                                        >
-                                            <RotateCcw className="size-3" aria-hidden="true" />
-                                            <span>Reset</span>
-                                        </Button>
-                                    ) : null}
-                                </div>
-                            </CardHeader>
+                        <ThreadList
+                            conversations={liveConversations}
+                            pagination={conversations}
+                            selectedConversationUuid={liveSelectedConversation?.uuid ?? null}
+                            typingIndicators={typingIndicators}
+                            hasActiveFilters={hasActiveFilters}
+                            nowMs={nowMs}
+                            locale={resolvedLocale}
+                            buildHref={buildHref}
+                            buildPageHref={buildPageHref}
+                            onClearFilters={clearFilters}
+                        />
+                    </div>
 
-                            <CardContent>
-                                <form onSubmit={applyFilters} className="flex flex-col gap-3">
-                                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
-                                        <div className="flex flex-col gap-1">
-                                            <Label htmlFor="filter-category" className="text-xs">
-                                                Category
-                                            </Label>
-                                            <Input
-                                                id="filter-category"
-                                                name="category"
-                                                list="conversation-filter-categories"
-                                                value={filterCategory}
-                                                onChange={(e) => setFilterCategory(e.target.value)}
-                                                placeholder="All categories"
-                                                className="h-8 text-xs"
-                                            />
-                                            <datalist id="conversation-filter-categories">
-                                                {discoveredCategories.map((category) => (
-                                                    <option key={category} value={category} />
-                                                ))}
-                                            </datalist>
-                                        </div>
-
-                                        <div className="flex flex-col gap-1">
-                                            <Label htmlFor="filter-status" className="text-xs">
-                                                Status
-                                            </Label>
-                                            <select
-                                                id="filter-status"
-                                                name="status"
-                                                value={filterStatus}
-                                                onChange={(e) =>
-                                                    setFilterStatus(e.target.value as ConversationStatus | '')
-                                                }
-                                                className={cn(SELECT_CLASS_NAME, 'h-8 text-xs')}
-                                            >
-                                                <option value="">All statuses</option>
-                                                {CONVERSATION_STATUSES.map((statusOption) => (
-                                                    <option key={statusOption} value={statusOption}>
-                                                        {STATUS_LABELS[statusOption]}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                    </div>
-
-                                    <div className="flex flex-col gap-1">
-                                        <Label htmlFor="filter-assigned-agent" className="text-xs">
-                                            Assigned agent (optional)
-                                        </Label>
-                                        <select
-                                            id="filter-assigned-agent"
-                                            value={agentSelectValue}
-                                            onChange={(e) => {
-                                                const nextValue = e.target.value;
-                                                if (nextValue === CUSTOM_AGENT_FILTER_SENTINEL) {
-                                                    setIsCustomAgentFilter(true);
-                                                    return;
-                                                }
-                                                setIsCustomAgentFilter(false);
-                                                setFilterAgentUuid(nextValue);
-                                            }}
-                                            className={cn(SELECT_CLASS_NAME, 'h-8 text-xs')}
-                                        >
-                                            <option value="">All agents</option>
-                                            {knownAgents.map((agent) => (
-                                                <option key={agent.uuid} value={agent.uuid}>
-                                                    {agent.display_name} ({agent.kind})
-                                                </option>
-                                            ))}
-                                            <option value={CUSTOM_AGENT_FILTER_SENTINEL}>
-                                                Filter by agent UUID...
-                                            </option>
-                                        </select>
-
-                                        {agentSelectValue === CUSTOM_AGENT_FILTER_SENTINEL ? (
-                                            <Input
-                                                id="filter-assigned-agent-uuid"
-                                                name="assigned_agent_uuid"
-                                                aria-label="Assigned agent UUID"
-                                                value={filterAgentUuid}
-                                                onChange={(e) => setFilterAgentUuid(e.target.value)}
-                                                placeholder="Enter agent UUID"
-                                                className="mt-1.5 h-8 font-mono text-xs"
-                                            />
-                                        ) : null}
-                                    </div>
-
-                                    <div className="flex items-center justify-end gap-2">
-                                        <Button type="submit" size="xs" variant="secondary">
-                                            Apply filters
-                                        </Button>
-                                    </div>
-                                </form>
-                            </CardContent>
-                        </Card>
-
-                        <Card className="py-4">
-                            <CardHeader className="border-b border-border pb-3">
-                                <div className="flex items-center justify-between gap-2">
-                                    <CardTitle className="text-sm">Threads</CardTitle>
-                                    <span className="text-xs text-muted-foreground">{conversations.total} total</span>
-                                </div>
-                            </CardHeader>
-
-                            <CardContent className="px-3">
-                                {liveConversations.length === 0 ? (
-                                    <div className="flex flex-col items-center justify-center gap-3 py-8 text-center">
-                                        <div className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                                            <MessageSquare className="size-5" aria-hidden="true" />
-                                        </div>
-                                        <div className="flex flex-col gap-1">
-                                            <p className="text-sm font-medium text-foreground">
-                                                {hasActiveFilters
-                                                    ? 'No conversations match the current filters'
-                                                    : 'No conversations yet'}
-                                            </p>
-                                            <p className="text-xs text-muted-foreground">
-                                                {hasActiveFilters
-                                                    ? 'Adjust or reset filters to view other threads.'
-                                                    : 'Create a manual test conversation or wait for an inbound webhook.'}
-                                            </p>
-                                        </div>
-                                        {hasActiveFilters ? (
-                                            <Button type="button" variant="outline" size="xs" onClick={clearFilters}>
-                                                Clear filters
-                                            </Button>
-                                        ) : null}
-                                    </div>
-                                ) : (
-                                    <ul className="flex flex-col gap-2" aria-label="Conversations">
-                                        {liveConversations.map((conv) => {
-                                            const isSelected = conv.uuid === liveSelectedConversation?.uuid;
-                                            const ChannelIcon = CHANNEL_ICONS[conv.inbox.channel] ?? InboxIcon;
-                                            const activityTimestamp = formatUtcTimestamp(
-                                                conv.last_message_at ?? conv.created_at,
-                                            );
-
-                                            return (
-                                                <li key={conv.uuid}>
-                                                    <Link
-                                                        href={buildHref(conv.uuid)}
-                                                        preserveState
-                                                        preserveScroll
-                                                        aria-current={isSelected ? 'true' : undefined}
-                                                        className={cn(
-                                                            'flex flex-col gap-2 rounded-lg border p-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                                                            isSelected
-                                                                ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
-                                                                : 'border-border bg-card hover:bg-muted/50',
-                                                        )}
-                                                    >
-                                                        <div className="flex items-start justify-between gap-2">
-                                                            <div className="flex min-w-0 items-center gap-2.5">
-                                                                <Avatar size="sm">
-                                                                    <AvatarFallback className="bg-primary/15 text-[10px] font-semibold text-primary">
-                                                                        {getTenantInitials(conv.contact.name)}
-                                                                    </AvatarFallback>
-                                                                </Avatar>
-                                                                <div className="flex min-w-0 flex-col">
-                                                                    <span className="truncate text-sm font-medium text-foreground">
-                                                                        {conv.contact.name}
-                                                                    </span>
-                                                                    <span className="truncate text-xs text-muted-foreground">
-                                                                        {conv.subject ?? 'No subject'}
-                                                                    </span>
-                                                                </div>
-                                                            </div>
-
-                                                            {activityTimestamp ? (
-                                                                <span className="shrink-0 text-[11px] text-muted-foreground">
-                                                                    {activityTimestamp}
-                                                                </span>
-                                                            ) : null}
-                                                        </div>
-
-                                                        <div className="flex flex-wrap items-center justify-between gap-1.5">
-                                                            <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                                                                <span className="inline-flex items-center gap-1 truncate">
-                                                                    <ChannelIcon
-                                                                        className="size-3 shrink-0"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                    <span className="truncate">{conv.inbox.name}</span>
-                                                                </span>
-                                                                <span aria-hidden="true">·</span>
-                                                                <span className="capitalize">
-                                                                    {conv.inbox.category}
-                                                                </span>
-                                                                <InboxHistoryBadges inbox={conv.inbox} />
-                                                            </div>
-
-                                                            <Badge
-                                                                variant={getStatusBadgeVariant(conv.status)}
-                                                                className="text-[10px] capitalize"
-                                                            >
-                                                                {conv.status}
-                                                            </Badge>
-                                                        </div>
-
-                                                        <div className="flex items-center justify-between gap-2 text-xs">
-                                                            {conv.assigned_agent ? (
-                                                                <span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
-                                                                    <UserCheck
-                                                                        className="size-3 shrink-0"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                    <span className="truncate text-foreground">
-                                                                        {conv.assigned_agent.display_name}
-                                                                    </span>
-                                                                    <AgentKindBadge kind={conv.assigned_agent.kind} />
-                                                                </span>
-                                                            ) : (
-                                                                <span className="text-muted-foreground">
-                                                                    Unassigned
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </Link>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                )}
-
-                                {conversations.last_page > 1 ? (
-                                    <nav
-                                        aria-label="Conversation pagination"
-                                        className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-xs"
-                                    >
-                                        <span className="text-muted-foreground">
-                                            Page {conversations.current_page} of {conversations.last_page}
-                                        </span>
-                                        <div className="flex items-center gap-1.5">
-                                            {conversations.prev_page_url ? (
-                                                <Button asChild variant="outline" size="xs">
-                                                    <Link
-                                                        href={conversations.prev_page_url}
-                                                        preserveState
-                                                        preserveScroll
-                                                    >
-                                                        Previous
-                                                    </Link>
-                                                </Button>
-                                            ) : (
-                                                <Button type="button" variant="outline" size="xs" disabled>
-                                                    Previous
-                                                </Button>
-                                            )}
-
-                                            {conversations.next_page_url ? (
-                                                <Button asChild variant="outline" size="xs">
-                                                    <Link
-                                                        href={conversations.next_page_url}
-                                                        preserveState
-                                                        preserveScroll
-                                                    >
-                                                        Next
-                                                    </Link>
-                                                </Button>
-                                            ) : (
-                                                <Button type="button" variant="outline" size="xs" disabled>
-                                                    Next
-                                                </Button>
-                                            )}
-                                        </div>
-                                    </nav>
-                                ) : null}
-                            </CardContent>
-                        </Card>
-                    </aside>
-
-                    <section
-                        aria-label="Conversation thread"
+                    <div
                         className={cn(
-                            'flex-col gap-4 lg:col-span-7 xl:col-span-8',
+                            'min-h-0 flex-col gap-4 overflow-y-auto bg-background p-4 lg:col-span-7 xl:col-span-8',
                             hasSelectedConversation ? 'flex' : 'hidden lg:flex',
                         )}
                     >
-                        {!liveSelectedConversation ? (
-                            <Card>
-                                <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
-                                    <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                                        <MessageSquare className="size-6" aria-hidden="true" />
-                                    </div>
-                                    <div className="flex max-w-sm flex-col gap-1">
-                                        <h2 className="text-base font-semibold text-foreground">
-                                            Select a conversation
-                                        </h2>
-                                        <p className="text-sm text-muted-foreground">
-                                            Choose a thread from the list to view message history, internal notes, and
-                                            realtime updates, or create a manual test conversation.
-                                        </p>
-                                    </div>
-                                    <Button type="button" size="sm" onClick={openCreatePanel} className="gap-1.5">
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={isCreateOpen ? 'outline' : 'default'}
+                                onClick={() => {
+                                    if (isCreateOpen) {
+                                        setIsCreateOpen(false);
+                                    } else {
+                                        openCreatePanel();
+                                    }
+                                }}
+                                className="gap-1.5"
+                            >
+                                {isCreateOpen ? (
+                                    <>
+                                        <X className="size-3.5" aria-hidden="true" />
+                                        <span>Close form</span>
+                                    </>
+                                ) : (
+                                    <>
                                         <Plus className="size-3.5" aria-hidden="true" />
                                         <span>New conversation</span>
-                                    </Button>
-                                </CardContent>
-                            </Card>
-                        ) : (
-                            <>
+                                    </>
+                                )}
+                            </Button>
+                        </div>
+
+                        {isLegacyFiltersOpen ? (
+                            <aside aria-label="Advanced filters">
                                 <Card className="py-4">
-                                    <CardHeader className="border-b border-border pb-4">
-                                        <div className="flex flex-col gap-3">
-                                            <div className="flex items-center justify-between gap-2 lg:hidden">
-                                                <Button asChild variant="outline" size="sm" className="gap-1.5">
-                                                    <Link href="/conversations" preserveState preserveScroll>
-                                                        <ArrowLeft className="size-3.5" aria-hidden="true" />
-                                                        <span>Back to conversations</span>
-                                                    </Link>
+                                    <CardHeader className="border-b border-border pb-3">
+                                        <div className="flex items-center justify-between gap-2">
+                                            <CardTitle className="flex items-center gap-2 text-sm">
+                                                <Filter className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                                                <span>Filters</span>
+                                            </CardTitle>
+                                            {hasActiveFilters ? (
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="xs"
+                                                    onClick={clearFilters}
+                                                    className="gap-1 text-muted-foreground"
+                                                >
+                                                    <RotateCcw className="size-3" aria-hidden="true" />
+                                                    <span>Reset</span>
                                                 </Button>
-                                            </div>
-
-                                            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
-                                                <div className="flex min-w-0 items-start gap-3">
-                                                    <Avatar size="lg">
-                                                        <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
-                                                            {getTenantInitials(liveSelectedConversation.contact.name)}
-                                                        </AvatarFallback>
-                                                    </Avatar>
-
-                                                    <div className="flex min-w-0 flex-col gap-1">
-                                                        <div className="flex flex-wrap items-center gap-2">
-                                                            <CardTitle className="truncate text-lg">
-                                                                {liveSelectedConversation.contact.name}
-                                                            </CardTitle>
-                                                            <Badge
-                                                                variant={getStatusBadgeVariant(
-                                                                    liveSelectedConversation.status,
-                                                                )}
-                                                                className="capitalize"
-                                                            >
-                                                                {liveSelectedConversation.status}
-                                                            </Badge>
-                                                        </div>
-
-                                                        {liveSelectedConversation.subject ? (
-                                                            <CardDescription className="text-sm text-foreground">
-                                                                {liveSelectedConversation.subject}
-                                                            </CardDescription>
-                                                        ) : null}
-
-                                                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                                            <span className="inline-flex items-center gap-1">
-                                                                <SelectedChannelIcon
-                                                                    className="size-3.5"
-                                                                    aria-hidden="true"
-                                                                />
-                                                                <span>{liveSelectedConversation.inbox.name}</span>
-                                                            </span>
-                                                            <span aria-hidden="true">·</span>
-                                                            <span className="capitalize">
-                                                                {liveSelectedConversation.inbox.category}
-                                                            </span>
-                                                            <InboxHistoryBadges
-                                                                inbox={liveSelectedConversation.inbox}
-                                                            />
-                                                            {liveSelectedConversation.contact.email ? (
-                                                                <>
-                                                                    <span aria-hidden="true">·</span>
-                                                                    <span>
-                                                                        {liveSelectedConversation.contact.email}
-                                                                    </span>
-                                                                </>
-                                                            ) : null}
-                                                            {liveSelectedConversation.contact.phone ? (
-                                                                <>
-                                                                    <span aria-hidden="true">·</span>
-                                                                    <span>
-                                                                        {liveSelectedConversation.contact.phone}
-                                                                    </span>
-                                                                </>
-                                                            ) : null}
-                                                        </div>
-
-                                                        <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
-                                                            {liveSelectedConversation.assigned_agent ? (
-                                                                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                                                                    <span>Assigned to</span>
-                                                                    <span className="font-medium text-foreground">
-                                                                        {
-                                                                            liveSelectedConversation.assigned_agent
-                                                                                .display_name
-                                                                        }
-                                                                    </span>
-                                                                    <AgentKindBadge
-                                                                        kind={
-                                                                            liveSelectedConversation.assigned_agent.kind
-                                                                        }
-                                                                    />
-                                                                </span>
-                                                            ) : (
-                                                                <span className="text-muted-foreground">
-                                                                    Unassigned
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                </div>
-
-                                                <div
-                                                    role="group"
-                                                    aria-label="Conversation status controls"
-                                                    className="flex flex-wrap items-center gap-1.5"
-                                                >
-                                                    {CONVERSATION_STATUSES.map((statusOption) => {
-                                                        const isCurrent =
-                                                            liveSelectedConversation.status === statusOption;
-                                                        const isUpdating = updatingStatusTarget === statusOption;
-
-                                                        return (
-                                                            <Button
-                                                                key={statusOption}
-                                                                type="button"
-                                                                size="xs"
-                                                                variant={isCurrent ? 'default' : 'outline'}
-                                                                disabled={isCurrent || updatingStatusTarget !== null}
-                                                                aria-pressed={isCurrent}
-                                                                onClick={() => handleStatusTransition(statusOption)}
-                                                                className="gap-1 capitalize"
-                                                            >
-                                                                {isUpdating ? (
-                                                                    <Loader2
-                                                                        className="size-3 animate-spin"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                ) : isCurrent ? (
-                                                                    <Check className="size-3" aria-hidden="true" />
-                                                                ) : null}
-                                                                <span>{STATUS_LABELS[statusOption]}</span>
-                                                            </Button>
-                                                        );
-                                                    })}
-                                                </div>
-                                            </div>
-
-                                            {statusActionError ? (
-                                                <div
-                                                    role="alert"
-                                                    className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
-                                                >
-                                                    {statusActionError}
-                                                </div>
                                             ) : null}
                                         </div>
                                     </CardHeader>
 
-                                    <CardContent className="flex flex-col gap-3">
-                                        {liveSelectedConversation.messages.length === 0 ? (
-                                            <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-10 text-center">
-                                                <p className="text-sm font-medium text-foreground">No messages yet</p>
-                                                <p className="text-xs text-muted-foreground">
-                                                    Send a reply or add an internal note below to start this thread.
-                                                </p>
-                                            </div>
-                                        ) : (
-                                            <ol
-                                                aria-label="Thread messages"
-                                                className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto pr-1"
-                                            >
-                                                {liveSelectedConversation.messages.map((message) => {
-                                                    const isInternalNote = message.direction === 'internal_note';
-                                                    const isInbound = message.direction === 'inbound';
-                                                    const isSystem = message.sender_type === 'system';
-                                                    const timestamp = formatUtcTimestamp(message.created_at);
+                                    <CardContent>
+                                        <form onSubmit={applyFilters} className="flex flex-col gap-3">
+                                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                                                <div className="flex flex-col gap-1">
+                                                    <Label htmlFor="filter-category" className="text-xs">
+                                                        Category
+                                                    </Label>
+                                                    <Input
+                                                        id="filter-category"
+                                                        name="category"
+                                                        list="conversation-filter-categories"
+                                                        value={filterCategory}
+                                                        onChange={(e) => setFilterCategory(e.target.value)}
+                                                        placeholder="All categories"
+                                                        className="h-8 text-xs"
+                                                    />
+                                                    <datalist id="conversation-filter-categories">
+                                                        {discoveredCategories.map((category) => (
+                                                            <option key={category} value={category} />
+                                                        ))}
+                                                    </datalist>
+                                                </div>
 
-                                                    if (isSystem) {
+                                                <div className="flex flex-col gap-1">
+                                                    <Label htmlFor="filter-status" className="text-xs">
+                                                        Status
+                                                    </Label>
+                                                    <select
+                                                        id="filter-status"
+                                                        name="status"
+                                                        value={filterStatus}
+                                                        onChange={(e) =>
+                                                            setFilterStatus(e.target.value as ConversationStatus | '')
+                                                        }
+                                                        className={cn(SELECT_CLASS_NAME, 'h-8 text-xs')}
+                                                    >
+                                                        <option value="">All statuses</option>
+                                                        {CONVERSATION_STATUSES.map((statusOption) => (
+                                                            <option key={statusOption} value={statusOption}>
+                                                                {STATUS_LABELS[statusOption]}
+                                                            </option>
+                                                        ))}
+                                                    </select>
+                                                </div>
+                                            </div>
+
+                                            <div className="flex flex-col gap-1">
+                                                <Label htmlFor="filter-assigned-agent" className="text-xs">
+                                                    Assigned agent (optional)
+                                                </Label>
+                                                <select
+                                                    id="filter-assigned-agent"
+                                                    value={agentSelectValue}
+                                                    onChange={(e) => {
+                                                        const nextValue = e.target.value;
+                                                        if (nextValue === CUSTOM_AGENT_FILTER_SENTINEL) {
+                                                            setIsCustomAgentFilter(true);
+                                                            return;
+                                                        }
+                                                        setIsCustomAgentFilter(false);
+                                                        setFilterAgentUuid(nextValue);
+                                                    }}
+                                                    className={cn(SELECT_CLASS_NAME, 'h-8 text-xs')}
+                                                >
+                                                    <option value="">All agents</option>
+                                                    {knownAgents.map((agent) => (
+                                                        <option key={agent.uuid} value={agent.uuid}>
+                                                            {agent.display_name} ({agent.kind})
+                                                        </option>
+                                                    ))}
+                                                    <option value={CUSTOM_AGENT_FILTER_SENTINEL}>
+                                                        Filter by agent UUID...
+                                                    </option>
+                                                </select>
+
+                                                {agentSelectValue === CUSTOM_AGENT_FILTER_SENTINEL ? (
+                                                    <Input
+                                                        id="filter-assigned-agent-uuid"
+                                                        name="assigned_agent_uuid"
+                                                        aria-label="Assigned agent UUID"
+                                                        value={filterAgentUuid}
+                                                        onChange={(e) => setFilterAgentUuid(e.target.value)}
+                                                        placeholder="Enter agent UUID"
+                                                        className="mt-1.5 h-8 font-mono text-xs"
+                                                    />
+                                                ) : null}
+                                            </div>
+
+                                            <div className="flex items-center justify-end gap-2">
+                                                <Button type="submit" size="xs" variant="secondary">
+                                                    Apply filters
+                                                </Button>
+                                            </div>
+                                        </form>
+                                    </CardContent>
+                                </Card>
+                            </aside>
+                        ) : null}
+
+                        {isCreateOpen ? (
+                            <Card aria-label="Create manual test conversation">
+                                <CardHeader className="border-b border-border">
+                                    <div className="flex items-start justify-between gap-4">
+                                        <div className="flex flex-col gap-1">
+                                            <CardTitle className="text-base">New manual test conversation</CardTitle>
+                                            <CardDescription>
+                                                Create an open conversation on an active inbox and resolve or create the
+                                                contact by email or phone.
+                                            </CardDescription>
+                                        </div>
+                                        <Button
+                                            type="button"
+                                            variant="ghost"
+                                            size="icon-sm"
+                                            aria-label="Close new conversation form"
+                                            onClick={() => setIsCreateOpen(false)}
+                                        >
+                                            <X className="size-4" aria-hidden="true" />
+                                        </Button>
+                                    </div>
+                                </CardHeader>
+
+                                <CardContent>
+                                    <form onSubmit={handleCreateSubmit} className="flex flex-col gap-4" noValidate>
+                                        <div className="grid gap-4 md:grid-cols-2">
+                                            <div className="flex flex-col gap-1.5">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <Label htmlFor="create-inbox-uuid">Active inbox</Label>
+                                                    {availableInboxesForCreation.length > 0 ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setIsManualInboxInput((prev) => !prev)}
+                                                            className="text-xs font-medium text-primary hover:underline"
+                                                        >
+                                                            {isManualInboxInput
+                                                                ? 'Select from list'
+                                                                : 'Enter UUID manually'}
+                                                        </button>
+                                                    ) : null}
+                                                </div>
+
+                                                {!isManualInboxInput && availableInboxesForCreation.length > 0 ? (
+                                                    <select
+                                                        id="create-inbox-uuid"
+                                                        name="inbox_uuid"
+                                                        value={createForm.data.inbox_uuid}
+                                                        onChange={(e) => {
+                                                            if (e.target.value === MANUAL_INBOX_SENTINEL) {
+                                                                setIsManualInboxInput(true);
+                                                                createForm.setData('inbox_uuid', '');
+                                                                return;
+                                                            }
+                                                            createForm.setData('inbox_uuid', e.target.value);
+                                                        }}
+                                                        aria-invalid={Boolean(inboxUuidError)}
+                                                        className={SELECT_CLASS_NAME}
+                                                    >
+                                                        <option value="">Select an active inbox</option>
+                                                        {availableInboxesForCreation.map((inbox) => (
+                                                            <option key={inbox.uuid} value={inbox.uuid}>
+                                                                {inbox.name} (
+                                                                {CHANNEL_LABELS[inbox.channel] ?? inbox.channel} ·{' '}
+                                                                {inbox.category})
+                                                            </option>
+                                                        ))}
+                                                        <option value={MANUAL_INBOX_SENTINEL}>
+                                                            Enter inbox UUID manually...
+                                                        </option>
+                                                    </select>
+                                                ) : (
+                                                    <div className="flex flex-col gap-1.5">
+                                                        <Input
+                                                            id="create-inbox-uuid"
+                                                            name="inbox_uuid"
+                                                            value={createForm.data.inbox_uuid}
+                                                            onChange={(e) =>
+                                                                createForm.setData('inbox_uuid', e.target.value)
+                                                            }
+                                                            placeholder="Active inbox UUID"
+                                                            aria-invalid={Boolean(inboxUuidError)}
+                                                        />
+                                                        {availableInboxesForCreation.length === 0 ? (
+                                                            <p className="text-xs text-muted-foreground">
+                                                                No active non-deleted inboxes were found in loaded
+                                                                threads.{' '}
+                                                                <Link
+                                                                    href="/inboxes"
+                                                                    className="text-primary hover:underline"
+                                                                >
+                                                                    Manage inboxes
+                                                                </Link>{' '}
+                                                                or paste an active inbox UUID.
+                                                            </p>
+                                                        ) : null}
+                                                    </div>
+                                                )}
+
+                                                {inboxUuidError ? (
+                                                    <p role="alert" className="text-xs text-destructive">
+                                                        {inboxUuidError}
+                                                    </p>
+                                                ) : null}
+                                            </div>
+
+                                            <div className="flex flex-col gap-1.5">
+                                                <Label htmlFor="create-subject">Subject (optional)</Label>
+                                                <Input
+                                                    id="create-subject"
+                                                    name="subject"
+                                                    maxLength={255}
+                                                    value={createForm.data.subject}
+                                                    onChange={(e) => createForm.setData('subject', e.target.value)}
+                                                    placeholder="Order #1042 follow-up"
+                                                    aria-invalid={Boolean(subjectError)}
+                                                />
+                                                {subjectError ? (
+                                                    <p role="alert" className="text-xs text-destructive">
+                                                        {subjectError}
+                                                    </p>
+                                                ) : null}
+                                            </div>
+                                        </div>
+
+                                        <div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-3">
+                                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                                <span className="text-xs font-medium text-foreground">Contact</span>
+                                                <div
+                                                    className="flex items-center gap-1.5"
+                                                    role="group"
+                                                    aria-label="Contact mode"
+                                                >
+                                                    <Button
+                                                        type="button"
+                                                        size="xs"
+                                                        variant={
+                                                            createForm.data.contact_mode === 'new'
+                                                                ? 'default'
+                                                                : 'outline'
+                                                        }
+                                                        onClick={() => createForm.setData('contact_mode', 'new')}
+                                                    >
+                                                        New / resolve contact
+                                                    </Button>
+                                                    <Button
+                                                        type="button"
+                                                        size="xs"
+                                                        variant={
+                                                            createForm.data.contact_mode === 'existing'
+                                                                ? 'default'
+                                                                : 'outline'
+                                                        }
+                                                        onClick={() => {
+                                                            createForm.setData('contact_mode', 'existing');
+                                                            setIsManualContactInput(knownContacts.length === 0);
+                                                        }}
+                                                    >
+                                                        Existing contact
+                                                    </Button>
+                                                </div>
+                                            </div>
+
+                                            {createForm.data.contact_mode === 'new' ? (
+                                                <div className="grid gap-3 sm:grid-cols-3">
+                                                    <div className="flex flex-col gap-1.5">
+                                                        <Label htmlFor="create-contact-name">Contact name</Label>
+                                                        <Input
+                                                            id="create-contact-name"
+                                                            name="contact.name"
+                                                            required
+                                                            maxLength={255}
+                                                            value={createForm.data.contact_name}
+                                                            onChange={(e) =>
+                                                                createForm.setData('contact_name', e.target.value)
+                                                            }
+                                                            placeholder="Carla Customer"
+                                                            aria-invalid={Boolean(contactNameError)}
+                                                        />
+                                                        {contactNameError ? (
+                                                            <p role="alert" className="text-xs text-destructive">
+                                                                {contactNameError}
+                                                            </p>
+                                                        ) : null}
+                                                    </div>
+
+                                                    <div className="flex flex-col gap-1.5">
+                                                        <Label htmlFor="create-contact-email">Email (optional)</Label>
+                                                        <Input
+                                                            id="create-contact-email"
+                                                            name="contact.email"
+                                                            type="email"
+                                                            maxLength={255}
+                                                            value={createForm.data.contact_email}
+                                                            onChange={(e) =>
+                                                                createForm.setData('contact_email', e.target.value)
+                                                            }
+                                                            placeholder="carla@example.com"
+                                                            aria-invalid={Boolean(contactEmailError)}
+                                                        />
+                                                        {contactEmailError ? (
+                                                            <p role="alert" className="text-xs text-destructive">
+                                                                {contactEmailError}
+                                                            </p>
+                                                        ) : null}
+                                                    </div>
+
+                                                    <div className="flex flex-col gap-1.5">
+                                                        <Label htmlFor="create-contact-phone">Phone (optional)</Label>
+                                                        <Input
+                                                            id="create-contact-phone"
+                                                            name="contact.phone"
+                                                            maxLength={50}
+                                                            value={createForm.data.contact_phone}
+                                                            onChange={(e) =>
+                                                                createForm.setData('contact_phone', e.target.value)
+                                                            }
+                                                            placeholder="+5215550001111"
+                                                            aria-invalid={Boolean(contactPhoneError)}
+                                                        />
+                                                        {contactPhoneError ? (
+                                                            <p role="alert" className="text-xs text-destructive">
+                                                                {contactPhoneError}
+                                                            </p>
+                                                        ) : null}
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <Label htmlFor="create-contact-uuid">Contact</Label>
+                                                        {knownContacts.length > 0 ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setIsManualContactInput((prev) => !prev)}
+                                                                className="text-xs font-medium text-primary hover:underline"
+                                                            >
+                                                                {isManualContactInput
+                                                                    ? 'Select from known contacts'
+                                                                    : 'Enter contact UUID manually'}
+                                                            </button>
+                                                        ) : null}
+                                                    </div>
+
+                                                    {!isManualContactInput && knownContacts.length > 0 ? (
+                                                        <select
+                                                            id="create-contact-uuid"
+                                                            name="contact_uuid"
+                                                            value={createForm.data.contact_uuid}
+                                                            onChange={(e) => {
+                                                                if (e.target.value === MANUAL_CONTACT_SENTINEL) {
+                                                                    setIsManualContactInput(true);
+                                                                    createForm.setData('contact_uuid', '');
+                                                                    return;
+                                                                }
+                                                                createForm.setData('contact_uuid', e.target.value);
+                                                            }}
+                                                            aria-invalid={Boolean(contactUuidError)}
+                                                            className={SELECT_CLASS_NAME}
+                                                        >
+                                                            <option value="">Select a contact</option>
+                                                            {knownContacts.map((contact) => (
+                                                                <option key={contact.uuid} value={contact.uuid}>
+                                                                    {contact.name}
+                                                                    {contact.email ? ` (${contact.email})` : ''}
+                                                                </option>
+                                                            ))}
+                                                            <option value={MANUAL_CONTACT_SENTINEL}>
+                                                                Enter contact UUID manually...
+                                                            </option>
+                                                        </select>
+                                                    ) : (
+                                                        <Input
+                                                            id="create-contact-uuid"
+                                                            name="contact_uuid"
+                                                            value={createForm.data.contact_uuid}
+                                                            onChange={(e) =>
+                                                                createForm.setData('contact_uuid', e.target.value)
+                                                            }
+                                                            placeholder="Existing contact UUID"
+                                                            aria-invalid={Boolean(contactUuidError)}
+                                                        />
+                                                    )}
+
+                                                    {contactUuidError ? (
+                                                        <p role="alert" className="text-xs text-destructive">
+                                                            {contactUuidError}
+                                                        </p>
+                                                    ) : null}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div className="flex flex-col gap-1.5">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <Label htmlFor="create-assigned-agent">Assign agent (optional)</Label>
+                                                {activeAgentsForAssignment.length > 0 ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setIsCustomCreateAgentInput((prev) => !prev);
+                                                            createForm.setData('assigned_agent_uuid', '');
+                                                        }}
+                                                        className="text-xs font-medium text-primary hover:underline"
+                                                    >
+                                                        {isCustomCreateAgentInput
+                                                            ? 'Select from active agents'
+                                                            : 'Enter agent UUID manually'}
+                                                    </button>
+                                                ) : null}
+                                            </div>
+
+                                            {!isCustomCreateAgentInput && activeAgentsForAssignment.length > 0 ? (
+                                                <select
+                                                    id="create-assigned-agent"
+                                                    name="assigned_agent_uuid"
+                                                    value={createForm.data.assigned_agent_uuid}
+                                                    onChange={(e) =>
+                                                        createForm.setData('assigned_agent_uuid', e.target.value)
+                                                    }
+                                                    aria-invalid={Boolean(createAgentError)}
+                                                    className={SELECT_CLASS_NAME}
+                                                >
+                                                    <option value="">Unassigned</option>
+                                                    {activeAgentsForAssignment.map((agent) => (
+                                                        <option key={agent.uuid} value={agent.uuid}>
+                                                            {agent.display_name} ({agent.kind})
+                                                        </option>
+                                                    ))}
+                                                </select>
+                                            ) : (
+                                                <Input
+                                                    id="create-assigned-agent"
+                                                    name="assigned_agent_uuid"
+                                                    value={createForm.data.assigned_agent_uuid}
+                                                    onChange={(e) =>
+                                                        createForm.setData('assigned_agent_uuid', e.target.value)
+                                                    }
+                                                    placeholder="Optional active agent UUID"
+                                                    aria-invalid={Boolean(createAgentError)}
+                                                />
+                                            )}
+
+                                            {createAgentError ? (
+                                                <p role="alert" className="text-xs text-destructive">
+                                                    {createAgentError}
+                                                </p>
+                                            ) : null}
+                                        </div>
+
+                                        <div className="flex items-center justify-end gap-2">
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                onClick={() => setIsCreateOpen(false)}
+                                                disabled={createForm.processing}
+                                            >
+                                                Cancel
+                                            </Button>
+                                            <Button type="submit" disabled={createForm.processing} className="gap-1.5">
+                                                {createForm.processing ? (
+                                                    <>
+                                                        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                                                        <span>Creating...</span>
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        <Plus className="size-3.5" aria-hidden="true" />
+                                                        <span>Create conversation</span>
+                                                    </>
+                                                )}
+                                            </Button>
+                                        </div>
+                                    </form>
+                                </CardContent>
+                            </Card>
+                        ) : null}
+
+                        <section aria-label="Conversation thread" className="flex flex-col gap-4">
+                            {!liveSelectedConversation ? (
+                                <Card>
+                                    <CardContent className="flex flex-col items-center justify-center gap-3 py-16 text-center">
+                                        <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                                            <MessageSquare className="size-6" aria-hidden="true" />
+                                        </div>
+                                        <div className="flex max-w-sm flex-col gap-1">
+                                            <h2 className="text-base font-semibold text-foreground">
+                                                Select a conversation
+                                            </h2>
+                                            <p className="text-sm text-muted-foreground">
+                                                Choose a thread from the list to view message history, internal notes,
+                                                and realtime updates, or create a manual test conversation.
+                                            </p>
+                                        </div>
+                                        <Button type="button" size="sm" onClick={openCreatePanel} className="gap-1.5">
+                                            <Plus className="size-3.5" aria-hidden="true" />
+                                            <span>New conversation</span>
+                                        </Button>
+                                    </CardContent>
+                                </Card>
+                            ) : (
+                                <>
+                                    <Card className="py-4">
+                                        <CardHeader className="border-b border-border pb-4">
+                                            <div className="flex flex-col gap-3">
+                                                <div className="flex items-center justify-between gap-2 lg:hidden">
+                                                    <Button asChild variant="outline" size="sm" className="gap-1.5">
+                                                        <Link href={buildHref(null)} preserveState preserveScroll>
+                                                            <ArrowLeft className="size-3.5" aria-hidden="true" />
+                                                            <span>Back to conversations</span>
+                                                        </Link>
+                                                    </Button>
+                                                </div>
+
+                                                <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
+                                                    <div className="flex min-w-0 items-start gap-3">
+                                                        <Avatar size="lg">
+                                                            <AvatarFallback className="bg-primary text-xs font-semibold text-primary-foreground">
+                                                                {getTenantInitials(
+                                                                    liveSelectedConversation.contact.name,
+                                                                )}
+                                                            </AvatarFallback>
+                                                        </Avatar>
+
+                                                        <div className="flex min-w-0 flex-col gap-1">
+                                                            <div className="flex flex-wrap items-center gap-2">
+                                                                <CardTitle className="truncate text-lg">
+                                                                    {liveSelectedConversation.contact.name}
+                                                                </CardTitle>
+                                                                <Badge
+                                                                    variant={getStatusBadgeVariant(
+                                                                        liveSelectedConversation.status,
+                                                                    )}
+                                                                    className="capitalize"
+                                                                >
+                                                                    {liveSelectedConversation.status}
+                                                                </Badge>
+                                                            </div>
+
+                                                            {liveSelectedConversation.subject ? (
+                                                                <CardDescription className="text-sm text-foreground">
+                                                                    {liveSelectedConversation.subject}
+                                                                </CardDescription>
+                                                            ) : null}
+
+                                                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                                                <span className="inline-flex items-center gap-1">
+                                                                    <SelectedChannelIcon
+                                                                        className="size-3.5"
+                                                                        aria-hidden="true"
+                                                                    />
+                                                                    <span>{liveSelectedConversation.inbox.name}</span>
+                                                                </span>
+                                                                <span aria-hidden="true">·</span>
+                                                                <span className="capitalize">
+                                                                    {liveSelectedConversation.inbox.category}
+                                                                </span>
+                                                                <InboxHistoryBadges
+                                                                    inbox={liveSelectedConversation.inbox}
+                                                                />
+                                                                {liveSelectedConversation.contact.email ? (
+                                                                    <>
+                                                                        <span aria-hidden="true">·</span>
+                                                                        <span>
+                                                                            {liveSelectedConversation.contact.email}
+                                                                        </span>
+                                                                    </>
+                                                                ) : null}
+                                                                {liveSelectedConversation.contact.phone ? (
+                                                                    <>
+                                                                        <span aria-hidden="true">·</span>
+                                                                        <span>
+                                                                            {liveSelectedConversation.contact.phone}
+                                                                        </span>
+                                                                    </>
+                                                                ) : null}
+                                                            </div>
+
+                                                            <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+                                                                {liveSelectedConversation.assigned_agent ? (
+                                                                    <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                                                        <span>Assigned to</span>
+                                                                        <span className="font-medium text-foreground">
+                                                                            {
+                                                                                liveSelectedConversation.assigned_agent
+                                                                                    .display_name
+                                                                            }
+                                                                        </span>
+                                                                        <AgentKindBadge
+                                                                            kind={
+                                                                                liveSelectedConversation.assigned_agent
+                                                                                    .kind
+                                                                            }
+                                                                        />
+                                                                    </span>
+                                                                ) : (
+                                                                    <span className="text-muted-foreground">
+                                                                        Unassigned
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        </div>
+                                                    </div>
+
+                                                    <div
+                                                        role="group"
+                                                        aria-label="Conversation status controls"
+                                                        className="flex flex-wrap items-center gap-1.5"
+                                                    >
+                                                        {CONVERSATION_STATUSES.map((statusOption) => {
+                                                            const isCurrent =
+                                                                liveSelectedConversation.status === statusOption;
+                                                            const isUpdating = updatingStatusTarget === statusOption;
+
+                                                            return (
+                                                                <Button
+                                                                    key={statusOption}
+                                                                    type="button"
+                                                                    size="xs"
+                                                                    variant={isCurrent ? 'default' : 'outline'}
+                                                                    disabled={
+                                                                        isCurrent || updatingStatusTarget !== null
+                                                                    }
+                                                                    aria-pressed={isCurrent}
+                                                                    onClick={() => handleStatusTransition(statusOption)}
+                                                                    className="gap-1 capitalize"
+                                                                >
+                                                                    {isUpdating ? (
+                                                                        <Loader2
+                                                                            className="size-3 animate-spin"
+                                                                            aria-hidden="true"
+                                                                        />
+                                                                    ) : isCurrent ? (
+                                                                        <Check className="size-3" aria-hidden="true" />
+                                                                    ) : null}
+                                                                    <span>{STATUS_LABELS[statusOption]}</span>
+                                                                </Button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
+
+                                                {statusActionError ? (
+                                                    <div
+                                                        role="alert"
+                                                        className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                                                    >
+                                                        {statusActionError}
+                                                    </div>
+                                                ) : null}
+                                            </div>
+                                        </CardHeader>
+
+                                        <CardContent className="flex flex-col gap-3">
+                                            {liveSelectedConversation.messages.length === 0 ? (
+                                                <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-10 text-center">
+                                                    <p className="text-sm font-medium text-foreground">
+                                                        No messages yet
+                                                    </p>
+                                                    <p className="text-xs text-muted-foreground">
+                                                        Send a reply or add an internal note below to start this thread.
+                                                    </p>
+                                                </div>
+                                            ) : (
+                                                <ol
+                                                    aria-label="Thread messages"
+                                                    className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto pr-1"
+                                                >
+                                                    {liveSelectedConversation.messages.map((message) => {
+                                                        const isInternalNote = message.direction === 'internal_note';
+                                                        const isInbound = message.direction === 'inbound';
+                                                        const isSystem = message.sender_type === 'system';
+                                                        const timestamp = formatUtcTimestamp(message.created_at);
+
+                                                        if (isSystem) {
+                                                            return (
+                                                                <li
+                                                                    key={message.uuid}
+                                                                    data-message-direction={message.direction}
+                                                                    className="flex justify-center"
+                                                                >
+                                                                    <div className="rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
+                                                                        <span>{message.body}</span>
+                                                                        {timestamp ? (
+                                                                            <span className="ml-2 opacity-75">
+                                                                                {timestamp}
+                                                                            </span>
+                                                                        ) : null}
+                                                                    </div>
+                                                                </li>
+                                                            );
+                                                        }
+
+                                                        if (isInternalNote) {
+                                                            return (
+                                                                <li
+                                                                    key={message.uuid}
+                                                                    data-message-direction="internal_note"
+                                                                    className="flex flex-col gap-1.5 rounded-xl border border-accent/60 bg-muted/70 p-3 text-foreground"
+                                                                >
+                                                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                                                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                                                            <Badge
+                                                                                variant="secondary"
+                                                                                className="gap-1"
+                                                                            >
+                                                                                <Lock
+                                                                                    className="size-2.5"
+                                                                                    aria-hidden="true"
+                                                                                />
+                                                                                <span>Internal note</span>
+                                                                            </Badge>
+                                                                            <span className="font-medium text-foreground">
+                                                                                {message.sender_agent?.display_name ??
+                                                                                    'Agent'}
+                                                                            </span>
+                                                                            {message.sender_agent ? (
+                                                                                <AgentKindBadge
+                                                                                    kind={message.sender_agent.kind}
+                                                                                />
+                                                                            ) : null}
+                                                                        </div>
+
+                                                                        {timestamp ? (
+                                                                            <span className="text-[11px] text-muted-foreground">
+                                                                                {timestamp}
+                                                                            </span>
+                                                                        ) : null}
+                                                                    </div>
+
+                                                                    {message.body.trim().length > 0 ? (
+                                                                        <p className="text-sm whitespace-pre-wrap text-foreground">
+                                                                            {message.body}
+                                                                        </p>
+                                                                    ) : null}
+                                                                    <MessageAttachments
+                                                                        attachments={message.attachments}
+                                                                    />
+                                                                </li>
+                                                            );
+                                                        }
+
                                                         return (
                                                             <li
                                                                 key={message.uuid}
                                                                 data-message-direction={message.direction}
-                                                                className="flex justify-center"
+                                                                className={cn(
+                                                                    'flex flex-col gap-1.5 rounded-xl border p-3 sm:max-w-[85%]',
+                                                                    isInbound
+                                                                        ? 'self-start border-border bg-muted text-foreground'
+                                                                        : 'self-end border-primary/25 bg-primary/5 text-foreground',
+                                                                )}
                                                             >
-                                                                <div className="rounded-full border border-border bg-muted px-3 py-1 text-xs text-muted-foreground">
-                                                                    <span>{message.body}</span>
-                                                                    {timestamp ? (
-                                                                        <span className="ml-2 opacity-75">
-                                                                            {timestamp}
-                                                                        </span>
-                                                                    ) : null}
-                                                                </div>
-                                                            </li>
-                                                        );
-                                                    }
-
-                                                    if (isInternalNote) {
-                                                        return (
-                                                            <li
-                                                                key={message.uuid}
-                                                                data-message-direction="internal_note"
-                                                                className="flex flex-col gap-1.5 rounded-xl border border-accent/60 bg-muted/70 p-3 text-foreground"
-                                                            >
-                                                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                                                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                                                                        <Badge variant="secondary" className="gap-1">
-                                                                            <Lock
-                                                                                className="size-2.5"
-                                                                                aria-hidden="true"
-                                                                            />
-                                                                            <span>Internal note</span>
-                                                                        </Badge>
+                                                                <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                                                                    <div className="flex flex-wrap items-center gap-1.5">
                                                                         <span className="font-medium text-foreground">
-                                                                            {message.sender_agent?.display_name ??
-                                                                                'Agent'}
+                                                                            {isInbound
+                                                                                ? liveSelectedConversation.contact.name
+                                                                                : (message.sender_agent?.display_name ??
+                                                                                  'Agent')}
                                                                         </span>
-                                                                        {message.sender_agent ? (
+                                                                        {!isInbound && message.sender_agent ? (
                                                                             <AgentKindBadge
                                                                                 kind={message.sender_agent.kind}
                                                                             />
+                                                                        ) : null}
+                                                                        {isInbound ? (
+                                                                            <Badge
+                                                                                variant="outline"
+                                                                                className="text-[10px]"
+                                                                            >
+                                                                                Inbound
+                                                                            </Badge>
                                                                         ) : null}
                                                                     </div>
 
@@ -1473,257 +1446,222 @@ export default function ConversationsIndex({
                                                                         {message.body}
                                                                     </p>
                                                                 ) : null}
+
                                                                 <MessageAttachments attachments={message.attachments} />
+
+                                                                {!isInbound ? (
+                                                                    <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+                                                                        <DeliveryStatusIndicator
+                                                                            status={message.delivery_status}
+                                                                            attempts={message.attempts}
+                                                                            lastError={message.last_error}
+                                                                        />
+                                                                    </div>
+                                                                ) : null}
+
+                                                                {!isInbound &&
+                                                                message.delivery_status === 'failed' &&
+                                                                message.last_error ? (
+                                                                    <p
+                                                                        role="alert"
+                                                                        className="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive"
+                                                                    >
+                                                                        {message.last_error}
+                                                                    </p>
+                                                                ) : null}
                                                             </li>
                                                         );
-                                                    }
+                                                    })}
+                                                </ol>
+                                            )}
 
-                                                    return (
-                                                        <li
-                                                            key={message.uuid}
-                                                            data-message-direction={message.direction}
-                                                            className={cn(
-                                                                'flex flex-col gap-1.5 rounded-xl border p-3 sm:max-w-[85%]',
-                                                                isInbound
-                                                                    ? 'self-start border-border bg-muted text-foreground'
-                                                                    : 'self-end border-primary/25 bg-primary/5 text-foreground',
-                                                            )}
-                                                        >
-                                                            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-                                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                                    <span className="font-medium text-foreground">
-                                                                        {isInbound
-                                                                            ? liveSelectedConversation.contact.name
-                                                                            : (message.sender_agent?.display_name ??
-                                                                              'Agent')}
-                                                                    </span>
-                                                                    {!isInbound && message.sender_agent ? (
-                                                                        <AgentKindBadge
-                                                                            kind={message.sender_agent.kind}
-                                                                        />
-                                                                    ) : null}
-                                                                    {isInbound ? (
-                                                                        <Badge
-                                                                            variant="outline"
-                                                                            className="text-[10px]"
-                                                                        >
-                                                                            Inbound
-                                                                        </Badge>
-                                                                    ) : null}
-                                                                </div>
-
-                                                                {timestamp ? (
-                                                                    <span className="text-[11px] text-muted-foreground">
-                                                                        {timestamp}
-                                                                    </span>
-                                                                ) : null}
-                                                            </div>
-
-                                                            {message.body.trim().length > 0 ? (
-                                                                <p className="text-sm whitespace-pre-wrap text-foreground">
-                                                                    {message.body}
-                                                                </p>
-                                                            ) : null}
-
-                                                            <MessageAttachments attachments={message.attachments} />
-
-                                                            {!isInbound ? (
-                                                                <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
-                                                                    <DeliveryStatusIndicator
-                                                                        status={message.delivery_status}
-                                                                        attempts={message.attempts}
-                                                                        lastError={message.last_error}
-                                                                    />
-                                                                </div>
-                                                            ) : null}
-
-                                                            {!isInbound &&
-                                                            message.delivery_status === 'failed' &&
-                                                            message.last_error ? (
-                                                                <p
-                                                                    role="alert"
-                                                                    className="rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1 text-xs text-destructive"
-                                                                >
-                                                                    {message.last_error}
-                                                                </p>
-                                                            ) : null}
-                                                        </li>
-                                                    );
-                                                })}
-                                            </ol>
-                                        )}
-
-                                        {activeTypers.length > 0 ? (
-                                            <div
-                                                aria-live="polite"
-                                                className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
-                                            >
-                                                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
-                                                <div className="flex flex-wrap items-center gap-1.5">
-                                                    {activeTypers.map((typer) => (
-                                                        <span
-                                                            key={typer.agentUuid}
-                                                            className="inline-flex items-center gap-1 text-foreground"
-                                                        >
-                                                            <span>{typer.displayName}</span>
-                                                            <AgentKindBadge kind={typer.agentKind} />
-                                                        </span>
-                                                    ))}
-                                                    <span>
-                                                        {activeTypers.length === 1 ? 'is typing...' : 'are typing...'}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        ) : null}
-                                    </CardContent>
-                                </Card>
-
-                                {isWhatsappExpired ? (
-                                    <div
-                                        role="alert"
-                                        data-messaging-window-status="expired"
-                                        className="flex items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
-                                    >
-                                        <Clock className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
-                                        <div className="flex flex-col gap-0.5">
-                                            <p className="font-medium text-destructive">
-                                                WhatsApp 24-hour messaging window expired
-                                            </p>
-                                            <p className="text-xs text-muted-foreground">
-                                                {whatsappWindowExpiredAtLabel
-                                                    ? `The customer service window closed at ${whatsappWindowExpiredAtLabel}. Outbound replies are disabled until the customer sends a new message, while internal notes remain available.`
-                                                    : 'No active 24-hour customer service window is open. Outbound replies are disabled until the customer sends a new message, while internal notes remain available.'}
-                                            </p>
-                                        </div>
-                                    </div>
-                                ) : null}
-
-                                <MessageComposer
-                                    key={liveSelectedConversation.uuid}
-                                    conversationUuid={liveSelectedConversation.uuid}
-                                    outboundDisabled={isWhatsappExpired}
-                                    outboundDisabledReason={isWhatsappExpired ? whatsappExpiredReason : undefined}
-                                    onMessageCreated={handleComposerMessageCreated}
-                                />
-
-                                {canSimulateInbound ? (
-                                    <Card className="py-4" aria-label="Simulate inbound message">
-                                        <CardHeader className="pb-2">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <div className="flex items-center gap-2">
-                                                    <FlaskConical className="size-4 text-primary" aria-hidden="true" />
-                                                    <CardTitle className="text-sm">
-                                                        Simulate inbound (local / testing)
-                                                    </CardTitle>
-                                                </div>
-                                                <Button
-                                                    type="button"
-                                                    size="xs"
-                                                    variant="outline"
-                                                    onClick={() => setIsSimulateOpen((prev) => !prev)}
+                                            {activeTypers.length > 0 ? (
+                                                <div
+                                                    aria-live="polite"
+                                                    className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
                                                 >
-                                                    {isSimulateOpen ? 'Hide' : 'Open simulator'}
-                                                </Button>
-                                            </div>
-                                        </CardHeader>
-
-                                        {isSimulateOpen ? (
-                                            <CardContent>
-                                                {liveSelectedConversation.inbox.deleted_at !== null ? (
-                                                    <p className="text-xs text-muted-foreground">
-                                                        Inbound simulation is unavailable for conversations belonging to
-                                                        a soft-deleted inbox.
-                                                    </p>
-                                                ) : (
-                                                    <form
-                                                        onSubmit={handleSimulateInboundSubmit}
-                                                        className="flex flex-col gap-3"
-                                                        noValidate
-                                                    >
-                                                        {simulateError ? (
-                                                            <div
-                                                                role="alert"
-                                                                className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                                                    <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                                                    <div className="flex flex-wrap items-center gap-1.5">
+                                                        {activeTypers.map((typer) => (
+                                                            <span
+                                                                key={typer.agentUuid}
+                                                                className="inline-flex items-center gap-1 text-foreground"
                                                             >
-                                                                {simulateError}
-                                                            </div>
-                                                        ) : null}
-
-                                                        {simulateNotice ? (
-                                                            <div
-                                                                role="status"
-                                                                className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground"
-                                                            >
-                                                                {simulateNotice}
-                                                            </div>
-                                                        ) : null}
-
-                                                        <div className="flex flex-col gap-1.5">
-                                                            <Label htmlFor="simulate-inbound-body" className="text-xs">
-                                                                Customer message body
-                                                            </Label>
-                                                            <textarea
-                                                                id="simulate-inbound-body"
-                                                                name="body"
-                                                                value={simulateBody}
-                                                                onChange={(e) => setSimulateBody(e.target.value)}
-                                                                placeholder="Simulate a customer reply arriving through the webhook pipeline..."
-                                                                disabled={isSimulating}
-                                                                className={TEXTAREA_CLASS_NAME}
-                                                            />
-                                                        </div>
-
-                                                        <div className="flex flex-col gap-1.5">
-                                                            <Label
-                                                                htmlFor="simulate-inbound-external-id"
-                                                                className="text-xs"
-                                                            >
-                                                                External message ID (optional)
-                                                            </Label>
-                                                            <Input
-                                                                id="simulate-inbound-external-id"
-                                                                name="external_message_id"
-                                                                maxLength={255}
-                                                                value={simulateExternalId}
-                                                                onChange={(e) => setSimulateExternalId(e.target.value)}
-                                                                placeholder="sim-msg-001"
-                                                                disabled={isSimulating}
-                                                                className="h-8 font-mono text-xs"
-                                                            />
-                                                        </div>
-
-                                                        <div className="flex justify-end">
-                                                            <Button
-                                                                type="submit"
-                                                                size="sm"
-                                                                variant="secondary"
-                                                                disabled={
-                                                                    isSimulating || simulateBody.trim().length === 0
-                                                                }
-                                                                className="gap-1.5"
-                                                            >
-                                                                {isSimulating ? (
-                                                                    <Loader2
-                                                                        className="size-3.5 animate-spin"
-                                                                        aria-hidden="true"
-                                                                    />
-                                                                ) : (
-                                                                    <Send className="size-3.5" aria-hidden="true" />
-                                                                )}
-                                                                <span>
-                                                                    {isSimulating ? 'Queueing...' : 'Simulate inbound'}
-                                                                </span>
-                                                            </Button>
-                                                        </div>
-                                                    </form>
-                                                )}
-                                            </CardContent>
-                                        ) : null}
+                                                                <span>{typer.displayName}</span>
+                                                                <AgentKindBadge kind={typer.agentKind} />
+                                                            </span>
+                                                        ))}
+                                                        <span>
+                                                            {activeTypers.length === 1
+                                                                ? 'is typing...'
+                                                                : 'are typing...'}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            ) : null}
+                                        </CardContent>
                                     </Card>
-                                ) : null}
-                            </>
-                        )}
-                    </section>
+
+                                    {isWhatsappExpired ? (
+                                        <div
+                                            role="alert"
+                                            data-messaging-window-status="expired"
+                                            className="flex items-start gap-3 rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-foreground"
+                                        >
+                                            <Clock
+                                                className="mt-0.5 size-4 shrink-0 text-destructive"
+                                                aria-hidden="true"
+                                            />
+                                            <div className="flex flex-col gap-0.5">
+                                                <p className="font-medium text-destructive">
+                                                    WhatsApp 24-hour messaging window expired
+                                                </p>
+                                                <p className="text-xs text-muted-foreground">
+                                                    {whatsappWindowExpiredAtLabel
+                                                        ? `The customer service window closed at ${whatsappWindowExpiredAtLabel}. Outbound replies are disabled until the customer sends a new message, while internal notes remain available.`
+                                                        : 'No active 24-hour customer service window is open. Outbound replies are disabled until the customer sends a new message, while internal notes remain available.'}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    ) : null}
+
+                                    <MessageComposer
+                                        key={liveSelectedConversation.uuid}
+                                        conversationUuid={liveSelectedConversation.uuid}
+                                        outboundDisabled={isWhatsappExpired}
+                                        outboundDisabledReason={isWhatsappExpired ? whatsappExpiredReason : undefined}
+                                        onMessageCreated={handleComposerMessageCreated}
+                                    />
+
+                                    {canSimulateInbound ? (
+                                        <Card className="py-4" aria-label="Simulate inbound message">
+                                            <CardHeader className="pb-2">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <div className="flex items-center gap-2">
+                                                        <FlaskConical
+                                                            className="size-4 text-primary"
+                                                            aria-hidden="true"
+                                                        />
+                                                        <CardTitle className="text-sm">
+                                                            Simulate inbound (local / testing)
+                                                        </CardTitle>
+                                                    </div>
+                                                    <Button
+                                                        type="button"
+                                                        size="xs"
+                                                        variant="outline"
+                                                        onClick={() => setIsSimulateOpen((prev) => !prev)}
+                                                    >
+                                                        {isSimulateOpen ? 'Hide' : 'Open simulator'}
+                                                    </Button>
+                                                </div>
+                                            </CardHeader>
+
+                                            {isSimulateOpen ? (
+                                                <CardContent>
+                                                    {liveSelectedConversation.inbox.deleted_at !== null ? (
+                                                        <p className="text-xs text-muted-foreground">
+                                                            Inbound simulation is unavailable for conversations
+                                                            belonging to a soft-deleted inbox.
+                                                        </p>
+                                                    ) : (
+                                                        <form
+                                                            onSubmit={handleSimulateInboundSubmit}
+                                                            className="flex flex-col gap-3"
+                                                            noValidate
+                                                        >
+                                                            {simulateError ? (
+                                                                <div
+                                                                    role="alert"
+                                                                    className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                                                                >
+                                                                    {simulateError}
+                                                                </div>
+                                                            ) : null}
+
+                                                            {simulateNotice ? (
+                                                                <div
+                                                                    role="status"
+                                                                    className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground"
+                                                                >
+                                                                    {simulateNotice}
+                                                                </div>
+                                                            ) : null}
+
+                                                            <div className="flex flex-col gap-1.5">
+                                                                <Label
+                                                                    htmlFor="simulate-inbound-body"
+                                                                    className="text-xs"
+                                                                >
+                                                                    Customer message body
+                                                                </Label>
+                                                                <textarea
+                                                                    id="simulate-inbound-body"
+                                                                    name="body"
+                                                                    value={simulateBody}
+                                                                    onChange={(e) => setSimulateBody(e.target.value)}
+                                                                    placeholder="Simulate a customer reply arriving through the webhook pipeline..."
+                                                                    disabled={isSimulating}
+                                                                    className={TEXTAREA_CLASS_NAME}
+                                                                />
+                                                            </div>
+
+                                                            <div className="flex flex-col gap-1.5">
+                                                                <Label
+                                                                    htmlFor="simulate-inbound-external-id"
+                                                                    className="text-xs"
+                                                                >
+                                                                    External message ID (optional)
+                                                                </Label>
+                                                                <Input
+                                                                    id="simulate-inbound-external-id"
+                                                                    name="external_message_id"
+                                                                    maxLength={255}
+                                                                    value={simulateExternalId}
+                                                                    onChange={(e) =>
+                                                                        setSimulateExternalId(e.target.value)
+                                                                    }
+                                                                    placeholder="sim-msg-001"
+                                                                    disabled={isSimulating}
+                                                                    className="h-8 font-mono text-xs"
+                                                                />
+                                                            </div>
+
+                                                            <div className="flex justify-end">
+                                                                <Button
+                                                                    type="submit"
+                                                                    size="sm"
+                                                                    variant="secondary"
+                                                                    disabled={
+                                                                        isSimulating || simulateBody.trim().length === 0
+                                                                    }
+                                                                    className="gap-1.5"
+                                                                >
+                                                                    {isSimulating ? (
+                                                                        <Loader2
+                                                                            className="size-3.5 animate-spin"
+                                                                            aria-hidden="true"
+                                                                        />
+                                                                    ) : (
+                                                                        <Send className="size-3.5" aria-hidden="true" />
+                                                                    )}
+                                                                    <span>
+                                                                        {isSimulating
+                                                                            ? 'Queueing...'
+                                                                            : 'Simulate inbound'}
+                                                                    </span>
+                                                                </Button>
+                                                            </div>
+                                                        </form>
+                                                    )}
+                                                </CardContent>
+                                            ) : null}
+                                        </Card>
+                                    ) : null}
+                                </>
+                            )}
+                        </section>
+                    </div>
                 </div>
             </div>
         </AppLayout>

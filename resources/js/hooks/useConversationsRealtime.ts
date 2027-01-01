@@ -58,6 +58,7 @@ export interface UseConversationsRealtimeResult {
     typingIndicators: Record<string, TypingIndicatorEntry>;
     connectionStatus: ConnectionStatus;
     liveAvailability: string;
+    setAvailability: (availability: string) => void;
     nowMs: number;
     handleComposerMessageCreated: (createdMessage: Message) => void;
 }
@@ -524,6 +525,10 @@ export function useConversationsRealtime({
         return () => window.clearTimeout(timer);
     }, [state.liveSelectedConversation]);
 
+    const setAvailability = useCallback((availability: string) => {
+        dispatch({ type: 'set-availability', availability });
+    }, []);
+
     const handleComposerMessageCreated = useCallback((createdMessage: Message) => {
         const targetUuid = selectedUuidRef.current;
         if (!targetUuid) {
@@ -543,6 +548,7 @@ export function useConversationsRealtime({
         typingIndicators: state.typingIndicators,
         connectionStatus: state.connectionStatus,
         liveAvailability: state.liveAvailability,
+        setAvailability,
         nowMs: state.nowMs,
         handleComposerMessageCreated,
     };

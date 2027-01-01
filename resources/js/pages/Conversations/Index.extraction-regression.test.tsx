@@ -7,7 +7,7 @@
  *   - status POST and simulator fetch retain existing behavior
  *   - an optimistic composer message followed by its Reverb echo appears once
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -100,7 +100,7 @@ vi.mock('@inertiajs/react', async () => {
                 reset: vi.fn(),
             };
         },
-        usePage: () => ({ props: {}, url: '/conversations' }),
+        usePage: () => ({ props: { locale: 'en' }, url: '/conversations' }),
     };
 });
 
@@ -132,6 +132,8 @@ vi.mock('@/lib/presence', () => ({
     startPresenceHeartbeat: () => () => {},
 }));
 
+import { useConversationFilters } from '@/hooks/useConversationFilters';
+import { useConversationsRealtime } from '@/hooks/useConversationsRealtime';
 import ConversationsIndex from '@/pages/Conversations/Index';
 
 const TENANT: TenantSummary = {
@@ -261,6 +263,7 @@ function makeProps(overrides: Partial<IndexProps> = {}): IndexProps {
         auth: { user: { name: 'Support Agent', email: 'agent@example.test' } },
         active_tenant: TENANT,
         tenants: [TENANT],
+        locale: 'en',
         membership: { role: 'admin', availability: 'online', last_active_at: null },
         status: null,
         conversations: makePaginated([CONVERSATION_1, CONVERSATION_2]),
@@ -440,7 +443,9 @@ describe('Conversations/Index extraction regression (INT003)', () => {
         expect(screen.getByLabelText('Conversation list')).toBeTruthy();
         expect(screen.getByLabelText('Category')).toBeTruthy();
         expect(screen.getByLabelText('Status')).toBeTruthy();
-        expect(screen.getByRole('list', { name: 'Conversations' })).toBeTruthy();
+        expect(within(screen.getByLabelText('Conversation list')).getAllByRole('link').length).toBeGreaterThanOrEqual(
+            2,
+        );
         expect(screen.getByRole('navigation', { name: 'Conversation pagination' })).toBeTruthy();
         expect(screen.getByLabelText('Conversation thread')).toBeTruthy();
         expect(screen.getByRole('group', { name: 'Conversation status controls' })).toBeTruthy();
@@ -491,5 +496,61 @@ describe('Conversations/Index extraction regression (INT003)', () => {
         } finally {
             consoleErrorSpy.mockRestore();
         }
+    });
+
+    it('exposes buildPageHref on useConversationFilters preserving active filters (UNIT003)', () => {
+        const visit = vi.fn();
+        const filters = {
+            category: 'support',
+            status: 'open' as const,
+            assigned_agent_uuid: 'agent-1',
+            tab: 'mine' as const,
+            inbox_uuids: ['in-1'],
+            q: 'refund',
+        };
+        const { result } = renderHook(() =>
+            useConversationFilters({
+                filters,
+                selectedConversationUuid: CONVERSATION_1.uuid,
+                visit,
+            }),
+        );
+
+        expect(result.current.hasActiveFilters).toBe(true);
+        expect(result.current.buildPageHref(2)).toBe(
+            '/conversations?category=support&status=open&assigned_agent_uuid=agent-1&inbox_uuids=in-1&tab=mine&q=refund&page=2',
+        );
+        expect(visit).not.toHaveBeenCalled();
+    });
+
+    it('exposes a stable setAvailability callback that updates liveAvailability without a broadcast or duplicate subscriptions (UNIT003 + INT002)', () => {
+        const conversations = [CONVERSATION_1, CONVERSATION_2];
+        const filters = { category: '', status: '' as const, assigned_agent_uuid: '' };
+        const agents = [AGENT];
+        const { result, rerender } = renderHook(
+            ({ initialAvailability }: { initialAvailability: string }) =>
+                useConversationsRealtime({
+                    activeTenantUuid: TENANT.uuid,
+                    selectedConversationUuid: DETAIL_1.uuid,
+                    conversations,
+                    selectedConversation: DETAIL_1,
+                    filters,
+                    agents,
+                    initialAvailability,
+                }),
+            { initialProps: { initialAvailability: 'online' } },
+        );
+
+        const firstSetter = result.current.setAvailability;
+        expect(result.current.liveAvailability).toBe('online');
+
+        act(() => {
+            firstSetter('away');
+        });
+        expect(result.current.liveAvailability).toBe('away');
+
+        rerender({ initialAvailability: 'online' });
+        expect(result.current.setAvailability).toBe(firstSetter);
+        expect(result.current.liveAvailability).toBe('away');
     });
 });

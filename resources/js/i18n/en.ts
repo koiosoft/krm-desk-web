@@ -56,6 +56,8 @@ export const en = {
     'conversations.filters.searchPlaceholder': 'Search contact or message...',
     'conversations.filters.inboxPlaceholder': 'Filter inboxes...',
     'conversations.filters.searchAndFilters': 'Search and filters',
+    'conversations.filters.clear': 'Clear filters',
+    'conversations.filters.clearSearch': 'Clear search',
     'conversations.filters.removeInbox': 'Remove {inbox}',
 
     'conversations.actions.resolve': 'Resolve',
@@ -67,8 +69,19 @@ export const en = {
     'conversations.actions.openInNewTab': 'Open in separate tab',
 
     'conversations.window.title': 'WhatsApp 24h Window',
+    'conversations.window.active': '24h window active',
     'conversations.window.expiring': '24h window expires in less than 4h',
     'conversations.window.expired': '24h window expired',
+
+    'conversations.pagination.page': 'Page {current} of {last}',
+    'conversations.pagination.previous': 'Previous',
+    'conversations.pagination.next': 'Next',
+
+    'conversations.empty.title': 'No conversations match the current filters',
+    'conversations.empty.description': 'Try adjusting your search or filters to see more conversations.',
+
+    'conversations.row.unassigned': 'Unassigned',
+    'conversations.row.unread': '{count} unread',
 
     'conversations.composer.reply': 'Reply',
     'conversations.composer.internalNote': 'Internal note',
@@ -84,6 +97,9 @@ export const en = {
     'conversations.info.closePanel': 'Close conversation panel',
 
     'conversations.reconnect.banner': 'Real-time connection lost. Reconnecting...',
+    'conversations.reconnect.disconnected': 'Disconnected from real-time server.',
+    'conversations.reconnect.reconnecting': 'Reconnecting in real time...',
+    'conversations.reconnect.failed': 'Failed to restore real-time connection.',
     'conversations.reconnect.retry': 'Retry now',
     'conversations.reconnect.offline': 'Offline',
 

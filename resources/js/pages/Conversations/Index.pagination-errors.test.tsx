@@ -112,7 +112,7 @@ vi.mock('@inertiajs/react', async () => {
             clearErrors: vi.fn(),
             reset: vi.fn(),
         }),
-        usePage: () => ({ props: {}, url: '/conversations' }),
+        usePage: () => ({ props: { locale: 'en' }, url: '/conversations' }),
     };
 });
 
@@ -314,6 +314,7 @@ function makeProps(options: {
         auth: { user: { name: 'Agent Smith', email: 'agent@example.test' } },
         active_tenant: TENANT,
         tenants: [TENANT],
+        locale: 'en',
         membership: { role: 'agent', availability: 'online', last_active_at: null },
         status: null,
         conversations: options.paginator,
@@ -456,8 +457,8 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         const { unmount } = render(<ConversationsIndex {...makeProps({ paginator: first, selected: null })} />);
 
         let nav = getPaginationNav();
-        const disabledPrevious = within(nav).getByRole('button', { name: 'Previous' }) as HTMLButtonElement;
-        expect(disabledPrevious.disabled).toBe(true);
+        const disabledPrevious = within(nav).getByText('Previous').closest('[aria-disabled="true"]') as HTMLElement;
+        expect(disabledPrevious).toBeTruthy();
         expect(disabledPrevious.getAttribute('href')).toBeNull();
         expectValidPageParam(within(nav).getByRole('link', { name: 'Next' }).getAttribute('href') ?? '', 12);
         fireEvent.click(disabledPrevious);
@@ -469,8 +470,8 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         render(<ConversationsIndex {...makeProps({ paginator: last, selected: null })} />);
 
         nav = getPaginationNav();
-        const disabledNext = within(nav).getByRole('button', { name: 'Next' }) as HTMLButtonElement;
-        expect(disabledNext.disabled).toBe(true);
+        const disabledNext = within(nav).getByText('Next').closest('[aria-disabled="true"]') as HTMLElement;
+        expect(disabledNext).toBeTruthy();
         expect(disabledNext.getAttribute('href')).toBeNull();
         expectValidPageParam(within(nav).getByRole('link', { name: 'Previous' }).getAttribute('href') ?? '', 12);
         fireEvent.click(disabledNext);
@@ -483,7 +484,10 @@ describe('Conversations/Index pagination null-page safety (UIT002)', () => {
         expect(paginator.links.some((link) => link.page === null)).toBe(true);
 
         render(<ConversationsIndex {...makeProps({ paginator, selected: null })} />);
-        expect(screen.queryByRole('navigation', { name: 'Conversation pagination' })).toBeNull();
+        const nav = getPaginationNav();
+        expect(within(nav).queryAllByRole('link')).toHaveLength(0);
+        expect(within(nav).getByText('Previous').closest('[aria-disabled="true"]')).toBeTruthy();
+        expect(within(nav).getByText('Next').closest('[aria-disabled="true"]')).toBeTruthy();
         expect(screen.queryByText('...')).toBeNull();
         expect(mockRouterVisit).not.toHaveBeenCalled();
     });
@@ -834,8 +838,8 @@ describe('Conversations/Index combined-filter pagination and error compatibility
         );
 
         const nav = getPaginationNav();
-        const disabledPrevious = within(nav).getByRole('button', { name: 'Previous' }) as HTMLButtonElement;
-        expect(disabledPrevious.disabled).toBe(true);
+        const disabledPrevious = within(nav).getByText('Previous').closest('[aria-disabled="true"]') as HTMLElement;
+        expect(disabledPrevious).toBeTruthy();
         expectValidPageParam(within(nav).getByRole('link', { name: 'Next' }).getAttribute('href') ?? '', 5);
         fireEvent.click(disabledPrevious);
         expect(mockRouterVisit).not.toHaveBeenCalled();
@@ -852,7 +856,7 @@ describe('Conversations/Index combined-filter pagination and error compatibility
         expect(emptyProps.conversations.total).toBe(0);
 
         rerender(<ConversationsIndex {...emptyProps} />);
-        expect(screen.queryByRole('navigation', { name: 'Conversation pagination' })).toBeNull();
+        expect(within(getPaginationNav()).queryAllByRole('link')).toHaveLength(0);
         expect(screen.getByText('No conversations match the current filters')).toBeTruthy();
         expect(mockRouterVisit).not.toHaveBeenCalled();
     });
