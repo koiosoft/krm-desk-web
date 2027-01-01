@@ -21,7 +21,7 @@ Implement shared, explicitly applied conversation filters in a collapsible deskt
 - TASK002 [ ] Configure autonomous production-build Playwright browser projects and ignore their generated artifacts. [ASSET: ./assets/TASK002_spec.md]
 - TASK003 [ ] Isolate browser specs from Vitest discovery and frontend production bundles. [ASSET: ./assets/TASK003_spec.md]
 - TASK004 [ ] Include browser tooling in the existing TypeScript checking scope. [ASSET: ./assets/TASK004_spec.md]
-- TASK005 [ ] Ensure the existing lint command checks browser tooling. [CONTEXT_REQUIRED: The file defining vp check and lint.ignorePatterns was not supplied; identify its existing path before editing, and change at most that one file.] [ASSET: ./assets/TASK005_spec.md]
+- TASK005 [ ] Ensure the existing lint command checks browser tooling. [CONTEXT_REQUIRED: The file defining vp check and lint.ignorePatterns was not supplied; it is vite.config.ts, already in TASK003's scope; identify it before editing, and change at most that one file.] [ASSET: ./assets/TASK005_spec.md]
 - TASK006 [ ] Add the optional status-count type in resources/js/types/conversation.ts. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
 - TASK007 [ ] Add a panel-specific reset to resources/js/hooks/useConversationFilters.ts. [ASSET: ./assets/TASK007_spec.md]
@@ -59,7 +59,7 @@ Implement shared, explicitly applied conversation filters in a collapsible deskt
 - INT004 [ ] Implement e2e/support/inertia-fixtures.ts as browser-test support that reads public/build/manifest.json, resolves the resources/js/app.tsx entry and emitted CSS, and serves escaped Inertia bootstrap HTML without /@vite/client or React Refresh preambles. Respond to X-Inertia navigation with valid page JSON and headers, applying actual CSV inbox/channel filters, tab, q, ai_state, window, category, status, assigned_agent_uuid, and pagination in memory.
 - INT005 [ ] In e2e/support/inertia-fixtures.ts, provide fixtures with status_counts present and absent, deterministic server totals and category/agent data, successful presence heartbeat/availability and locale responses, and a 204 disconnect response. Abort unexpected API or WebSocket traffic and install console.error/pageerror collection before loading the page; require no Go server, database, or external credentials.
 - INT006 [ ] Validate tooling isolation and regression gates: install or cache Chromium with npx playwright install chromium, confirm the preview manifest readiness URL returns 200, and verify npm run types:check, npm run check, npm run build, npm run build:ssr, npx vitest run, and npm run test:e2e succeed with real CLI evidence. Require at least 220 Vitest tests, no E2E discovery by Vitest, and no test/spec chunks in public/build/ or bootstrap/ssr/.
-- INT007 [ ] Keep Index.composer-remount.test.tsx, Inboxes/Index.*.test.tsx, and tokens.test.ts unchanged and passing; inspect the final diff for no Go, MessageComposer.tsx, docs/ui-specs/**, prohibited clean-room directories, or design-system source changes, and no new typing/lint suppressions.
+- INT007 [ ] Keep Index.composer-remount.test.tsx, Inboxes/Index.*.test.tsx, and tokens.test.ts unchanged and passing; inspect the final diff for no Go, MessageComposer.tsx, docs/ui-specs/**, prohibited clean-room directories, or design-system source changes (.sdd/core/specs/DESIGN_SYSTEM.md is pending deletion: it must not be modified or used as a source of literals), and no new typing/lint suppressions.
 
 ## End Integration Test List
 
@@ -140,5 +140,6 @@ Implement shared, explicitly applied conversation filters in a collapsible deskt
     - ACK049 [ ] Both dictionaries have identical keys and interpolation contracts.
     - ACK050 [ ] All new panel controls and dynamic footer labels are localized.
     - ACK051 [ ] Existing translations remain usable and i18n parity checks remain satisfied.
+    - ACK052 [ ] Closure evidence for every task and test records real CLI output (exit codes and counts), including Playwright alongside Vitest for UI closures.
 
 ## End Reviewer List

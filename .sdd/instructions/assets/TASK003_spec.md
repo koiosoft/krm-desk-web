@@ -1,3 +1,3 @@
 ## Specification: TASK003
 Extend exclusions in vitest.config.ts to omit e2e/** and *.spec.ts while retaining existing unit-test discovery and exclusions; Vitest must not execute Playwright specs.
-Extend the Inertia page glob and exclude-inertia-test-pages handling in vite.config.ts from excluding only pages/**/*.test.* to also excluding *.spec.ts and e2e/**; preserve existing test-page exclusions for both client and SSR builds.
+Extend the Inertia page glob and exclude-inertia-test-pages handling in vite.config.ts from excluding only pages/**/*.test.* to also excluding *.spec.ts and e2e/**; preserve existing test-page exclusions for both client and SSR builds. This is the same file TASK005 edits for `lint.ignorePatterns`: touch only the `exclude-inertia-test-pages` plugin replacement here and leave the `lint`/`fmt` blocks to TASK005.

@@ -1,3 +1,3 @@
 ## Specification: TASK005
-Update the existing lint configuration file, whose path must be identified, so npm run check includes e2e/**/*.ts and playwright.config.ts rather than excluding them through lint.ignorePatterns or restricted input globs.
+Update the existing lint configuration in vite.config.ts (the file that defines `lint.ignorePatterns`, `lint.options`, and `fmt`, consumed by `npm run check` -> `vp check`) so npm run check includes e2e/**/*.ts and playwright.config.ts rather than excluding them through lint.ignorePatterns or restricted input globs. Note that vite.config.ts is also edited by TASK003 for the Inertia page glob; keep both changes minimal and independent, and change no other file.
 Retain denyWarnings true, typeAware true, and typeCheck true in that existing lint configuration; preserve the project's 120-column formatting, four-space indentation, and single quotes.
