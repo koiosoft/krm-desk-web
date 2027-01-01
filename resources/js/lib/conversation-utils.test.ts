@@ -368,6 +368,15 @@ describe('conversation-utils helpers (UNIT001)', () => {
             getWhatsAppWindowState(
                 {
                     inbox: { channel: 'whatsapp' },
+                    messaging_window_expires_at: new Date(nowMs - 1_000).toISOString(),
+                },
+                nowMs,
+            ),
+        ).toBe('expired');
+        expect(
+            getWhatsAppWindowState(
+                {
+                    inbox: { channel: 'whatsapp' },
                     messaging_window_expires_at: new Date(
                         nowMs + WHATSAPP_WINDOW_EXPIRING_THRESHOLD_MS - 1,
                     ).toISOString(),

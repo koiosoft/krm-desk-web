@@ -36,8 +36,8 @@ export function ThreadList({
     className,
 }: ThreadListProps) {
     const t = createTranslator(locale);
-    const currentPage = Math.max(1, pagination.current_page);
     const lastPage = Math.max(1, pagination.last_page);
+    const currentPage = Math.min(lastPage, Math.max(1, pagination.current_page));
     const hasPrevious = currentPage > 1;
     const hasNext = currentPage < lastPage;
     const activeTypers = Object.values(typingIndicators);
@@ -51,7 +51,7 @@ export function ThreadList({
                 {conversations.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 py-12 text-center">
                         <div className="flex size-10 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                            <Inbox className="size-5" strokeWidth={1.75} aria-hidden="true" />
+                            <Inbox className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </div>
                         <div className="flex max-w-xs flex-col gap-1">
                             <p className="text-sm font-medium text-foreground">{t('conversations.empty.title')}</p>
@@ -102,7 +102,7 @@ export function ThreadList({
                             preserveState
                             className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-7 gap-1 px-2 text-xs')}
                         >
-                            <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <ChevronLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
                             <span>{t('conversations.pagination.previous')}</span>
                         </Link>
                     ) : (
@@ -113,7 +113,7 @@ export function ThreadList({
                                 'pointer-events-none h-7 gap-1 px-2 text-xs opacity-50',
                             )}
                         >
-                            <ChevronLeft className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <ChevronLeft className="size-4" strokeWidth={1.75} aria-hidden="true" />
                             <span>{t('conversations.pagination.previous')}</span>
                         </span>
                     )}
@@ -126,7 +126,7 @@ export function ThreadList({
                             className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'h-7 gap-1 px-2 text-xs')}
                         >
                             <span>{t('conversations.pagination.next')}</span>
-                            <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <ChevronRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </Link>
                     ) : (
                         <span
@@ -137,7 +137,7 @@ export function ThreadList({
                             )}
                         >
                             <span>{t('conversations.pagination.next')}</span>
-                            <ChevronRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                            <ChevronRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </span>
                     )}
                 </div>

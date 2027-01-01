@@ -1,4 +1,4 @@
-import { Camera, ChevronDown, Globe, Mail, MessageCircle, ShoppingBag, X } from 'lucide-react';
+import { ChevronDown, X } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -6,6 +6,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
 import { createTranslator, type SupportedLocale } from '@/i18n';
+import { CHANNEL_COLOR_CLASSES, CHANNEL_ICONS } from '@/lib/conversation-utils';
 import { cn } from '@/lib/utils';
 import type { ConversationInbox, Inbox, InboxChannel } from '@/types';
 
@@ -21,33 +22,16 @@ export interface InboxScopeRibbonProps {
     readonly className?: string;
 }
 
-const CHANNEL_COLOR_CLASSES: Record<InboxChannel, string> = {
-    whatsapp: 'text-channel-whatsapp',
-    meta: 'text-channel-instagram',
-    mercadolibre: 'text-channel-mercadolibre',
-    livechat: 'text-channel-livechat',
-    email: 'text-channel-email',
-};
-
 function ChannelMicroIcon({ channel, className }: { channel: InboxChannel; className?: string }) {
-    const iconProps = {
-        className: cn('size-4 shrink-0', CHANNEL_COLOR_CLASSES[channel], className),
-        strokeWidth: 1.75,
-        'aria-hidden': true as const,
-    };
+    const Icon = CHANNEL_ICONS[channel];
 
-    switch (channel) {
-        case 'whatsapp':
-            return <MessageCircle {...iconProps} />;
-        case 'meta':
-            return <Camera {...iconProps} />;
-        case 'mercadolibre':
-            return <ShoppingBag {...iconProps} />;
-        case 'livechat':
-            return <Globe {...iconProps} />;
-        case 'email':
-            return <Mail {...iconProps} />;
-    }
+    return (
+        <Icon
+            className={cn('size-4 shrink-0', CHANNEL_COLOR_CLASSES[channel], className)}
+            strokeWidth={1.75}
+            aria-hidden="true"
+        />
+    );
 }
 
 export function InboxScopeRibbon({
@@ -123,63 +107,37 @@ export function InboxScopeRibbon({
                                 </span>
                             ))}
 
-                            {mobileOverflow > 0 ? (
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        data-slot="inbox-overflow-mobile"
-                                        className="h-7 gap-1 rounded-full px-2.5 text-xs font-medium tabular-nums md:hidden"
-                                    >
-                                        <span>+{mobileOverflow}</span>
-                                        <ChevronDown
-                                            className="size-4 shrink-0"
-                                            strokeWidth={1.75}
-                                            aria-hidden="true"
-                                        />
-                                    </Button>
-                                </PopoverTrigger>
-                            ) : null}
-
-                            {desktopOverflow > 0 ? (
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        data-slot="inbox-overflow-desktop"
-                                        className="hidden h-7 gap-1 rounded-full px-2.5 text-xs font-medium tabular-nums md:inline-flex"
-                                    >
-                                        <span>+{desktopOverflow}</span>
-                                        <ChevronDown
-                                            className="size-4 shrink-0"
-                                            strokeWidth={1.75}
-                                            aria-hidden="true"
-                                        />
-                                    </Button>
-                                </PopoverTrigger>
-                            ) : (
-                                <PopoverTrigger asChild>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        aria-label={t('conversations.filters.channelsAndInboxes')}
-                                        data-slot="inbox-scope-trigger"
-                                        className={cn(
-                                            'h-7 rounded-full px-2 text-xs font-medium text-on-surface-variant',
-                                            mobileOverflow > 0 ? 'hidden md:inline-flex' : 'inline-flex',
-                                        )}
-                                    >
-                                        <ChevronDown
-                                            className="size-4 shrink-0"
-                                            strokeWidth={1.75}
-                                            aria-hidden="true"
-                                        />
-                                    </Button>
-                                </PopoverTrigger>
-                            )}
+                            <PopoverTrigger asChild>
+                                <Button
+                                    type="button"
+                                    variant={mobileOverflow > 0 || desktopOverflow > 0 ? 'outline' : 'ghost'}
+                                    size="sm"
+                                    aria-label={
+                                        desktopOverflow === 0
+                                            ? t('conversations.filters.channelsAndInboxes')
+                                            : undefined
+                                    }
+                                    data-slot="inbox-scope-trigger"
+                                    className={cn(
+                                        'h-7 gap-1 rounded-full text-xs font-medium tabular-nums',
+                                        mobileOverflow > 0 || desktopOverflow > 0
+                                            ? 'px-2.5'
+                                            : 'px-2 text-on-surface-variant',
+                                    )}
+                                >
+                                    {mobileOverflow > 0 ? (
+                                        <span data-slot="inbox-overflow-mobile" className="md:hidden">
+                                            +{mobileOverflow}
+                                        </span>
+                                    ) : null}
+                                    {desktopOverflow > 0 ? (
+                                        <span data-slot="inbox-overflow-desktop" className="hidden md:inline">
+                                            +{desktopOverflow}
+                                        </span>
+                                    ) : null}
+                                    <ChevronDown className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                                </Button>
+                            </PopoverTrigger>
                         </>
                     )}
 

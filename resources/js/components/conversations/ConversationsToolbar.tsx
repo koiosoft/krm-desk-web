@@ -123,6 +123,7 @@ export function ConversationsToolbar({
 
     const handleTabSelect = (tab: ConversationTab) => {
         cancelPendingSearch();
+        setDraftQuery(searchQuery);
         onTabChange(tab);
     };
 
@@ -210,7 +211,7 @@ export function ConversationsToolbar({
                         onKeyDown={handleSearchKeyDown}
                         placeholder={t('conversations.filters.searchPlaceholder')}
                         aria-label={t('conversations.filters.searchPlaceholder')}
-                        className="h-9 bg-background pr-8 pl-8 text-sm"
+                        className="h-9 bg-background pr-9 pl-8 text-sm"
                     />
                     {draftQuery.length > 0 ? (
                         <Button

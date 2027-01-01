@@ -367,4 +367,51 @@ describe('AppLayout locale and availability updates (INT001)', () => {
             t('en', 'availability.away'),
         );
     });
+
+    it('updates local availability in uncontrolled mode after confirmation and preserves previous state on failure', async () => {
+        const user = userEvent.setup();
+        setPage({
+            url: '/dashboard',
+            props: {
+                locale: 'en',
+                membership: { availability: 'offline' },
+            },
+        });
+        mockUpdatePresenceAvailability.mockResolvedValueOnce({
+            availability: 'online',
+            last_active_at: '2026-12-31T21:00:00Z',
+        });
+
+        render(
+            <AppLayout>
+                <div>Dashboard</div>
+            </AppLayout>,
+        );
+
+        expect(screen.getByRole('button', { name: t('en', 'availability.label') }).textContent).toContain(
+            t('en', 'availability.offline'),
+        );
+
+        await user.click(screen.getByRole('button', { name: t('en', 'availability.label') }));
+        await user.click(screen.getByRole('menuitem', { name: t('en', 'availability.online') }));
+
+        await waitFor(() => {
+            expect(mockUpdatePresenceAvailability).toHaveBeenCalledWith('online');
+            expect(screen.getByRole('button', { name: t('en', 'availability.label') }).textContent).toContain(
+                t('en', 'availability.online'),
+            );
+        });
+
+        mockUpdatePresenceAvailability.mockResolvedValueOnce(null);
+
+        await user.click(screen.getByRole('button', { name: t('en', 'availability.label') }));
+        await user.click(screen.getByRole('menuitem', { name: t('en', 'availability.away') }));
+
+        await waitFor(() => {
+            expect(mockUpdatePresenceAvailability).toHaveBeenCalledWith('away');
+        });
+        expect(screen.getByRole('button', { name: t('en', 'availability.label') }).textContent).toContain(
+            t('en', 'availability.online'),
+        );
+    });
 });

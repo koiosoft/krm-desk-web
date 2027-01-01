@@ -79,7 +79,7 @@ function availabilityDotClass(availability: AgentAvailability, connectionStatus?
     }
 
     if (availability === 'away') {
-        return 'bg-warning-border';
+        return 'bg-on-warning-container';
     }
 
     return 'bg-muted-foreground';
@@ -163,7 +163,7 @@ export function AppLayout({
     const t = createTranslator(resolvedLocale);
     const rawSupportedLocales = Array.isArray(props.supported_locales) ? props.supported_locales : SUPPORTED_LOCALES;
     const supportedLocales = rawSupportedLocales
-        .map((code) => resolveLocale(code))
+        .filter((code): code is SupportedLocale => (SUPPORTED_LOCALES as readonly string[]).includes(code))
         .filter((code, index, list) => list.indexOf(code) === index);
     const availableLocales: readonly SupportedLocale[] =
         supportedLocales.length > 0 ? supportedLocales : SUPPORTED_LOCALES;
