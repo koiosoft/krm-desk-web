@@ -56,8 +56,8 @@ Implementation and review tasks **MUST** consult the verified skill folders unde
 - Changes **MUST** use minimal, scoped diffs matching sibling files and avoid unrelated refactoring.
 - Backend code **MUST** stay formatted (`gofmt`), vetted (`go vet ./...`), and race-checked on critical packages.
 - Frontend code **MUST** pass `npm run types:check`, `npm run check` (`vp check`, 0 errors / 0 warnings), and builds.
-- **UI tests (`run_ui: true`)** run exclusively via `npx vitest run` (`jsdom`). Playwright, Cypress, and Puppeteer are forbidden.
-- **SDD Closure Discipline:** Never mark artifacts as `Completed` or approve ACKs with an empty `## Justification`. Every closure **MUST** include real CLI execution evidence (exit codes and test counts).
+- **UI verification (`run_ui: true`)** requires both `npx vitest run` (`jsdom`) for unit/component tests and **Playwright** (`@playwright/test`) for real-browser verification (computed layout, desktop/mobile breakpoints, `@container` queries, overflow/scroll containment, and critical interactive flows). Cypress and Puppeteer are forbidden.
+- **SDD Closure Discipline:** Never mark artifacts as `Completed` or approve ACKs with an empty `## Justification`. Every closure **MUST** include real CLI execution evidence (exit codes and test counts); UI closures **MUST** include Playwright CLI execution evidence alongside Vitest.
 
 ## 10. Domain Invariants (Localization, Pause Audit & Presence)
 - **Language-agnostic backend:** System-generated internal notes persist closed ASCII event codes (`system_event`) and bounded parameters under a sanitized whitelist (`system_params`), while retaining `body` for backwards compatibility.

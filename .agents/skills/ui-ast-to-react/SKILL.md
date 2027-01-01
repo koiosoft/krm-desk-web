@@ -101,3 +101,4 @@ Before completing or approving any UI task derived from an AST:
 - [ ] All user-facing copy comes from `resources/js/i18n/` (`t()` / `createTranslator()` and `formatSystemEvent()` for system messages) with exact `es`/`en` parity and deterministic SSR resolution from `PageProps.locale`.
 - [ ] All numeric counters, timestamps, and timers use `tabular-nums`; all flex-truncated children include `min-w-0`.
 - [ ] All gates pass with `exit 0`: `npm run types:check`, `npm run check` (`0 errors / 0 warnings`), `npm run build`, `npm run build:ssr`, `npx vitest run`.
+- [ ] **Playwright** (`@playwright/test`) passes with `exit 0` across desktop and mobile breakpoints, verifying computed layout, `@container` behavior, overflow/scroll containment, and critical interactive flows.

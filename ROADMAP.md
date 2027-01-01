@@ -2,9 +2,9 @@
 
 > **Regla de separación:** Este archivo es el único lugar destinado a hitos completados, secuencia de olas y trabajo futuro. Toda la documentación técnica (`.sdd/core/`, `ARCHITECTURE.md`, `docs/architecture/`) describe únicamente el estado vigente del sistema en tiempo presente.
 
-- **Última actualización:** 2026-12-31
-- **Último hito cerrado:** Sprint 2B-2B — Ola 2 (`2B-2B.2`, commit `3554f75`)
-- **Foco activo:** Sprint 2B-2B (`PR-7`) → **Ola 3A (`2B-2B.3A`: Shell + Bandeja Base)**
+- **Última actualización:** 2027-01-01
+- **Último hito cerrado:** Sprint 2B-2B — Ola 3A (`2B-2B.3A`, commit `94b6553`)
+- **Foco activo:** Sprint 2B-2B (`PR-7`) → **Ola 3B (`2B-2B.3B`: Filtros Reactivos + Setup Playwright)**
 - **Hito objetivo actual:** Dogfooding de KOIOSOFT (Tenant #1) en producción real
 
 ---
@@ -21,8 +21,8 @@
 
 - [x] **Ola 1 (`2B-2B.1`) — Cimientos Frontend** (`fcf60d6`, `9174a4c`): 24 tokens semánticos Layer-2 (`app.css` + `tokens.test.ts`), 9 primitivas `shadcn/ui` nuevas (16 totales), contratos TS `000200`, módulo nativo `resources/js/i18n/` (`es`/`en`, 88 llaves) y `updatePresenceAvailability`.
 - [x] **Ola 2 (`2B-2B.2`) — Extracción *Strangler Fig*** (`3554f75`): extracción de `conversation-utils.ts` (helpers puros + `conversationLiveReducer` + serialización CSV), `useConversationFilters.ts`, `useConversationsRealtime.ts` (*single-flight* `only: ['conversations', 'tab_counts', 'filtered_total', 'inboxes']`), `ConversationBadges.tsx` y exclusión de tests en bundle cliente/SSR (`164/164` tests Vitest).
-- [→] **Ola 3A (`2B-2B.3A`) — App Shell + Bandeja Base:** nuevo `AppLayout` (navbar `52px`, 1 fila móvil, idioma vía `POST /locale` y disponibilidad global vía `POST /presence/availability`), `InboxScopeRibbon` (`+N more ▾`), `ConversationsToolbar`, `ThreadList`/`ThreadRow` (`@container` Desktop + 3 líneas Mobile) y `scroll-area.tsx` si aplica. *(Specs: `01-desktop-list`, `05-mobile-list`, popover `+N more` de `04-desktop-popovers`.)*
-- [ ] **Ola 3B (`2B-2B.3B`) — Filtros Reactivos:** `<FiltersContent/>` compartido en Sidebar colapsable Desktop (`≥768px`) y Bottom Sheet `85dvh` Mobile (`<768px`) con `open_count`, modos IA (`Sofía IA`, `AI Paused`, `Human`) y estados reales (`Open`, `Abandoned`, `Resolved`). *(Specs: `03-desktop-filters-sidebar`, `06-mobile-filters-sheet`.)*
+- [x] **Ola 3A (`2B-2B.3A`) — App Shell + Bandeja Base** (`94b6553`): nuevo `AppLayout` (navbar `52px`, 1 fila móvil, idioma vía `POST /locale` y disponibilidad global vía `POST /presence/availability`), `InboxScopeRibbon` (`+N more ▾`), `ConversationsToolbar`, `ThreadList`/`ThreadRow` (`@container` Desktop + 3 líneas Mobile) y `scroll-area.tsx` si aplica. *(Specs: `01-desktop-list`, `05-mobile-list`, popover `+N more` de `04-desktop-popovers`.)*
+- [→] **Ola 3B (`2B-2B.3B`) — Filtros Reactivos + Setup Playwright:** `<FiltersContent/>` compartido en Sidebar colapsable Desktop (`≥768px`) y Bottom Sheet `85dvh` Mobile (`<768px`) con `open_count`, modos IA (`Sofía IA`, `AI Paused`, `Human`) y estados reales (`Open`, `Abandoned`, `Resolved`), junto con setup de **Playwright** (`@playwright/test`). *(Specs: `03-desktop-filters-sidebar`, `06-mobile-filters-sheet`.)*
 - [ ] **Ola 4 (`2B-2B.4`) — Visor de Chat + Panel `(i)` + Retiro del Monolito:** `<ConversationDetail/>` (overlay no bloqueante + `Pin` `≥1440px` + `↗` + fullscreen Mobile), `<ThreadDetailsContent/>` `(i)` con `POST /assign` y `item_title`, acciones `Take Control` / `Return to AI` / `Resolve` / `POST /read`, renderizado traducido de los 8 `system_event`, compositor 24 h y retiro de tarjetas de prueba legadas. *(Specs: `02-desktop-chat-panel`, bloque `(i)` de `04-desktop-popovers`, `07-mobile-chat-fullscreen`.)*
 
 ### 1.3. Cierre `PR-7` y Arranque de Dogfooding
