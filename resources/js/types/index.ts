@@ -23,6 +23,7 @@ export type {
     ConversationInbox,
     ConversationInteractionType,
     ConversationStatus,
+    ConversationStatusCounts,
     ConversationTab,
     ConversationTabCounts,
     ConversationTypingEvent,

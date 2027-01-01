@@ -102,7 +102,7 @@ export interface FiltersContentProps {
 }
 
 function getInboxOpenCount(inbox: SelectableInbox): number | undefined {
-    if ('open_count' in inbox && typeof inbox.open_count === 'number') {
+    if ('open_count' in inbox && typeof inbox.open_count === 'number' && Number.isFinite(inbox.open_count)) {
         return inbox.open_count;
     }
     return undefined;
@@ -378,7 +378,9 @@ export function FiltersContent({
                                 )}
                             >
                                 <span>{label}</span>
-                                {typeof count === 'number' && <span className="tabular-nums opacity-80">{count}</span>}
+                                {typeof count === 'number' && Number.isFinite(count) && (
+                                    <span className="tabular-nums opacity-80">{count}</span>
+                                )}
                             </button>
                         );
                     })}

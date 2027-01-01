@@ -68,7 +68,7 @@ export function FiltersSidebar({
         }
 
         const handleKeyDown = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && !event.defaultPrevented) {
                 onClose();
             }
         };
@@ -166,17 +166,15 @@ export function FiltersSidebar({
             </div>
 
             <footer className="flex shrink-0 items-center justify-between gap-3 border-t border-border px-4 py-3">
-                {typeof matchingCount === 'number' ? (
+                {typeof matchingCount === 'number' && Number.isFinite(matchingCount) && (
                     <span
                         className="truncate text-xs text-on-surface-subtle tabular-nums"
                         data-testid="drawer-footer-count"
                     >
                         {t('conversations.filters.matchingCount', { count: String(matchingCount) })}
                     </span>
-                ) : (
-                    <span />
                 )}
-                <Button type="button" size="sm" className="shrink-0" onClick={handleApply}>
+                <Button type="button" size="sm" className="ml-auto shrink-0" onClick={handleApply}>
                     {t('conversations.filters.apply')}
                 </Button>
             </footer>

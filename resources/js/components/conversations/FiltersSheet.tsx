@@ -116,7 +116,7 @@ export function FiltersSheet({
     const matchesApplied = isSameFilterSemantics(draft, appliedFilters);
 
     const confirmLabel = matchesApplied
-        ? typeof matchingCount === 'number'
+        ? typeof matchingCount === 'number' && Number.isFinite(matchingCount)
             ? t('conversations.filters.showCountThreads', { count: String(matchingCount) })
             : t('conversations.filters.showThreads')
         : t('conversations.filters.apply');
@@ -206,7 +206,7 @@ export function FiltersSheet({
                     />
                 </div>
 
-                <SheetFooter className="mt-0 shrink-0 flex-row items-center justify-between gap-3 border-t border-border bg-surface px-4 pt-3 pb-[env(safe-area-inset-bottom)]">
+                <SheetFooter className="mt-0 shrink-0 flex-row items-center justify-between gap-3 border-t border-border bg-surface px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
                     <Button
                         type="button"
                         variant="ghost"

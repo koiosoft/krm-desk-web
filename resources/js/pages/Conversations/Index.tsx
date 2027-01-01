@@ -172,10 +172,14 @@ export default function ConversationsIndex({
     });
 
     const [isFiltersOpen, setIsFiltersOpen] = useState(false);
-    const [isDesktop, setIsDesktop] = useState(false);
+    const [isDesktop, setIsDesktop] = useState<boolean | null>(null);
 
     useEffect(() => {
-        if (!isBrowser() || typeof window.matchMedia !== 'function') {
+        if (!isBrowser()) {
+            return;
+        }
+        if (typeof window.matchMedia !== 'function') {
+            setIsDesktop(false);
             return;
         }
         const mediaQuery = window.matchMedia('(min-width: 768px)');
@@ -576,7 +580,7 @@ export default function ConversationsIndex({
                 ) : null}
 
                 <div className="flex min-h-0 flex-1 overflow-hidden">
-                    {isDesktop ? (
+                    {isDesktop === true ? (
                         <FiltersSidebar
                             open={isFiltersOpen}
                             onClose={() => setIsFiltersOpen(false)}
@@ -591,7 +595,7 @@ export default function ConversationsIndex({
                             ribbonVisibleCount={3}
                             categories={discoveredCategories}
                         />
-                    ) : (
+                    ) : isDesktop === false ? (
                         <FiltersSheet
                             open={isFiltersOpen}
                             onOpenChange={setIsFiltersOpen}
@@ -606,7 +610,7 @@ export default function ConversationsIndex({
                             ribbonVisibleCount={1}
                             categories={discoveredCategories}
                         />
-                    )}
+                    ) : null}
 
                     <div
                         className={cn(
