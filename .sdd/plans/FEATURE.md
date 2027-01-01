@@ -25,7 +25,7 @@ El valor es de usuario final y de proceso: el agente de soporte obtiene filtrado
    - `playwright.config.ts` con specs en `e2e/` (`*.spec.ts`), proyectos/perfiles explícitos **Desktop `1280×800`** y **Mobile `390×844`**, `webServer` que sirve el **build compilado** (`npm run build && npm run preview`, puerto `4173`, leyendo `public/build/manifest.json`) de forma autónoma — **no** dev server, para no depender del preamble de `@react-refresh`/`/@vite/client`; artefactos `test-results/` y `playwright-report/` (ignorados en `.gitignore`).
    - Scripts `test:e2e` **y `preview`** (`vp preview`) en `package.json` — `preview` no existe hoy y el `webServer` lo necesita.
    - Aislamiento total: `e2e/**` y `*.spec.ts` fuera de `vitest.config.ts` y del glob de páginas Inertia en `vite.config.ts`; **0 chunks `*.test*` / `*.spec*`** en `public/build/` y `bootstrap/ssr/`.
-   - `types:check` y `npm run check` ampliados para cubrir `e2e/` **y** `playwright.config.ts` (config encadenada o inclusión en `tsconfig.json` / `lint.ignorePatterns` sin excluirlos), sin aflojar `strict` (`0 any`, `0 @ts-ignore`, `0 eslint-disable`, `0 errors / 0 warnings`).
+   - `types:check` y `npm run check` ampliados para cubrir `e2e/` **y** `playwright.config.ts`: se añaden `"e2e/**/*.ts"` y `"playwright.config.ts"` directamente al `include` de `tsconfig.json` (que hoy solo lista `resources/js/**/*.ts`, `resources/js/**/*.tsx` y `vite.config.ts`) — **no** crear un `tsconfig.e2e.json` aparte. `tsconfig.json` ya tiene `"types": ["vite/client", "node"]`, suficiente para `@playwright/test`. No aflojar `strict` (`0 any`, `0 @ts-ignore`, `0 eslint-disable`, `0 errors / 0 warnings`), y `lint.ignorePatterns` no debe excluir `e2e/` ni `playwright.config.ts`.
 
 2. **Componente compartido `<FiltersContent/>`** (`resources/js/components/conversations/FiltersContent.tsx`)
    Componente único, reutilizable y **desacoplado de `usePage()`** (recibe todo por props tipadas), que renderiza las seis secciones derivadas de los ASTs `03-desktop-filters-sidebar` y `06-mobile-filters-sheet`:
@@ -35,14 +35,15 @@ El valor es de usuario final y de proceso: el agente de soporte obtiene filtrado
    | 1 | **Channels & Inboxes** | `channels`, `inbox_uuids` | `All inboxes` toggle (`toggle-all-inboxes-btn`), búsqueda `Filter inboxes` (`inbox-filter-search`), checklist agrupada por canal (`inbox-checklist`) con micro-ícono `--channel-*`, nombre de inbox y `open_count` (`tabular-nums`); hint `N inboxes selected · Showing 3 in ribbon (+N more)` |
    | 2 | **Handling Mode** | `ai_state` | `All` + `ai_active` (etiqueta `Sofía IA`, `--ai-*`) + `ai_paused` (`AI Paused`, `--warning-*`) + `human` (neutro) |
    | 3 | **Status** | `status` | `open` / `abandoned` / `resolved` (**nunca `Pending`**), con contador opcional `tabular-nums` |
-   | 4 | **WhatsApp 24h Window** | `window` | `Any` (sin valor) / `Expiring (<4h)` → `expiring` / `24h Expired` → `expired` |
+   | 4 | **WhatsApp 24h Window** | `window` | `Any` (sin valor) / `Expiring (<4h)` → `expiring` / `24h Expired` → `expired`. **Nota de trazabilidad:** `REQUIREMENTS.md §4.2` menciona "(p. ej. `All`, activa, por vencer `<4h`, expirada)"; el tipo real `ConversationWindowFilter` es `'expiring' \| 'expired'`, así que **no se inventa `'active'`** — `Any` es la ausencia de valor |
    | 5 | **Category** | `category` | Campo controlado con etiqueta accesible (`Category` / `Categoría`), normalizado con `trim`, con sugerencias derivadas de categorías conocidas |
-   | 6 | **Assigned Agent** | `assigned_agent_uuid` | Selector accesible (`Select` shadcn/ui) con `All agents` + agentes activos disponibles (preservando compatibilidad por UUID) |
+   | 6 | **Assigned Agent** | `assigned_agent_uuid` | Selector accesible (`Select` shadcn/ui) con `All agents` + agentes activos disponibles (preservando compatibilidad por UUID). **Destino de `CUSTOM_AGENT_FILTER_SENTINEL`:** la constante de `Index.tsx` solo se usaba en el `<aside>` legacy, así que se elimina junto con él; el selector **debe** seguir aceptando un UUID que no esté en `agents` (p. ej. `assigned_agent_uuid: 'agent-123'` en `Index.hardening-regression.test.tsx`) sin descartarlo ni romper el badge de conteo |
 
    - **Contrato de aplicación/limpieza:**
      - `Apply` / CTA del Sheet → `applyFilters(next)` (normaliza y serializa vía `buildFilterQueryParams`).
      - `Clear all` del panel (`clear-all-filters-btn` / `sheet-clear-all`) → limpia **solo** los filtros gestionados por el panel (`inbox_uuids`, `channels`, `ai_state`, `status`, `window`, `category`, `assigned_agent_uuid`) y **preserva `tab` y `q`** (contrato `clearPanelFilters`).
-   - Solo **una instancia activa** de controles de formulario en el DOM a la vez (sin labels/IDs duplicados entre Desktop y Mobile).
+   - Solo **una instancia activa** de controles de formulario en el DOM a la vez (sin labels/IDs duplicados entre Desktop y Mobile). Además, `<FiltersContent/>` **debe** usar un prefijo de IDs distinto al del ribbon — `InboxScopeRibbon` genera `id="inbox-scope-${inbox.uuid}"`, así que el panel usa p. ej. `filters-inbox-${inbox.uuid}` o `useId()` (D18).
+   - **Reutilización de constantes existentes:** importar `CHANNEL_ICONS`, `CHANNEL_COLOR_CLASSES`, `CHANNEL_LABELS`, `STATUS_LABELS` y el tipo `SelectableInbox` desde `resources/js/lib/conversation-utils.ts` **sin redefinir mapas locales** de canales o estados.
 
 3. **Contenedores responsivos**
    - `FiltersSidebar` (Desktop `≥768px`, `03-desktop-filters-sidebar`): sidebar izquierdo de `~290px`, `shrink-0 border-r border-border bg-surface`, ubicado **debajo de `InboxScopeRibbon` + `ConversationsToolbar`**; al abrirse **empuja horizontalmente** a `ThreadList` (que activa su degradación `@container` sin recortar controles ni generar scroll horizontal) y tiene scroll vertical interno (`min-h-0 overflow-y-auto`). Pie con `Showing N matching conversations` (`drawer-footer-count`) y botón primario **`Apply filters`** que aplica el borrador (D11).
@@ -120,46 +121,51 @@ No hay cambios de esquema de base de datos. El "data model" de esta ola es el **
 
 ```ts
 export interface FiltersContentProps {
-    filters: ConversationFilters;          // estado normalizado vigente
+    /** Borrador vigente. `<FiltersContent/>` es 100 % controlado: no guarda estado propio. */
+    draft: ConversationFilters;
+    /** Cambio del borrador (único dueño del estado = el contenedor). */
+    onDraftChange: (next: ConversationFilters) => void;
+    /** Filtros realmente aplicados (para decidir la etiqueta del CTA, D12). */
+    appliedFilters: ConversationFilters;
     inboxes: SelectableInbox[];            // ConversationInbox | Inbox (open_count? disponible)
     agents: Agent[];                       // agentes disponibles para el selector
     statusCounts?: ConversationStatusCounts; // opcional: sin valor ⇒ sin contador
     locale: SupportedLocale;
-    /** Aplica el borrador (Apply / Show N threads). */
-    onApply: (next: ConversationFilters) => void;
     /** Limpia solo los filtros del panel; PRESERVA tab y q. */
     onClearPanelFilters: () => void;
-    /** CTA del Sheet: aplica y cierra. */
-    onConfirm?: (next: ConversationFilters) => void;
     /** Total de hilos que quedarían con el borrador (para "Show N threads"). */
     matchingCount?: number;
     /** Número de inboxes visibles en el ribbon (para el hint del AST). */
     ribbonVisibleCount?: number;
-    /** Cambio del borrador controlado (los contenedores son dueños del borrador). */
-    onDraftChange?: (next: ConversationFilters) => void;
-    /** Borrador vigente cuando el contenedor lo controla (D11). */
-    draft?: ConversationFilters;
 }
 ```
 
 **Contenedores**
 
 ```ts
-export interface FiltersSidebarProps extends FiltersContentProps {
+/** Los contenedores son el ÚNICO dueño del `draft` (D17): `Omit` saca `draft`/`onDraftChange`
+ *  del contrato público, de modo que `Index.tsx` NO tiene que pasarlos. */
+export interface FiltersSidebarProps extends Omit<FiltersContentProps, 'draft' | 'onDraftChange'> {
     open: boolean;
     onClose: () => void;
+    /** Aplica el borrador (botón `Apply filters`). */
+    onApply: (next: ConversationFilters) => void;
 }
 
-export interface FiltersSheetProps extends FiltersContentProps {
+export interface FiltersSheetProps extends Omit<FiltersContentProps, 'draft' | 'onDraftChange'> {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    /** Aplica el borrador y cierra el Sheet (CTA). */
+    onConfirm: (next: ConversationFilters) => void;
 }
 ```
 
 **Semántica de aplicación (contrato de comportamiento)**
 
 - **Ambos contenedores usan estado borrador + submit explícito** (D11). No hay aplicación reactiva por tecleo: cada aplicación produce **una** visita Inertia (`preserveState/preserveScroll/replace`) vía `buildFilterQueryParams`.
-- **Sidebar Desktop:** el botón primario del pie es `Apply filters` (`aria-label` localizado) y dispara `onApply(draft)`. El borrador se resincroniza desde `filters` (prop del servidor) en cada cambio de `normalizedFilters`, igual que hacía el `<aside>` con sus `useEffect`.
+- **Dueño único del borrador (D17).** El `draft` vive en el contenedor (`FiltersSidebar` / `FiltersSheet`), no en `<FiltersContent/>`, que es **100 % controlado** (`draft` + `onDraftChange`). Se evita el doble dueño que tendría guardar estado también dentro del contenido.
+- **Sidebar Desktop:** el botón primario del pie es `Apply filters` (`aria-label` localizado, **`type="button"`** — no hay `<form>` que enviar) y dispara `onApply(draft)`. El borrador se resincroniza desde los filtros aplicados (prop del servidor) en cada cambio de `normalizedFilters`, igual que hacía el `<aside>` con sus `useEffect`.
+- **IDs únicos entre superficies (D18).** `<FiltersContent/>` **debe** usar un prefijo distinto al del ribbon: `InboxScopeRibbon` genera `id="inbox-scope-${inbox.uuid}"`, así que el panel usa p. ej. `filters-inbox-${inbox.uuid}` (o `useId()`). Ambos pueden estar montados a la vez y un ID duplicado rompería `htmlFor`/`aria-labelledby`.
 - **Sheet Mobile:** el footer fijo contiene `Clear all` + CTA primario. El CTA es **consciente del borrador** (D12):
 
 | Estado del borrador | Etiqueta del CTA | Acción |
@@ -236,8 +242,10 @@ flowchart LR
   SH --> FC
   FC --> I18N
   HF --> FC
-  FC -->|onApply / onConfirm| HF
-  FC -->|onClearPanelFilters| HF
+  SB -->|onApply(draft)| HF
+  SH -->|onConfirm(draft)| HF
+  SB -->|onClearPanelFilters| HF
+  SH -->|onClearPanelFilters| HF
   HF --> NAV
   SB -->|push horizontal| TL
   RIB -->|inbox_uuids| HF
@@ -246,7 +254,7 @@ flowchart LR
 ```
 
 **Flujo de estado (resumen):**
-`filters` del servidor → `normalizeFilters` → estado controlado del panel (borrador) → `onApply`/`onConfirm` → `normalizeFilters` + `buildFilterQueryParams` → visita Inertia (`preserveState/preserveScroll/replace`). El ribbon (`inbox_uuids`), el toolbar (`tab`, `q`) y el panel (`ai_state`, `status`, `window`, `category`, `assigned_agent_uuid`, `channels`) convergen en `normalizedFilters`.
+`filters` del servidor → `normalizeFilters` → borrador en el contenedor (`draft`, dueño único D17) → `onApply(draft)` / `onConfirm(draft)` → `normalizeFilters` + `buildFilterQueryParams` → visita Inertia (`preserveState/preserveScroll/replace`). El ribbon (`inbox_uuids`), el toolbar (`tab`, `q`) y el panel (`ai_state`, `status`, `window`, `category`, `assigned_agent_uuid`, `channels`) convergen en `normalizedFilters`.
 
 ### Decisions
 
@@ -268,6 +276,8 @@ flowchart LR
 | D14 | **Readiness real del `webServer`:** añadir el script `preview` a `package.json` (no existe hoy) y apuntar `webServer.url` a un artefacto estático del build (`http://localhost:4173/build/manifest.json`), no a `/` | `public/build/` contiene solo `assets/` y `manifest.json` (**no** `index.html`), así que `/` devolvería `404` y Playwright agotaría el timeout de readiness sin ejecutar un solo test. Apuntar al manifest da un `200 OK` real contra `vite preview` |
 | D15 | **Anulación explícita de Reverb en el build de test:** `webServer.env` fija `VITE_REVERB_APP_KEY=''`, `VITE_REVERB_HOST=''`, `VITE_REVERB_PORT=''`, `VITE_REVERB_SCHEME=''` | El `.env` del repo **define** `VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"` y Vite lo inyecta en el bundle en tiempo de **build**. "No definirla" no es suficiente: sin la anulación, un `.env` local con Reverb activo metería credenciales WebSocket en el bundle servido y ensuciaría las aserciones de `0 console.error` |
 | D16 | **Resincronización del borrador ante cambios externos:** el efecto de sincronización del `draft` dispara con cualquier cambio de identidad de `filters`, no solo al abrir el panel | Si el Sidebar está abierto y `normalizedFilters` cambia por un control externo (`InboxScopeRibbon` toggle o popover `+N more ▾`, `Clear filters` del toolbar, visita Inertia), el borrador debe reflejar el estado real aplicado; de lo contrario el panel mostraría controles desincronizados y el siguiente `Apply` pisaría el cambio externo |
+| D17 | **Dueño único del `draft`:** el contenedor (`FiltersSidebar` / `FiltersSheet`) guarda el estado; `<FiltersContent/>` es **100 % controlado** (`draft`, `onDraftChange`, `appliedFilters`). Los props de contenedor usan `Omit<FiltersContentProps, 'draft' \| 'onDraftChange'>` para no exigírselos a `Index.tsx` | Evita el doble dueño del borrador (estado en el contenido *y* en el contenedor, con el riesgo de que se pisen). `appliedFilters` entra como prop para que el CTA decida `Show N threads` vs `Apply filters` (D12) sin volver a leer el servidor |
+| D18 | **Prefijo de IDs propio en `<FiltersContent/>`:** `filters-inbox-${uuid}` (o `useId()`), nunca `inbox-scope-*` | `InboxScopeRibbon.tsx` ya usa `id="inbox-scope-${inbox.uuid}"` y ambos pueden estar montados a la vez; un ID duplicado rompe `htmlFor`/`aria-labelledby` y la selección por accesible name en los tests |
 
 **Secciones exactas, controles y comportamiento de encabezado/footer derivados de los ASTs (requisito §3.1)**
 
@@ -302,29 +312,32 @@ Ilustrativo (no normativo) — piezas que ancla el patrón: guard SSR del breakp
 
 ```tsx
 // resources/js/components/conversations/FiltersSidebar.tsx
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createTranslator, type SupportedLocale } from '@/i18n';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { X } from 'lucide-react';
+import type { ConversationFilters } from '@/types';
 import { FiltersContent, type FiltersContentProps } from './FiltersContent';
 
-export interface FiltersSidebarProps extends FiltersContentProps {
+/** `FiltersSidebar` es el ÚNICO dueño del borrador (D17); el contenido es 100 % controlado.
+ *  `Omit` saca `draft`/`onDraftChange` del contrato público: `Index.tsx` no los pasa. */
+export interface FiltersSidebarProps extends Omit<FiltersContentProps, 'draft' | 'onDraftChange'> {
     open: boolean;
     onClose: () => void;
+    onApply: (next: ConversationFilters) => void;
 }
 
-export function FiltersSidebar({ open, onClose, locale, ...contentProps }: FiltersSidebarProps) {
+export function FiltersSidebar({ open, onClose, onApply, locale, ...contentProps }: FiltersSidebarProps) {
     const t = useMemo(() => createTranslator(locale), [locale]);
-    // Borrador local + resincronización desde el prop del servidor (D11).
-    // El efecto dispara con CUALQUIER cambio de `filters` (identidad), no solo al abrir el panel:
+    // Borrador local (dueño único, D17) + resincronización desde los filtros aplicados (D11/D16).
+    // El efecto dispara con CUALQUIER cambio de `appliedFilters` (identidad), no solo al abrir el panel:
     // si el Sidebar está abierto y un control externo muta `normalizedFilters` (toggle de un inbox
     // en `InboxScopeRibbon`, popover `+N more ▾`, `Clear filters` del toolbar, o una visita Inertia),
     // el borrador se re-sincroniza para mantener coherencia visual con el estado real aplicado.
-    const [draft, setDraft] = useState<ConversationFilters>(contentProps.filters);
+    const [draft, setDraft] = useState<ConversationFilters>(contentProps.appliedFilters);
     useEffect(() => {
-        setDraft(contentProps.filters);
-    }, [contentProps.filters]);
+        setDraft(contentProps.appliedFilters);
+    }, [contentProps.appliedFilters]);
 
     if (!open) {
         return null;
@@ -349,15 +362,16 @@ export function FiltersSidebar({ open, onClose, locale, ...contentProps }: Filte
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto">
-                <FiltersContent {...contentProps} filters={draft} locale={locale} onDraftChange={setDraft} />
+                <FiltersContent {...contentProps} draft={draft} onDraftChange={setDraft} locale={locale} />
             </div>
 
-            {/* Pie fijo: conteo del servidor + submit explícito del borrador. */}
+            {/* Pie fijo: conteo del servidor + aplicación explícita del borrador.
+                No hay <form> envolvente, así que el botón va con type="button". */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2">
                 <span className="text-xs tabular-nums text-on-surface-variant">
                     {t('conversations.filters.showingCount', { count: String(contentProps.matchingCount ?? 0) })}
                 </span>
-                <Button type="submit" size="sm" variant="secondary" onClick={() => contentProps.onApply(draft)}>
+                <Button type="button" size="sm" variant="secondary" onClick={() => onApply(draft)}>
                     {t('conversations.filters.apply')}
                 </Button>
             </div>
@@ -368,16 +382,6 @@ export function FiltersSidebar({ open, onClose, locale, ...contentProps }: Filte
 
 ```tsx
 // resources/js/hooks/useConversationFilters.ts (adición)
-const PANEL_FILTER_KEYS = [
-    'inbox_uuids',
-    'channels',
-    'ai_state',
-    'status',
-    'window',
-    'category',
-    'assigned_agent_uuid',
-] as const;
-
 /** Limpia SOLO los filtros del panel preservando tab y q (scope de toolbar). */
 const clearPanelFilters = useCallback(() => {
     const next: ConversationFilters = {
@@ -512,6 +516,7 @@ export default defineConfig({
 - [ ] El binario de Chromium está instalado/cacheado (`npx playwright install chromium`) y `npm run test:e2e` arranca sin fallar por binario ausente.
 - [ ] `npx vitest run` **no** ejecuta `e2e/**/*.spec.ts` y sigue en `exit 0` con `>= 220` tests.
 - [ ] `npm run build` y `npm run build:ssr` terminan en `exit 0` con **0 chunks `*.test*` y 0 chunks `*.spec*`** en `public/build/` y `bootstrap/ssr/`.
+- [ ] `tsconfig.json` incluye `"e2e/**/*.ts"` y `"playwright.config.ts"` en su `include` (sin `tsconfig.e2e.json` aparte), y `lint.ignorePatterns` no los excluye.
 - [ ] `npm run types:check` y `npm run check` cubren `e2e/**/*.spec.ts` **y** `playwright.config.ts`, y pasan en `exit 0` (`0 errors / 0 warnings`, `0 any`, `0 @ts-ignore`, `0 eslint-disable`).
 - [ ] `0` ocurrencias de `any`, `@ts-ignore` y `eslint-disable` en el código tocado.
 
@@ -527,7 +532,10 @@ export default defineConfig({
 - [ ] `FiltersSidebar` se ubica debajo de `InboxScopeRibbon` + `ConversationsToolbar`, mide `~290px`, tiene scroll interno (`min-h-0 overflow-y-auto`) y **empuja** `ThreadList`.
 - [ ] `Clear all` del panel limpia los 7 filtros del panel y **preserva `tab` y `q`**; `clearFilters()` global sigue enviando `{}`.
 - [ ] `activeFilterCount` sigue contando solo los 6 filtros avanzados.
-- [ ] Solo hay **una instancia activa** de `<FiltersContent/>` en el DOM; no existen IDs ni labels duplicados.
+- [ ] Solo hay **una instancia activa** de `<FiltersContent/>` en el DOM; no existen IDs ni labels duplicados. Ningún ID del panel colisiona con `inbox-scope-*` del ribbon (cubierto en Vitest con ribbon + panel montados a la vez).
+- [ ] `<FiltersContent/>` es **100 % controlado** (sin `useState` propio del borrador); el `draft` vive en el contenedor (D17).
+- [ ] `<FiltersContent/>` importa `CHANNEL_ICONS`, `CHANNEL_COLOR_CLASSES`, `CHANNEL_LABELS`, `STATUS_LABELS` y `SelectableInbox` desde `lib/conversation-utils.ts`, sin mapas locales duplicados.
+- [ ] El selector `Assigned Agent` no descarta un `assigned_agent_uuid` cuyo UUID no esté en `agents`; `CUSTOM_AGENT_FILTER_SENTINEL` se elimina junto con el `<aside>`.
 - [ ] Solo se usan las 16 primitivas existentes en `resources/js/components/ui/` (sin `scroll-area.tsx`), `lucide-react` (`16px`, `strokeWidth={1.75}`) y tokens Layer-1/Layer-2 (sin hex crudos, sin `code.html`, sin `<svg>` inline de `svgMarkup`).
 
 **Integración y retiro del legacy**
@@ -567,9 +575,9 @@ Propuesta de secuencia (no es un checklist fijo):
 
 1. **Aislar antes de construir.** Primero el tooling (`@playwright/test`, `playwright.config.ts` con `webServer` de `vite preview` sobre el build, exclusiones de `vitest.config.ts`/`vite.config.ts` incluyendo `*.spec.ts`, `e2e/` + `playwright.config.ts` en `types:check` y `npm run check`, scripts `test:e2e` **y `preview`**, `.gitignore`) con un spec mínimo que solo cargue `/conversations`. En este mismo paso: **añadir el script `preview`** (no existe), **apuntar `webServer.url` a `/build/manifest.json`** (no a `/`, porque `public/build/` no tiene `index.html` y daría 404 → timeout de readiness) y **anular las 4 `VITE_REVERB_*` en `webServer.env`** (el `.env` del repo las define y Vite las hornea en el bundle). **Instalar/cachear el binario de Chromium primero** (`npx playwright install chromium`, y `--with-deps` en CI si faltan librerías del sistema): sin el binario la suite falla antes de ejecutar cualquier aserción. Verificar de inmediato `0` chunks `*.test*`/`*.spec*`, la respuesta `200 OK` de `webServer.url` y los gates previos. Esto detecta temprano cualquier fuga de bundle o de credenciales.
 2. **Contrato de tipos y hook.** Añadir `ConversationStatusCounts` + `status_counts?` (aditivo) y `clearPanelFilters` al hook, con sus unit tests dedicados. Sin UI todavía.
-3. **`<FiltersContent/>` presentacional puro.** Construir las 6 secciones contra props tipadas y `statusCounts?` opcional, con `FiltersContent.test.tsx` en verde antes de montar contenedores. Mantener el orden y agrupación del AST de Desktop (grupos por canal con `open_count`) como fuente estructural.
-4. **Contenedores.** `FiltersSidebar` (empuje + scroll interno) y `FiltersSheet` (`85dvh` + footer fijo con CTA). Tests de contenedor, incluyendo el assert de no-duplicación de IDs/labels.
-5. **Integración y retiro.** Reemplazar el `<aside>` y eliminar los 5 estados legacy en `Index.tsx`; resolver el breakpoint SSR-safe; migrar los 3 tests de regresión en el mismo commit lógico para no dejar el gate rojo.
+3. **`<FiltersContent/>` presentacional puro.** Construir las 6 secciones **100 % controladas** (`draft` / `onDraftChange` / `appliedFilters`, D17) contra props tipadas y `statusCounts?` opcional, con `FiltersContent.test.tsx` en verde antes de montar contenedores. Mantener el orden y agrupación del AST de Desktop (grupos por canal con `open_count`) como fuente estructural. Usar prefijo de IDs propio (`filters-inbox-*` o `useId()`, D18) e importar los mapas de `lib/conversation-utils.ts`.
+4. **Contenedores.** `FiltersSidebar` (empuje + scroll interno, pie con `Apply filters`) y `FiltersSheet` (`85dvh` + footer fijo con CTA consciente del borrador). Ambos son **dueños del `draft`** (D17) y lo resincronizan ante cambios externos (D16). Tests de contenedor, incluyendo el assert de no-duplicación de IDs/labels y la no colisión con `inbox-scope-*`.
+5. **Integración y retiro.** Reemplazar el `<aside>` y eliminar los 5 estados legacy en `Index.tsx` **más `CUSTOM_AGENT_FILTER_SENTINEL` y `discoveredCategories`** (huérfanos tras el retiro); resolver el breakpoint SSR-safe; migrar los 3 tests de regresión en el mismo commit lógico para no dejar el gate rojo.
 5b. **Sincronización del borrador.** Verificar en Vitest que, con el Sidebar abierto, un cambio externo de filtros (toggle de inbox en el ribbon, `+N more ▾`, `Clear filters` del toolbar) re-sincroniza el `draft` del panel (D16); añadir la aserción equivalente en Playwright.
 6. **i18n.** Añadir llaves faltantes en `es` y `en` en paralelo (paridad verificada por `i18n.test.ts` y por `tsc`).
 7. **Harness Playwright y specs.** Construir `e2e/support/inertia-fixtures.ts`: HTML inicial desde `public/build/manifest.json` (sin `/@vite/client` ni preamble de `@react-refresh`), navegaciones `X-Inertia` aplicando query params reales, stubs `200 OK` de `POST /presence/heartbeat`, `POST /presence/disconnect`, `POST /presence/availability` y `POST /locale`, fixtures con y sin `status_counts`, y colector que falle el test ante `console.error`/`pageerror`. Luego los specs de Desktop y Mobile. Recordar `npx playwright install chromium` antes de la primera corrida.
