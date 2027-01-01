@@ -1,3 +1,3 @@
 ## Specification: TASK006
-Add ConversationStatusCounts in resources/js/types/conversation.ts with numeric open, abandoned, and resolved fields derived from ConversationStatus and CONVERSATION_STATUSES; introduce no database schema changes.
+Add ConversationStatusCounts in resources/js/types/conversation.ts with numeric open, abandoned, and resolved fields derived from ConversationStatus and CONVERSATION_STATUSES; introduce no database schema changes. In that same file, add the optional status_counts?: ConversationStatusCounts field to the existing ConversationsPageProps interface (which is declared in resources/js/types/conversation.ts, not in Index.tsx), keeping it additive and optional so an absent prop stays valid.
 Leave ConversationFilters, ConversationWindowFilter, AIControlState, ConversationStatus, InboxChannel, and Agent unchanged in resources/js/types/conversation.ts; in particular, do not add an active window value, Pending status, or rename meta.

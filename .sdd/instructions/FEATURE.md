@@ -100,7 +100,7 @@ Implement shared, explicitly applied conversation filters in a collapsible deskt
     - ACK016 [ ] Lint configuration does not ignore e2e/ or playwright.config.ts.
     - ACK017 [ ] The command retains zero-error and zero-warning enforcement without suppressions.
 - TASK006:
-    - ACK018 [ ] ConversationStatusCounts requires exactly the supported status keys with numeric values.
+    - ACK018 [ ] ConversationStatusCounts requires exactly the supported status keys with numeric values, and the optional status_counts field is declared on ConversationsPageProps in resources/js/types/conversation.ts.
     - ACK019 [ ] Existing filter and channel unions retain their current meanings.
     - ACK020 [ ] No Go files, migrations, or backend contracts are modified.
 - TASK007:
@@ -133,13 +133,14 @@ Implement shared, explicitly applied conversation filters in a collapsible deskt
     - ACK043 [ ] Only one FiltersContent instance is active, including after crossing the breakpoint.
     - ACK044 [ ] SSR, first hydration, and jsdom without matchMedia do not throw or mismatch.
     - ACK045 [ ] The open sidebar reduces ThreadList width without horizontal overflow at both 1280px and 900px.
-    - ACK046 [ ] Panel applications preserve scroll and state through one canonical Inertia visit.
-    - ACK047 [ ] Unknown assigned-agent UUIDs and discovered category suggestions remain available.
-    - ACK048 [ ] The legacy controls and states are removed while protected bridge behavior remains intact.
+    - ACK046 [ ] Index.tsx forwards the optional status_counts as statusCounts and server filtered_total as matchingCount without deriving counts from conversation rows.
+    - ACK047 [ ] Panel applications preserve scroll and state through one canonical Inertia visit.
+    - ACK048 [ ] Unknown assigned-agent UUIDs and discovered category suggestions remain available.
+    - ACK049 [ ] The legacy controls and states are removed while protected bridge behavior remains intact.
 - TASK012:
-    - ACK049 [ ] Both dictionaries have identical keys and interpolation contracts.
-    - ACK050 [ ] All new panel controls and dynamic footer labels are localized.
-    - ACK051 [ ] Existing translations remain usable and i18n parity checks remain satisfied.
-    - ACK052 [ ] Closure evidence for every task and test records real CLI output (exit codes and counts), including Playwright alongside Vitest for UI closures.
+    - ACK050 [ ] Both dictionaries have identical keys and interpolation contracts.
+    - ACK051 [ ] All new panel controls and dynamic footer labels are localized.
+    - ACK052 [ ] Existing translations remain usable and i18n parity checks remain satisfied.
+    - ACK053 [ ] Closure evidence for every task and test records real CLI output (exit codes and counts), including Playwright alongside Vitest for UI closures.
 
 ## End Reviewer List

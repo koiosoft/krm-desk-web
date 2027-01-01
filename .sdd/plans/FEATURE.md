@@ -36,7 +36,7 @@ El valor es de usuario final y de proceso: el agente de soporte obtiene filtrado
    | 2 | **Handling Mode** | `ai_state` | `All` + `ai_active` (etiqueta `Sofía IA`, `--ai-*`) + `ai_paused` (`AI Paused`, `--warning-*`) + `human` (neutro) |
    | 3 | **Status** | `status` | `open` / `abandoned` / `resolved` (**nunca `Pending`**), con contador opcional `tabular-nums` |
    | 4 | **WhatsApp 24h Window** | `window` | `Any` (sin valor) / `Expiring (<4h)` → `expiring` / `24h Expired` → `expired`. **Nota de trazabilidad:** `REQUIREMENTS.md §4.2` menciona "(p. ej. `All`, activa, por vencer `<4h`, expirada)"; el tipo real `ConversationWindowFilter` es `'expiring' \| 'expired'`, así que **no se inventa `'active'`** — `Any` es la ausencia de valor |
-   | 5 | **Category** | `category` | Campo controlado con etiqueta accesible (`Category` / `Categoría`), normalizado con `trim`, con sugerencias derivadas de categorías conocidas |
+   | 5 | **Category** | `category` | Campo controlado con etiqueta accesible (`Category` / `Categoría`), normalizado con `trim`, con sugerencias/`<datalist>` alimentadas por el prop `categories?: readonly string[]` (que `Index.tsx` deriva de `discoveredCategories`, conservado) |
    | 6 | **Assigned Agent** | `assigned_agent_uuid` | Selector accesible (`Select` shadcn/ui) con `All agents` + agentes activos disponibles (preservando compatibilidad por UUID). **Destino de `CUSTOM_AGENT_FILTER_SENTINEL`:** la constante de `Index.tsx` solo se usaba en el `<aside>` legacy, así que se elimina junto con él; el selector **debe** seguir aceptando un UUID que no esté en `agents` (p. ej. `assigned_agent_uuid: 'agent-123'` en `Index.hardening-regression.test.tsx`) sin descartarlo ni romper el badge de conteo: si `draft.assigned_agent_uuid` no existe en `agents`, renderizar un `<SelectItem>` **fallback** con ese UUID como `value` (evita que Radix muestre el select vacío o pierda el valor) |
 
    - **Contrato de aplicación/limpieza:**
@@ -91,7 +91,7 @@ No hay cambios de esquema de base de datos. El "data model" de esta ola es el **
 | Entity | Fields | Relationships | Migration |
 |---|---|---|---|
 | `ConversationStatusCounts` *(nuevo, tipo)* | `open: number; abandoned: number; resolved: number` | Derivado de `ConversationStatus` (`CONVERSATION_STATUSES`) | Aditivo en `resources/js/types/conversation.ts`; sin migración de BD |
-| `ConversationsPageProps.status_counts?` *(aditivo, opcional)* | `status_counts?: ConversationStatusCounts` | Consumido por `Index.tsx` y pasado a `<FiltersContent statusCounts>` | Aditivo y **opcional**: `undefined` es un estado válido y esperado con la respuesta actual de Go |
+| `ConversationsPageProps.status_counts?` *(aditivo, opcional)* | `status_counts?: ConversationStatusCounts` | **Declarado en `resources/js/types/conversation.ts`** (interfaz `ConversationsPageProps`, líneas ~215-225; **no** en `Index.tsx`, que solo la extiende vía `ConversationsIndexProps`). `Index.tsx` lo **consume** y lo pasa a `<FiltersContent statusCounts>` | Aditivo y **opcional**: `undefined` es un estado válido y esperado con la respuesta actual de Go |
 | `ConversationFilters` *(existente, sin cambios)* | `category: string; status: ConversationStatus \| ''; assigned_agent_uuid: string \| null; inbox_uuids?: string[]; channels?: string[]; tab?: ConversationTab \| ''; ai_state?: AIControlState \| ''; window?: ConversationWindowFilter \| ''; q?: string` | Fuente única del estado de filtros; serializada por `buildFilterQueryParams` | — |
 | `ConversationWindowFilter` *(existente, sin cambios)* | `'expiring' \| 'expired'` | Opción `Any` del UI = ausencia de valor | — |
 | `AIControlState` *(existente, sin cambios)* | `'ai_active' \| 'ai_paused' \| 'human'` | Opción `All` del UI = ausencia de valor | — |
@@ -263,7 +263,7 @@ flowchart LR
 
 | # | Decisión | Justificación |
 |---|---|---|
-| D1 | `status_counts?` **opcional** en `ConversationsPageProps` + `statusCounts?` en `<FiltersContent/>`; sin Go en 3B | Precedencia `FRONTEND_UI.md §6` (props/invariantes del backend > AST). El contador se renderiza solo si el prop llega definido; con la respuesta actual de Go se renderiza la etiqueta limpia. Cero números falsos derivados de `conversations.data`. Cableado Go registrado para sesión XP de `PR-7` |
+| D1 | `status_counts?` **opcional** en `ConversationsPageProps` (**declarado en `resources/js/types/conversation.ts`**, no en `Index.tsx`) + `statusCounts?` en `<FiltersContent/>`; sin Go en 3B | Precedencia `FRONTEND_UI.md §6` (props/invariantes del backend > AST). El contador se renderiza solo si el prop llega definido; con la respuesta actual de Go se renderiza la etiqueta limpia. Cero números falsos derivados de `conversations.data`. Cableado Go registrado para sesión XP de `PR-7` |
 | D2 | `Clear all` del panel = `clearPanelFilters()` (preserva `tab` y `q`); `clearFilters()` global sigue limpiando todo (`{}`) | El panel solo es dueño de sus 7 filtros. Preservar `tab`/`q` evita expulsar al usuario de su cola y su búsqueda; mantener el reset global protege `Index.extraction-regression.test.tsx` (assert exacto de `{}`) y permite vaciar `q` sin resultados |
 | D3 | `activeFilterCount` **sin cambios** (6 filtros avanzados) | Continuidad con Ola 3A y con el AST (`2 active`). `inbox_uuids` se presenta aparte (`N inboxes selected · Showing 3 in ribbon (+N more)`); `tab`/`q` pertenecen al toolbar |
 | D4 | Playwright contra el **build compilado** (`vite preview` sobre `public/build/` + su `manifest.json`) con harness de fixtures Inertia vía `page.route()` | Valida Chromium real (Tailwind v4, `@container`, `85dvh`, overflow/scroll, cero `console.error`/`pageerror`) con **0 cambios en Go**, **0 BD**, **0 credenciales** externas. **Estrategia única elegida: bundle real, no dev server** — el HTML interceptado no depende del preamble de `@react-refresh` ni de `/@vite/client` (si faltan, `@vitejs/plugin-react` falla en runtime) y se prueba exactamente el artefacto de producción. El harness stubea además las escrituras de bootstrap (`POST /presence/heartbeat`, `POST /presence/disconnect`, `POST /locale`, `POST /presence/availability`) y los tests corren con `VITE_REVERB_APP_KEY` anulada en `webServer.env` (el `.env` del repo la define) ⇒ `readReverbConfig()` devuelve `null` ⇒ `getRealtimeClient()` devuelve `null`: no se instancia Echo/WebSocket y no hay ruido de conexión que ensucie las aserciones de consola |
@@ -384,9 +384,15 @@ export function FiltersSidebar({ open, onClose, onApply, locale, ...contentProps
             {/* Pie fijo: conteo del servidor + aplicación explícita del borrador.
                 No hay <form> envolvente, así que el botón va con type="button". */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-2">
-                <span className="text-xs tabular-nums text-on-surface-variant">
-                    {t('conversations.filters.showingCount', { count: String(contentProps.matchingCount ?? 0) })}
-                </span>
+                {/* `drawer-footer-count`: solo cuando el servidor envió el total.
+                    Nunca `?? 0`: un 0 sería un conteo fabricado (ver §3, estados sin valor). */}
+                {typeof contentProps.matchingCount === 'number' ? (
+                    <span className="text-xs tabular-nums text-on-surface-variant">
+                        {t('conversations.filters.showingCount', {
+                            count: String(contentProps.matchingCount),
+                        })}
+                    </span>
+                ) : null}
                 <Button type="button" size="sm" variant="secondary" onClick={() => onApply(draft)}>
                     {t('conversations.filters.apply')}
                 </Button>
@@ -590,6 +596,7 @@ export default defineConfig({
 
 - [ ] `git diff --name-only` confirma **0 cambios en `*.go`**, **0 cambios en `MessageComposer.tsx`**, **0 cambios en `docs/ui-specs/**`**.
 - [ ] Todos los gates en `exit 0` con evidencia CLI real: `npm run types:check`, `npm run check`, `npm run build`, `npm run build:ssr`, `npx vitest run` (`>= 220` tests) y la suite **Playwright** Desktop + Mobile ejecutada.
+- [ ] Cada cierre de tarea y de test registra evidencia CLI (exit codes y conteos), y los cierres de UI incluyen **Playwright además de Vitest** (`CONVENTIONS.md §9`).
 
 ---
 
