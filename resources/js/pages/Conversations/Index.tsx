@@ -604,7 +604,7 @@ export default function ConversationsIndex({
 
                     <div
                         className={cn(
-                            'min-h-0 flex-col gap-4 overflow-y-auto bg-background p-4 lg:col-span-7 xl:col-span-8',
+                            'min-h-0 flex-col gap-4 overflow-y-auto bg-background p-4 [contain:paint] lg:col-span-7 xl:col-span-8',
                             hasSelectedConversation ? 'flex' : 'hidden lg:flex',
                         )}
                     >

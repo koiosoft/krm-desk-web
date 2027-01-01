@@ -151,9 +151,9 @@ export function ConversationsToolbar({
                 </div>
             ) : null}
 
-            <div className="flex flex-col gap-2 px-3 py-2 sm:px-4 sm:py-3 md:flex-row md:items-center md:justify-between">
-                {/* Filters and horizontally scrollable queue tabs */}
-                <div className="flex min-w-0 items-center gap-2 md:order-1 md:flex-1">
+            <div className="flex flex-wrap items-center gap-2 px-3 py-2 sm:px-4 sm:py-3 md:flex-nowrap md:justify-between">
+                {/* Filter button */}
+                <div className="order-1 flex shrink-0 items-center gap-2">
                     {onToggleFilters ? (
                         <Button
                             type="button"
@@ -194,49 +194,10 @@ export function ConversationsToolbar({
                             <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </Button>
                     ) : null}
-
-                    <div
-                        role="tablist"
-                        aria-label={t('conversations.tabs.label')}
-                        className="-mx-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto px-1 pb-0.5 md:mx-0 md:px-0 md:pb-0"
-                    >
-                        {QUEUE_TABS.map(({ key, labelKey }) => {
-                            const isActive = effectiveActiveTab === key;
-                            const count = tabCounts?.[key] ?? 0;
-
-                            return (
-                                <button
-                                    key={key}
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={isActive}
-                                    onClick={() => handleTabSelect(key)}
-                                    className={cn(
-                                        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-                                        isActive
-                                            ? 'border-border bg-secondary text-secondary-foreground'
-                                            : 'border-transparent bg-transparent text-on-surface-variant hover:bg-muted hover:text-foreground',
-                                    )}
-                                >
-                                    <span>{t(labelKey)}</span>
-                                    <span
-                                        className={cn(
-                                            'inline-flex min-w-4 items-center justify-center rounded-sm px-1 text-[11px] font-semibold tabular-nums',
-                                            isActive
-                                                ? 'bg-background text-foreground'
-                                                : 'bg-muted text-muted-foreground',
-                                        )}
-                                    >
-                                        {count}
-                                    </span>
-                                </button>
-                            );
-                        })}
-                    </div>
                 </div>
 
                 {/* Search input */}
-                <div className="relative w-full min-w-0 md:order-2 md:w-64 md:shrink-0 lg:w-72">
+                <div className="relative order-2 min-w-0 flex-1 md:order-3 md:w-64 md:flex-none md:shrink-0 lg:w-72">
                     <Search
                         className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-on-surface-subtle"
                         strokeWidth={1.75}
@@ -263,6 +224,44 @@ export function ConversationsToolbar({
                             <X className="size-4" strokeWidth={1.75} aria-hidden="true" />
                         </Button>
                     ) : null}
+                </div>
+
+                {/* Horizontally scrollable queue tabs */}
+                <div
+                    role="tablist"
+                    aria-label={t('conversations.tabs.label')}
+                    className="order-3 -mx-1 flex w-full min-w-0 items-center gap-1 overflow-x-auto px-1 pb-0.5 md:order-2 md:mx-0 md:w-auto md:flex-1 md:px-0 md:pb-0"
+                >
+                    {QUEUE_TABS.map(({ key, labelKey }) => {
+                        const isActive = effectiveActiveTab === key;
+                        const count = tabCounts?.[key] ?? 0;
+
+                        return (
+                            <button
+                                key={key}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                onClick={() => handleTabSelect(key)}
+                                className={cn(
+                                    'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                                    isActive
+                                        ? 'border-border bg-secondary text-secondary-foreground'
+                                        : 'border-transparent bg-transparent text-on-surface-variant hover:bg-muted hover:text-foreground',
+                                )}
+                            >
+                                <span>{t(labelKey)}</span>
+                                <span
+                                    className={cn(
+                                        'inline-flex min-w-4 items-center justify-center rounded-sm px-1 text-[11px] font-semibold tabular-nums',
+                                        isActive ? 'bg-background text-foreground' : 'bg-muted text-muted-foreground',
+                                    )}
+                                >
+                                    {count}
+                                </span>
+                            </button>
+                        );
+                    })}
                 </div>
             </div>
         </div>

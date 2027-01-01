@@ -321,13 +321,15 @@ describe('ConversationsToolbar', () => {
 
         const searchContainer = searchInput.parentElement;
         expect(searchContainer?.classList.contains('min-w-0')).toBe(true);
-        expect(searchContainer?.classList.contains('md:order-2')).toBe(true);
+        expect(searchContainer?.classList.contains('order-2')).toBe(true);
+        expect(searchContainer?.classList.contains('flex-1')).toBe(true);
+        expect(searchContainer?.classList.contains('md:order-3')).toBe(true);
 
         const toolbarRow = searchContainer?.parentElement;
         expect(toolbarRow?.classList.contains('flex')).toBe(true);
-        expect(toolbarRow?.classList.contains('flex-col')).toBe(true);
-        expect(toolbarRow?.classList.contains('md:flex-row')).toBe(true);
-        expect(toolbarRow?.classList.contains('md:items-center')).toBe(true);
+        expect(toolbarRow?.classList.contains('flex-wrap')).toBe(true);
+        expect(toolbarRow?.classList.contains('items-center')).toBe(true);
+        expect(toolbarRow?.classList.contains('md:flex-nowrap')).toBe(true);
         expect(toolbarRow?.classList.contains('md:justify-between')).toBe(true);
 
         expect(filterBtn.classList.contains('shrink-0')).toBe(true);
