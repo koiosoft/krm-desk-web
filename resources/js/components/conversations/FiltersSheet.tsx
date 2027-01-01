@@ -138,7 +138,9 @@ export function FiltersSheet({
     };
 
     const handleConfirm = () => {
-        onConfirm(draft);
+        if (!matchesApplied) {
+            onConfirm(draft);
+        }
         onOpenChange(false);
     };
 
