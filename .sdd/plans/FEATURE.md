@@ -37,11 +37,11 @@ El valor es de usuario final y de proceso: el agente de soporte obtiene filtrado
    | 3 | **Status** | `status` | `open` / `abandoned` / `resolved` (**nunca `Pending`**), con contador opcional `tabular-nums` |
    | 4 | **WhatsApp 24h Window** | `window` | `Any` (sin valor) / `Expiring (<4h)` → `expiring` / `24h Expired` → `expired`. **Nota de trazabilidad:** `REQUIREMENTS.md §4.2` menciona "(p. ej. `All`, activa, por vencer `<4h`, expirada)"; el tipo real `ConversationWindowFilter` es `'expiring' \| 'expired'`, así que **no se inventa `'active'`** — `Any` es la ausencia de valor |
    | 5 | **Category** | `category` | Campo controlado con etiqueta accesible (`Category` / `Categoría`), normalizado con `trim`, con sugerencias derivadas de categorías conocidas |
-   | 6 | **Assigned Agent** | `assigned_agent_uuid` | Selector accesible (`Select` shadcn/ui) con `All agents` + agentes activos disponibles (preservando compatibilidad por UUID). **Destino de `CUSTOM_AGENT_FILTER_SENTINEL`:** la constante de `Index.tsx` solo se usaba en el `<aside>` legacy, así que se elimina junto con él; el selector **debe** seguir aceptando un UUID que no esté en `agents` (p. ej. `assigned_agent_uuid: 'agent-123'` en `Index.hardening-regression.test.tsx`) sin descartarlo ni romper el badge de conteo |
+   | 6 | **Assigned Agent** | `assigned_agent_uuid` | Selector accesible (`Select` shadcn/ui) con `All agents` + agentes activos disponibles (preservando compatibilidad por UUID). **Destino de `CUSTOM_AGENT_FILTER_SENTINEL`:** la constante de `Index.tsx` solo se usaba en el `<aside>` legacy, así que se elimina junto con él; el selector **debe** seguir aceptando un UUID que no esté en `agents` (p. ej. `assigned_agent_uuid: 'agent-123'` en `Index.hardening-regression.test.tsx`) sin descartarlo ni romper el badge de conteo: si `draft.assigned_agent_uuid` no existe en `agents`, renderizar un `<SelectItem>` **fallback** con ese UUID como `value` (evita que Radix muestre el select vacío o pierda el valor) |
 
    - **Contrato de aplicación/limpieza:**
      - `Apply` / CTA del Sheet → `applyFilters(next)` (normaliza y serializa vía `buildFilterQueryParams`).
-     - `Clear all` del panel (`clear-all-filters-btn` / `sheet-clear-all`) → limpia **solo** los filtros gestionados por el panel (`inbox_uuids`, `channels`, `ai_state`, `status`, `window`, `category`, `assigned_agent_uuid`) y **preserva `tab` y `q`** (contrato `clearPanelFilters`).
+     - `Clear all` del panel (`clear-all-filters-btn` / `sheet-clear-all`) → limpia **solo** los filtros gestionados por el panel (`inbox_uuids`, `channels`, `ai_state`, `status`, `window`, `category`, `assigned_agent_uuid`) y **preserva `tab` y `q`** (contrato `clearPanelFilters`). El contenedor **también limpia su `draft` local** (dejando `tab` y `q` intactos) en el mismo handler, para que la UI no muestre controles marcados tras el reset.
    - Solo **una instancia activa** de controles de formulario en el DOM a la vez (sin labels/IDs duplicados entre Desktop y Mobile). Además, `<FiltersContent/>` **debe** usar un prefijo de IDs distinto al del ribbon — `InboxScopeRibbon` genera `id="inbox-scope-${inbox.uuid}"`, así que el panel usa p. ej. `filters-inbox-${inbox.uuid}` o `useId()` (D18).
    - **Reutilización de constantes existentes:** importar `CHANNEL_ICONS`, `CHANNEL_COLOR_CLASSES`, `CHANNEL_LABELS`, `STATUS_LABELS` y el tipo `SelectableInbox` desde `resources/js/lib/conversation-utils.ts` **sin redefinir mapas locales** de canales o estados.
 
@@ -51,7 +51,7 @@ El valor es de usuario final y de proceso: el agente de soporte obtiene filtrado
    - Estado de apertura controlado desde `Conversations/Index.tsx` vía `[Filters (N)]` en `ConversationsToolbar`; cierre por `Esc`, botón cerrar y al confirmar en Mobile.
 
 4. **Integración en `Conversations/Index.tsx` + retiro del puente legacy**
-   - Eliminar el bloque `<aside aria-label="Advanced filters">` y sus estados: `isLegacyFiltersOpen`, `filterCategory`, `filterStatus`, `filterAgentUuid`, `isCustomAgentFilter` (más el `discoveredCategories` que solo servía al `<aside>`).
+   - Eliminar el bloque `<aside aria-label="Advanced filters">` y sus estados: `isLegacyFiltersOpen`, `filterCategory`, `filterStatus`, `filterAgentUuid`, `isCustomAgentFilter`. **`discoveredCategories` NO se elimina:** se conserva en `Index.tsx` y se pasa a `<FiltersContent/>` como `categories?: readonly string[]` para alimentar las sugerencias de `Category` (ver §3).
    - El panel arranca **cerrado por defecto**; al abrirse en cliente se monta **una sola instancia** de `<FiltersContent/>` (Sidebar si `≥768px`, Sheet si `<768px`), con el breakpoint evaluado de forma **SSR-safe** (sin `window.matchMedia` en el estado inicial).
    - El contenedor de la lista pasa de `grid lg:grid-cols-12` a **flex** (`flex min-h-0 flex-1 overflow-hidden`) con Sidebar `shrink-0` y columna de lista `min-w-0 flex-1`, para que en el rango `768–1023px` (donde las utilidades `lg:` aún no aplican) el Sidebar empuje sin romper el visor de hilo puente ni generar overflow horizontal (D13).
 
@@ -137,6 +137,9 @@ export interface FiltersContentProps {
     matchingCount?: number;
     /** Número de inboxes visibles en el ribbon (para el hint del AST). */
     ribbonVisibleCount?: number;
+    /** Categorías conocidas (derivadas en `Index.tsx` de inboxes + conversaciones + filtro actual)
+     *  para las sugerencias/`<datalist>` de la sección `Category`. */
+    categories?: readonly string[];
 }
 ```
 
@@ -273,7 +276,7 @@ flowchart LR
 | D11 | **Semántica de aplicación: Sidebar Desktop aplica por botón `Apply filters`** (estado borrador + submit); el Sheet Mobile confirma por CTA | Alinea con el contrato de formulario ya usado por la suite (`getByLabelText('Status')` + `fireEvent.click(getByRole('button', { name: 'Apply filters' }))`), por lo que la migración de `Index.hardening-regression.test.tsx` y `Index.extraction-regression.test.tsx` es un cambio de **selector**, no de comportamiento. Mantiene además una sola visita Inertia por aplicación (no una por tecleo en `Category`) y deja `Apply` disponible en ambos contenedores |
 | D12 | **Honestidad del CTA Mobile:** `Show {filtered_total} threads` solo cuando el borrador **coincide** con los filtros aplicados; si hay cambios pendientes, el CTA pasa a `Apply filters` / `Aplicar filtros` (sin `N`) | Misma doctrina que D1: nunca mostrar un `N` desactualizado respecto de la combinación nueva. Etiqueta derivada de `draft` ≠ `applied` (deep-compare normalizado), no de heurísticas de conteo |
 | D13 | **Contención del rango `768–1023px`:** el grid `lg:grid-cols-12` de `Index.tsx` pasa a layout flex en el contenedor de la lista (`flex min-h-0 flex-1 overflow-hidden`) con Sidebar `shrink-0` y columna de lista `min-w-0 flex-1`, y la columna de detalle conserva `min-w-0 [contain:paint]` | Entre `768px` y `1023px` las utilidades `lg:` (1024px) aún no aplican, así que un Sidebar de ~290px insertado en un `grid` de 1 columna empujaría fuera del viewport. Con `flex` + `shrink-0` + `min-w-0 flex-1`, el Sidebar **empuja** dentro del ancho disponible y `ThreadList` degrada por `@container`; el visor de hilo puente mantiene sus reglas de visibilidad (`hidden lg:flex`) intactas, de modo que en ese rango la lista ocupa el ancho y el puente no se rompe ni aparece scroll horizontal |
-| D14 | **Readiness real del `webServer`:** añadir el script `preview` a `package.json` (no existe hoy) y apuntar `webServer.url` a un artefacto estático del build (`http://localhost:4173/build/manifest.json`), no a `/` | `public/build/` contiene solo `assets/` y `manifest.json` (**no** `index.html`), así que `/` devolvería `404` y Playwright agotaría el timeout de readiness sin ejecutar un solo test. Apuntar al manifest da un `200 OK` real contra `vite preview` |
+| D14 | **Readiness real del `webServer`:** añadir el script `preview` a `package.json` (no existe hoy) y apuntar `webServer.url` a un artefacto estático del build (`http://localhost:4173/build/manifest.json`), no a `/` | `public/build/` contiene solo `assets/` y `manifest.json` (**no** `index.html`), así que `/` devolvería `404` y Playwright agotaría el timeout de readiness sin ejecutar un solo test. Apuntar al manifest da un `200 OK` real contra `vite preview`. **Verificado en disco:** el manifest se emite en `public/build/manifest.json` (**sin** prefijo `.vite/`), así que la URL `/build/manifest.json` es la correcta y el harness debe leer `public/build/manifest.json` (no `public/build/.vite/manifest.json`) |
 | D15 | **Anulación explícita de Reverb en el build de test:** `webServer.env` fija `VITE_REVERB_APP_KEY=''`, `VITE_REVERB_HOST=''`, `VITE_REVERB_PORT=''`, `VITE_REVERB_SCHEME=''` | El `.env` del repo **define** `VITE_REVERB_APP_KEY="${REVERB_APP_KEY}"` y Vite lo inyecta en el bundle en tiempo de **build**. "No definirla" no es suficiente: sin la anulación, un `.env` local con Reverb activo metería credenciales WebSocket en el bundle servido y ensuciaría las aserciones de `0 console.error` |
 | D16 | **Resincronización del borrador ante cambios externos:** el efecto de sincronización del `draft` dispara con cualquier cambio de identidad de `filters`, no solo al abrir el panel | Si el Sidebar está abierto y `normalizedFilters` cambia por un control externo (`InboxScopeRibbon` toggle o popover `+N more ▾`, `Clear filters` del toolbar, visita Inertia), el borrador debe reflejar el estado real aplicado; de lo contrario el panel mostraría controles desincronizados y el siguiente `Apply` pisaría el cambio externo |
 | D17 | **Dueño único del `draft`:** el contenedor (`FiltersSidebar` / `FiltersSheet`) guarda el estado; `<FiltersContent/>` es **100 % controlado** (`draft`, `onDraftChange`, `appliedFilters`). Los props de contenedor usan `Omit<FiltersContentProps, 'draft' \| 'onDraftChange'>` para no exigírselos a `Index.tsx` | Evita el doble dueño del borrador (estado en el contenido *y* en el contenedor, con el riesgo de que se pisen). `appliedFilters` entra como prop para que el CTA decida `Show N threads` vs `Apply filters` (D12) sin volver a leer el servidor |
@@ -317,6 +320,7 @@ import { createTranslator, type SupportedLocale } from '@/i18n';
 import { Button } from '@/components/ui/button';
 import { X } from 'lucide-react';
 import type { ConversationFilters } from '@/types';
+import { isBrowser } from '@/lib/realtime';
 import { FiltersContent, type FiltersContentProps } from './FiltersContent';
 
 /** `FiltersSidebar` es el ÚNICO dueño del borrador (D17); el contenido es 100 % controlado.
@@ -337,8 +341,20 @@ export function FiltersSidebar({ open, onClose, onApply, locale, ...contentProps
     const [draft, setDraft] = useState<ConversationFilters>(contentProps.appliedFilters);
     useEffect(() => {
         setDraft(contentProps.appliedFilters);
-    }, [contentProps.appliedFilters]);
-
+    }, [contentProps.appliedFilters, open]); // `open` en las deps: al abrir se re-sincroniza
+    // Cierre con Escape (solo Desktop; el Sheet ya lo aporta la primitiva Dialog de Radix).
+    useEffect(() => {
+        if (!open || !isBrowser()) {
+            return;
+        }
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') {
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [open, onClose]);
     if (!open) {
         return null;
     }
@@ -402,7 +418,8 @@ const [isFiltersOpen, setIsFiltersOpen] = useState(false);
 const [isDesktop, setIsDesktop] = useState(true); // primer render idéntico en SSR e hidratación
 
 useEffect(() => {
-    if (!isBrowser()) {
+    // Guard doble: SSR (sin `window`) Y jsdom (sin `matchMedia`: vitest.config.ts no tiene setupFiles).
+    if (!isBrowser() || typeof window.matchMedia !== 'function') {
         return;
     }
     const query = window.matchMedia('(min-width: 768px)');
@@ -445,7 +462,10 @@ export default defineConfig({
         // public/build/ NO contiene index.html: `/` devolvería 404 y el readiness de Playwright nunca
         // se cumpliría. Se apunta a un artefacto estático real del build.
         url: 'http://localhost:4173/build/manifest.json',
-        reuseExistingServer: !process.env.CI,
+        // NUNCA reutilizar un server preexistente: garantiza que el bundle servido proviene
+        // del build con VITE_REVERB_* anuladas (D15). Si el puerto está ocupado, fallar en vez
+        // de servir un bundle ajeno. Alternativa: fijar un puerto dedicado solo para E2E.
+        reuseExistingServer: false,
         // .env define VITE_REVERB_APP_KEY (y HOST/PORT/SCHEME) y Vite lo inyecta en el bundle
         // en tiempo de BUILD. Se anula explícitamente para que el bundle de test no lleve
         // credenciales WebSocket y no se intente abrir Echo/Pusher.
@@ -494,7 +514,7 @@ export default defineConfig({
 | `.sdd/core/specs/FRONTEND_UI.md` | **Sin cambios normativos.** La ola *ejecuta* lo ya exigido: §1 (Playwright obligatorio, `*.test.*`/`*.spec.ts` fuera de bundles), §2 (hook desacoplado, SSR safety), §3/§4 (tokens de dos capas, `--channel-*`, `tabular-nums`, `lucide-react`), §5 (paridad `es`/`en`), §6 (protocolo de consumo de AST y precedencia), §7 (serialización canónica de filtros) | Ninguna. Solo verificación de cumplimiento en review |
 | `.sdd/core/CONVENTIONS.md` | **Sin cambios.** Refuerza §8 (TS estricto, primitivas, hooks sin props Inertia, presentacionales puros) y §9 (`run_ui` exige Vitest **y** Playwright con evidencia CLI) | Ninguna |
 | `.sdd/core/SPEC.md` | **Impacto menor y aditivo.** §3 describe la "Frontend Foundations" y el estado del bridge shell; la ola avanza la renovación visual de `/conversations` (filtros) sin retirar el puente de hilo | Considerar (en otra sesión) matizar §3 para registrar que el panel de filtros ya consume las foundations mientras el visor de hilo permanece en puente hasta Ola 4 |
-| `.sdd/core/specs/DESIGN_SYSTEM.md` | **Sin cambios de tokens.** Se consumen Layer-1/Layer-2 y `--channel-*` existentes; ningún token nuevo requerido | Ninguna |
+| `.sdd/core/specs/DESIGN_SYSTEM.md` | **Sin impacto — NO TOCAR.** El archivo está **en proceso de eliminación** (consolidado en `FRONTEND_UI.md §4`, donde vive la doctrina normativa de tokens de dos capas; `SPEC.md §4` ya no lo lista en el registro de sub-specs). Ninguna tarea de esta ola debe modificarlo, referenciarlo como fuente de literales ni "arreglar" su contenido: la ola consume los tokens semánticos ya definidos en `resources/css/app.css` | Ninguna. Si una tarea lo encuentra en el diff, es un error de alcance |
 | `.sdd/core/specs/ENVIRONMENT.md` | **Impacto potencial.** Playwright introduce variables de entorno de E2E (`CI`, URL base del `webServer`) | Registrar en la sesión correspondiente solo si se formalizan `E2E_*`; por ahora el harness es autónomo y sin credenciales |
 | `docs/architecture/contracts/inertia-and-http.md` | **Sin ruptura.** No cambia ningún endpoint; `status_counts` se documenta como **opcional** y pendiente de cableado Go (cierre `PR-7`) | Anotar el contrato opcional cuando exista la sesión XP de Go |
 | `docs/ui-specs/conversations/03-desktop-filters-sidebar/*` y `06-mobile-filters-sheet/*` | **Sin cambios** (prohibido modificarlos; guardrail) | Ninguna. Solo lectura estructural |
@@ -541,8 +561,12 @@ export default defineConfig({
 **Integración y retiro del legacy**
 
 - [ ] `Index.tsx` ya no contiene `<aside aria-label="Advanced filters">`, ni `isLegacyFiltersOpen`, `filterCategory`, `filterStatus`, `filterAgentUuid`, `isCustomAgentFilter`.
-- [ ] El panel arranca **cerrado**; `[Filters (N)]` lo abre; `Esc`, el botón cerrar y la confirmación en Mobile lo cierran.
+- [ ] El panel arranca **cerrado**; `[Filters (N)]` lo abre; `Esc`, el botón cerrar y la confirmación en Mobile lo cierran. En Desktop el `Esc` lo aporta un listener `keydown` en `FiltersSidebar` (con guard `isBrowser()`, activo solo con `open === true`); en Mobile lo aporta la primitiva `Sheet`.
 - [ ] El breakpoint se resuelve de forma SSR-safe: sin `window.matchMedia` en el estado inicial y sin hydration mismatch (`npm run build:ssr` en `exit 0`); no se crea `resources/js/ssr.tsx`.
+- [ ] El `useEffect` del breakpoint usa guard doble `if (!isBrowser() || typeof window.matchMedia !== 'function') return;`: las suites Vitest (`jsdom`, sin `setupFiles`) no lanzan `TypeError: window.matchMedia is not a function`.
+- [ ] `discoveredCategories` se conserva en `Index.tsx` y se pasa como `categories?: readonly string[]` a `<FiltersContent/>` (sugerencias de `Category`); no se elimina junto con el `<aside>`.
+- [ ] El `useEffect` que resincroniza el `draft` incluye `open` en sus dependencias; `Clear all` limpia el `draft` local **y** llama a `onClearPanelFilters()` (preservando `tab`/`q`).
+- [ ] Con `draft.assigned_agent_uuid` fuera de `agents` (p. ej. `agent-123`), el `Select` renderiza un `<SelectItem>` fallback con ese UUID y no pierde el valor.
 - [ ] En el rango `768–1023px` (proyecto Desktop con viewport intermedio) el Sidebar abierto empuja la lista sin `scrollWidth > innerWidth`, sin colapsar `ThreadList` y sin alterar la visibilidad del visor de hilo puente.
 - [ ] `[Filters (N)]`, `InboxScopeRibbon` (`inbox_uuids`), `ConversationsToolbar` (`tab`, `q`) y `<FiltersContent/>` permanecen 100 % sincronizados vía `useConversationFilters` y `buildPageHref`.
 - [ ] Con el Sidebar abierto, un cambio externo de `normalizedFilters` (toggle de inbox en `InboxScopeRibbon`, popover `+N more ▾`, `Clear filters` del toolbar) **resincroniza el borrador** del panel (cubierto en Vitest y en Playwright).
@@ -573,11 +597,11 @@ export default defineConfig({
 
 Propuesta de secuencia (no es un checklist fijo):
 
-1. **Aislar antes de construir.** Primero el tooling (`@playwright/test`, `playwright.config.ts` con `webServer` de `vite preview` sobre el build, exclusiones de `vitest.config.ts`/`vite.config.ts` incluyendo `*.spec.ts`, `e2e/` + `playwright.config.ts` en `types:check` y `npm run check`, scripts `test:e2e` **y `preview`**, `.gitignore`) con un spec mínimo que solo cargue `/conversations`. En este mismo paso: **añadir el script `preview`** (no existe), **apuntar `webServer.url` a `/build/manifest.json`** (no a `/`, porque `public/build/` no tiene `index.html` y daría 404 → timeout de readiness) y **anular las 4 `VITE_REVERB_*` en `webServer.env`** (el `.env` del repo las define y Vite las hornea en el bundle). **Instalar/cachear el binario de Chromium primero** (`npx playwright install chromium`, y `--with-deps` en CI si faltan librerías del sistema): sin el binario la suite falla antes de ejecutar cualquier aserción. Verificar de inmediato `0` chunks `*.test*`/`*.spec*`, la respuesta `200 OK` de `webServer.url` y los gates previos. Esto detecta temprano cualquier fuga de bundle o de credenciales.
+1. **Aislar antes de construir.** Primero el tooling (`@playwright/test`, `playwright.config.ts` con `webServer` de `vite preview` sobre el build, exclusiones de `vitest.config.ts`/`vite.config.ts` incluyendo `*.spec.ts`, `e2e/` + `playwright.config.ts` en `types:check` y `npm run check`, scripts `test:e2e` **y `preview`**, `.gitignore`) con un spec mínimo que solo cargue `/conversations`. En este mismo paso: **añadir el script `preview`** (no existe), **apuntar `webServer.url` a `/build/manifest.json`** (no a `/`, porque `public/build/` no tiene `index.html` y daría 404 → timeout de readiness) y **anular las 4 `VITE_REVERB_*` en `webServer.env`** (el `.env` del repo las define y Vite las hornea en el bundle). **Instalar/cachear el binario de Chromium primero** (`npx playwright install chromium`, y `--with-deps` en CI si faltan librerías del sistema): sin el binario la suite falla antes de ejecutar cualquier aserción. **Confirmar en disco** (ya verificado: el manifest va en `public/build/manifest.json`, sin `.vite/`) que `npm run build` lo emite ahí y que `vp preview` lo sirve con `200 OK` bajo el `base` configurado, alineando `webServer.url` y la lectura del manifest en `e2e/support/inertia-fixtures.ts`; fijar `reuseExistingServer: false` para que el bundle servido siempre salga del build con `VITE_REVERB_*` anuladas (D15). Verificar de inmediato `0` chunks `*.test*`/`*.spec*`, la respuesta `200 OK` de `webServer.url` y los gates previos. Esto detecta temprano cualquier fuga de bundle o de credenciales.
 2. **Contrato de tipos y hook.** Añadir `ConversationStatusCounts` + `status_counts?` (aditivo) y `clearPanelFilters` al hook, con sus unit tests dedicados. Sin UI todavía.
 3. **`<FiltersContent/>` presentacional puro.** Construir las 6 secciones **100 % controladas** (`draft` / `onDraftChange` / `appliedFilters`, D17) contra props tipadas y `statusCounts?` opcional, con `FiltersContent.test.tsx` en verde antes de montar contenedores. Mantener el orden y agrupación del AST de Desktop (grupos por canal con `open_count`) como fuente estructural. Usar prefijo de IDs propio (`filters-inbox-*` o `useId()`, D18) e importar los mapas de `lib/conversation-utils.ts`.
 4. **Contenedores.** `FiltersSidebar` (empuje + scroll interno, pie con `Apply filters`) y `FiltersSheet` (`85dvh` + footer fijo con CTA consciente del borrador). Ambos son **dueños del `draft`** (D17) y lo resincronizan ante cambios externos (D16). Tests de contenedor, incluyendo el assert de no-duplicación de IDs/labels y la no colisión con `inbox-scope-*`.
-5. **Integración y retiro.** Reemplazar el `<aside>` y eliminar los 5 estados legacy en `Index.tsx` **más `CUSTOM_AGENT_FILTER_SENTINEL` y `discoveredCategories`** (huérfanos tras el retiro); resolver el breakpoint SSR-safe; migrar los 3 tests de regresión en el mismo commit lógico para no dejar el gate rojo.
+5. **Integración y retiro.** Reemplazar el `<aside>` y eliminar los 5 estados legacy en `Index.tsx` **más `CUSTOM_AGENT_FILTER_SENTINEL`** (huérfano tras el retiro) — pero **conservando `discoveredCategories`**, que se re-cablea a `<FiltersContent categories={...}>`; resolver el breakpoint SSR-safe; migrar los 3 tests de regresión en el mismo commit lógico para no dejar el gate rojo.
 5b. **Sincronización del borrador.** Verificar en Vitest que, con el Sidebar abierto, un cambio externo de filtros (toggle de inbox en el ribbon, `+N more ▾`, `Clear filters` del toolbar) re-sincroniza el `draft` del panel (D16); añadir la aserción equivalente en Playwright.
 6. **i18n.** Añadir llaves faltantes en `es` y `en` en paralelo (paridad verificada por `i18n.test.ts` y por `tsc`).
 7. **Harness Playwright y specs.** Construir `e2e/support/inertia-fixtures.ts`: HTML inicial desde `public/build/manifest.json` (sin `/@vite/client` ni preamble de `@react-refresh`), navegaciones `X-Inertia` aplicando query params reales, stubs `200 OK` de `POST /presence/heartbeat`, `POST /presence/disconnect`, `POST /presence/availability` y `POST /locale`, fixtures con y sin `status_counts`, y colector que falle el test ante `console.error`/`pageerror`. Luego los specs de Desktop y Mobile. Recordar `npx playwright install chromium` antes de la primera corrida.
@@ -590,6 +614,7 @@ Propuesta de secuencia (no es un checklist fijo):
 - **Preamble de React Refresh:** si en algún momento se volviera a `vite dev` como `webServer`, el HTML interceptado debe incluir el preamble de `@react-refresh` y `/@vite/client` o `@vitejs/plugin-react` falla en runtime. La estrategia elegida (build compilado + `vite preview`) elimina esa dependencia por completo.
 - **Ruido de consola de Reverb/Presence:** el `.env` del repo **define** `VITE_REVERB_APP_KEY` (y `HOST/PORT/SCHEME`), así que "no definirla" no basta: hay que **anularla en `webServer.env`**. Si en el futuro el bundle de test llevara credenciales, el harness debería stubear además `POST /broadcasting/auth` y cualquier `/app/*` de Pusher, o las aserciones de `0 console.error` dejan de ser deterministas.
 - **Readiness del `webServer`:** `public/build/` no tiene `index.html`; apuntar `webServer.url` a `/` da `404` y Playwright agota el timeout sin ejecutar tests. Apuntar a `/build/manifest.json` (artefacto estático real, servido por `vite preview` bajo el `base` configurado) y comprobar el `200 OK` antes de correr la suite.
-- **Deriva del borrador:** con el Sidebar abierto y un cambio externo de filtros, un `draft` que solo se inicializa al abrir el panel queda desincronizado y el siguiente `Apply` pisa el cambio externo. El efecto de sincronización debe depender de `filters`, no de `open`.
+- **Deriva del borrador:** con el Sidebar abierto y un cambio externo de filtros, un `draft` que solo se inicializa al abrir el panel queda desincronizado y el siguiente `Apply` pisa el cambio externo. El efecto de sincronización debe depender de `appliedFilters` **y de `open`** (`[contentProps.appliedFilters, open]`): así se re-sincroniza tanto al abrir el panel como cuando un control externo cambia los filtros aplicados. Además, `Clear all` debe limpiar el `draft` local en el mismo handler que llama a `onClearPanelFilters()`.
+- **`window.matchMedia` en jsdom:** `vitest.config.ts` no define `setupFiles`, así que `window.matchMedia` **no existe** en las suites. Un `useEffect` que solo compruebe `isBrowser()` lanza `TypeError: window.matchMedia is not a function` (jsdom sí define `window`). Usar siempre `if (!isBrowser() || typeof window.matchMedia !== 'function') return;` en el breakpoint y en cualquier listener de media query.
 - **`activeFilterCount` intacto:** no tocar su fórmula; el resumen de inboxes es presentación aparte y no debe incrementar el badge.
 - **No derivar conteos:** resistir la tentación de calcular `status_counts` desde `conversations.data`; si `status_counts` no llega, se omite el número.
