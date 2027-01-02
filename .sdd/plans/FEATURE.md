@@ -316,6 +316,16 @@ flowchart LR
         separate tab"; the primary `Return to AI` / `Resolve` remain dedicated buttons per the
         `07` AST (`mobile-return-ai-btn`, `mobile-resolve-btn`). If the available actions for a
         given state would be empty, the `⋯` trigger is not rendered at all.
+  12. **Playwright harness — state-mutating stubs for the five `router.post` endpoints:**
+      when stubbing `take-control`, `return-to-ai`, `assign`, `status`, and `read`, the fixture
+      must **mutate its in-memory dataset before answering `303` + `Location:
+      /conversations/{uuid}`**, so the subsequent `GET` with `X-Inertia: true` returns the
+      **updated** conversation (e.g. `unread_count: 0`, new `status`, `ai_paused`,
+      `ai_pause_reason`, `assigned_agent` / `assigned_agent_uuid`). The subsequent Inertia `GET`
+      must also preserve the **active filters/context** (the same query string the client
+      navigated with) and must not remount `MessageComposer` (same selected uuid ⇒ same mount).
+      A stub that answers `303` without mutating state would make the post-redirect reload return
+      stale props and hide real regressions.
 - **Code patterns to follow:**
   - Component composition of the 16 `shadcn/ui` primitives + `lucide-react` (`16px`,
     `strokeWidth={1.75}`) + semantic Layer-1/Layer-2 token classes (never raw hex).
@@ -560,7 +570,10 @@ sequenceDiagram
 - [ ] `e2e/support/inertia-fixtures.ts` derives `status_counts` from base-filtered conversations
       (excluding `tab`) — H-1 closed; harness extended with message/system_event/`ai_turn_traces`
       (`item_title`)/`messaging_window_expires_at` fixtures and `200 OK` stubs for
-      `assign/read/take-control/return-to-ai/status` + message send.
+      `assign/read/take-control/return-to-ai/status` + message send. The five `POST` stubs
+      **mutate the fixture dataset before answering `303` + `Location`**, so the post-redirect
+      `GET` with `X-Inertia: true` returns updated props (per Decision 12) while preserving the
+      active filters and not remounting `MessageComposer`.
 - [ ] `playwright.config.ts` includes a `1440×900` desktop project; new `e2e/conversations-detail.spec.ts`
       covers `1280×800` + `900×800` (overlay, no horizontal overflow, independent timeline scroll,
       actions, `(i)` with `item_title` + `POST /assign`, `Esc` close), `1440×900` (`Pin` toggle,
