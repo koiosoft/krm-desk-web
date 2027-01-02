@@ -8,139 +8,119 @@ run_dod: true
 code_context_lines: 200
 ---
 ## Current Objective
-Implement shared, explicitly applied conversation filters in a collapsible desktop sidebar and mobile bottom sheet, replace legacy filters, and add isolated Playwright validation against production frontend builds without backend changes.
+Complete the modular conversations viewer with responsive layouts, thread details, localized messages, operational actions, and the final messaging-window composer while retiring legacy UI without backend changes or composer remounts.
 
 ## Key Artifacts (to focus on)
-- **Files**: package.json, playwright.config.ts, .gitignore, tsconfig.json, vitest.config.ts, vite.config.ts, resources/js/types/conversation.ts, resources/js/hooks/useConversationFilters.ts, resources/js/hooks/useConversationFilters.test.tsx, resources/js/components/conversations/FiltersContent.tsx, resources/js/components/conversations/FiltersSidebar.tsx, resources/js/components/conversations/FiltersSheet.tsx, resources/js/components/conversations/FiltersContent.test.tsx, resources/js/components/conversations/FiltersContainers.test.tsx, resources/js/pages/Conversations/Index.tsx, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, resources/js/i18n/es.ts, resources/js/i18n/en.ts, resources/js/i18n/i18n.test.ts, e2e/support/inertia-fixtures.ts, e2e/conversations-filters.spec.ts
-- **Classes/Interfaces**: ConversationStatusCounts, ConversationsPageProps, FiltersContentProps, FiltersSidebarProps, FiltersSheetProps, UseConversationFiltersResult
-- **Configuration**: package.json.devDependencies, package.json.scripts.preview, package.json.scripts.test:e2e, tsconfig.json.include, lint.ignorePatterns, playwright.testDir, playwright.testMatch, playwright.projects, playwright.webServer, VITE_REVERB_APP_KEY, VITE_REVERB_HOST, VITE_REVERB_PORT, VITE_REVERB_SCHEME
+- **Files**: resources/js/components/conversations/ConversationDetail.tsx, resources/js/components/conversations/ChatHeader.tsx, resources/js/components/conversations/MessageTimeline.tsx, resources/js/components/conversations/ThreadDetailsContent.tsx, resources/js/pages/Conversations/Index.tsx, resources/js/i18n/es.ts, resources/js/i18n/en.ts, resources/js/components/conversations/ConversationDetail.test.tsx, resources/js/components/conversations/ThreadDetailsContent.test.tsx, resources/js/pages/Conversations/Index.composer-remount.test.tsx, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, resources/js/pages/Conversations/Index.ssr-responsive.test.tsx, resources/js/pages/Conversations/Index.additive-props.test.tsx, e2e/support/inertia-fixtures.ts, e2e/conversations-detail.spec.ts, playwright.config.ts
+- **Classes/Interfaces**: ConversationDetail, ConversationDetailProps, DetailMode, ChatHeader, MessageTimeline, SystemEventRow, ThreadDetailsContent, ThreadDetailsContentProps, MessageComposer
+- **Configuration**: playwright.config.ts: projects
 
 ## Task List
 
-- TASK001 [ ] Add the permitted Playwright dependency and frontend preview scripts in package.json. [ASSET: ./assets/TASK001_spec.md]
-- TASK002 [ ] Configure autonomous production-build Playwright browser projects and ignore their generated artifacts. [ASSET: ./assets/TASK002_spec.md]
-- TASK003 [ ] Isolate browser specs from Vitest discovery and frontend production bundles. [ASSET: ./assets/TASK003_spec.md]
-- TASK004 [ ] Include browser tooling in the existing TypeScript checking scope. [ASSET: ./assets/TASK004_spec.md]
-- TASK005 [ ] Ensure the existing lint command checks browser tooling. [CONTEXT_REQUIRED: The file defining vp check and lint.ignorePatterns was not supplied; it is vite.config.ts, already in TASK003's scope; identify it before editing, and change at most that one file.] [ASSET: ./assets/TASK005_spec.md]
-- TASK006 [ ] Add the optional status-count type in resources/js/types/conversation.ts. [ASSET: ./assets/TASK006_spec.md]
+- TASK001 [ ] Add matching English and Spanish translations for the modular viewer, details panel, and composer in resources/js/i18n/es.ts and resources/js/i18n/en.ts. [ASSET: ./assets/TASK001_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK007 [ ] Add a panel-specific reset to resources/js/hooks/useConversationFilters.ts. [ASSET: ./assets/TASK007_spec.md]
+- TASK002 [ ] Implement the props-driven message timeline in the new resources/js/components/conversations/MessageTimeline.tsx. [ASSET: ./assets/TASK002_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK003 [ ] Implement the presentational conversation header in the new resources/js/components/conversations/ChatHeader.tsx. [ASSET: ./assets/TASK003_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK004 [ ] Implement the typed details-panel body in resources/js/components/conversations/ThreadDetailsContent.tsx. [ASSET: ./assets/TASK004_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK005 [ ] Assemble the responsive viewer and its single details container in resources/js/components/conversations/ConversationDetail.tsx. [ASSET: ./assets/TASK005_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK006 [ ] Finalize messaging-window presentation in the existing MessageComposer.tsx. [CONTEXT_REQUIRED: The repository path of MessageComposer.tsx was not supplied; locate the existing component before editing.] [ASSET: ./assets/TASK006_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
+- TASK007 [ ] Implement operational action orchestration in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK007_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
-- TASK008 [ ] Implement the controlled six-section filter content in resources/js/components/conversations/FiltersContent.tsx. [ASSET: ./assets/TASK008_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
-- TASK009 [ ] Implement the desktop filter sidebar and its single-owner draft in resources/js/components/conversations/FiltersSidebar.tsx. [ASSET: ./assets/TASK009_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
-- TASK010 [ ] Implement the mobile filter sheet and draft-aware confirmation in resources/js/components/conversations/FiltersSheet.tsx. [ASSET: ./assets/TASK010_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
-- TASK011 [ ] Replace legacy filters and integrate the responsive panel in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK011_spec.md]
-## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
-- TASK012 [ ] Add missing filter translations with strict English/Spanish key parity. [ASSET: ./assets/TASK012_spec.md]
+- TASK008 [ ] Implement unread acknowledgement deduplication in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK008_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
+- TASK009 [ ] Replace the legacy page viewer with responsive modular composition in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK009_spec.md]
+## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
 
 ## End Task List
 
 ## Unit Test List
 
-- UNIT001 [ ] Extend resources/js/hooks/useConversationFilters.test.tsx to verify clearPanelFilters removes all seven panel fields, preserves tab and q, normalizes and serializes canonically, and makes exactly one injected navigation with preserveState, preserveScroll, and replace; retain the exact {} assertion for global clearFilters and unchanged advanced-filter counting.
-- UNIT002 [ ] Add resources/js/components/conversations/FiltersContent.test.tsx covering all six sections, every controlled filter change, category trimming and suggestions, active-agent choices, fallback UUID agent-123, supported window/status values, inbox search and grouping, All inboxes, channel icons, and optional open_count styling.
-- UNIT003 [ ] In resources/js/components/conversations/FiltersContent.test.tsx, test statusCounts present and absent, missing optional counts without NaN or fabricated zero, no Pending or active window value, English and Spanish labels, and controlled rerenders without an independent draft.
-- UNIT004 [ ] Add resources/js/components/conversations/FiltersContainers.test.tsx covering closed/open rendering, accessible roles and names, desktop explicit Apply, Escape cleanup, mobile footer and closing behavior, and clear handlers resetting the local draft while preserving tab and q.
-- UNIT005 [ ] In resources/js/components/conversations/FiltersContainers.test.tsx, verify draft synchronization on appliedFilters identity changes and reopening; test mobile CTA labels for unchanged drafts with and without matchingCount, pending drafts, and normalized-equivalent drafts.
-- UNIT006 [ ] In resources/js/components/conversations/FiltersContainers.test.tsx, mount InboxScopeRibbon alongside the panel and assert document IDs remain unique, labels target the intended controls, and the panel never uses inbox-scope-* IDs.
-- UNIT007 [ ] Use resources/js/i18n/i18n.test.ts to verify strict dictionary parity and dynamic interpolation for the new filter labels, count summaries, and CTA states.
+- UNIT001 [ ] Add resources/js/components/conversations/ConversationDetail.test.tsx coverage for overlay, pinned eligibility, Mobile fullscreen and back, unselected state, header action availability, callback invocation, Desktop deep-link attributes, Escape close, and a single details body across breakpoint changes.
+- UNIT002 [ ] In resources/js/components/conversations/ConversationDetail.test.tsx, cover customer, human, AI, note, attachment, and delivery rendering; exercise every existing system-event code in both locales, unknown codes, missing parameters, whitelisted interpolation, and linked versus unlinked trace footers.
+- UNIT003 [ ] Add resources/js/components/conversations/ThreadDetailsContent.test.tsx coverage for metadata, read-only Category, active-human assignment options, unassigned selection, preservation of an existing out-of-list assignment, callback payloads, trimmed and missing item_title values, finite metrics, verdicts, reasons, and unique labels and IDs.
+- UNIT004 [ ] Exercise the existing MessageComposer.tsx through resources/js/components/conversations/ConversationDetail.test.tsx for active, expiring, exact threshold, and expired windows; verify outbound blocking, the functional Reply/Internal Note toggle, and preservation of draft and mode during window changes.
+- UNIT005 [ ] Extend resources/js/pages/Conversations/Index.composer-remount.test.tsx to assert stable composer identity for live message appends, trace changes, same-thread reloads, control reconciliation, details toggles, and responsive layout changes.
+- UNIT006 [ ] Update resources/js/pages/Conversations/Index.hardening-regression.test.tsx to verify read acknowledgement deduplication across rerenders, failed posts without retries, thread changes, late callbacks, confirmed zero unread, and subsequent new unread.
+- UNIT007 [ ] Update resources/js/pages/Conversations/Index.extraction-regression.test.tsx and resources/js/pages/Conversations/Index.pagination-errors.test.tsx to target modular viewer actions and explicit Inertia errors, asserting agent_uuid payloads, preserved state and scroll, busy-state cleanup, and absence of retired controls without weakening URL, pagination, or filter assertions.
+- UNIT008 [ ] Update resources/js/pages/Conversations/Index.ssr-responsive.test.tsx and resources/js/pages/Conversations/Index.additive-props.test.tsx for SSR-safe breakpoint initialization, existing additive props, one details instance, and supported responsive modes without browser access during initial rendering.
+- UNIT009 [ ] Add the explicit all-zero status-count scenario to the existing FiltersContent.test.tsx, whose repository path must be located, and assert that open, abandoned, and resolved buttons each visibly render the digit 0.
+- UNIT010 [ ] Preserve existing i18n.test.ts and tokens.test.ts coverage, locating their repository paths, and verify matching locale keys and semantic-token usage for all new viewer strings and window states.
 
 ## End Unit Test List
 
 ## Integration Test List
 
-- INT001 [ ] Migrate resources/js/pages/Conversations/Index.pagination-errors.test.tsx, Index.hardening-regression.test.tsx, and Index.extraction-regression.test.tsx to open the initially closed panel and operate the shared controls; preserve all URL, pagination, error, reset, and unknown-agent assertions without weakening them.
-- INT002 [ ] Extend page-level coverage in resources/js/pages/Conversations/Index.extraction-regression.test.tsx for an open sidebar receiving changes from ribbon toggles, the +N more popover, toolbar global reset, and server filters; assert draft resynchronization, canonical navigation, unchanged badge counting, and one visit per explicit application.
-- INT003 [ ] Verify page integration under jsdom with no matchMedia and under SSR rendering, then simulate client breakpoint changes; assert no exception, hydration mismatch, duplicate active content, or loss of applied filter state.
-- INT004 [ ] Implement e2e/support/inertia-fixtures.ts as browser-test support that reads public/build/manifest.json, resolves the resources/js/app.tsx entry and emitted CSS, and serves escaped Inertia bootstrap HTML without /@vite/client or React Refresh preambles. Respond to X-Inertia navigation with valid page JSON and headers, applying actual CSV inbox/channel filters, tab, q, ai_state, window, category, status, assigned_agent_uuid, and pagination in memory.
-- INT005 [ ] In e2e/support/inertia-fixtures.ts, provide fixtures with status_counts present and absent, deterministic server totals and category/agent data, successful presence heartbeat/availability and locale responses, and a 204 disconnect response. Abort unexpected API or WebSocket traffic and install console.error/pageerror collection before loading the page; require no Go server, database, or external credentials.
-- INT006 [ ] Validate tooling isolation and regression gates: install or cache Chromium with npx playwright install chromium, confirm the preview manifest readiness URL returns 200, and verify npm run types:check, npm run check, npm run build, npm run build:ssr, npx vitest run, and npm run test:e2e succeed with real CLI evidence. Require at least 220 Vitest tests, no E2E discovery by Vitest, and no test/spec chunks in public/build/ or bootstrap/ssr/.
-- INT007 [ ] Keep Index.composer-remount.test.tsx, Inboxes/Index.*.test.tsx, and tokens.test.ts unchanged and passing; inspect the final diff for no Go, MessageComposer.tsx, docs/ui-specs/**, prohibited clean-room directories, or design-system source changes (.sdd/core/specs/DESIGN_SYSTEM.md is pending deletion: it must not be modified or used as a source of literals), and no new typing/lint suppressions.
+- INT001 [ ] Extend e2e/support/inertia-fixtures.ts so status_counts derives from conversations after all base filters—status, category, inbox_uuids, channels, assigned_agent_uuid, ai_state, window, and q—but before tab filtering; verify that changing tabs alone does not change those counts.
+- INT002 [ ] Extend e2e/support/inertia-fixtures.ts with messages, all existing system-event codes, linked and unlinked AI traces, item_title fallbacks, messaging_window_expires_at, assignment states, and unchanged message-send support.
+- INT003 [ ] Implement state-mutating fixture stubs in e2e/support/inertia-fixtures.ts for take-control, return-to-ai, assign, status, and read: mutate the dataset before returning 303 and Location for Inertia requests, then return updated props on the redirected GET while retaining active filter context.
+- INT004 [ ] Verify in e2e/conversations-detail.spec.ts that assignment requests use agent_uuid; fixture JSON-Accept branches return the established controlResponse or read shape, invalid JSON assignment returns 422 with errors.agent_uuid, and Inertia validation reaches the page error bag rather than an incompatible JSON response.
+- INT005 [ ] Verify in e2e/conversations-detail.spec.ts that successful control actions and unread acknowledgement update list and selected-thread props after redirect without losing the composer draft, mode, active filters, or scroll position.
+- INT006 [ ] Validate the completed frontend with types:check, check, build, build:ssr, and the full Vitest suite; require zero lint warnings, no test/spec SSR chunks, at least the existing test baseline, no unsafe TypeScript suppressions in touched files, and no changes to Go files, docs/ui-specs, dependencies, or deferred documentation.
 
 ## End Integration Test List
 
 ## UI Test List
 
-- UIT001 [ ] Add e2e/conversations-filters.spec.ts desktop coverage at 1280×800: open filters below the ribbon and toolbar, measure the sidebar near 290px, assert ThreadList width decreases, verify internal vertical scrolling, and require document scrollWidth <= innerWidth before and after opening.
-- UIT002 [ ] Run the desktop sidebar layout scenario at 900×800 to cover the 768–1023px range; verify the sidebar pushes rather than overlays or collapses ThreadList, container-query degradation remains usable, and the bridge detail column retains its existing visibility rules.
-- UIT003 [ ] In e2e/conversations-filters.spec.ts, apply multi-section combinations and assert one canonical navigation, CSV query serialization, badge counts, filter preservation through pagination, panel Clear all preserving tab/q, global clear resetting everything, and open-panel synchronization after ribbon and popover changes.
-- UIT004 [ ] Add mobile coverage at 390×844 for a compact single-row navbar, one ribbon pill plus overflow popover, three-line thread rows, and no horizontal overflow. Open the bottom sheet and measure its height against 85dvh; verify overlay, drag handle, internal scrolling, visible fixed safe-area footer, accessible closing, and exactly one active control surface.
-- UIT005 [ ] Verify mobile CTA honesty in e2e/conversations-filters.spec.ts: unchanged drafts display the fixture's Show N threads total, absent totals display Show threads, and changing any filter replaces the label with Apply filters without a stale count; confirming closes the sheet and updates the canonical URL and badge.
-- UIT006 [ ] Exercise English/Spanish switching, optional status counts present and absent, missing optional inbox counts, fallback agent UUID selection, desktop Escape, mobile Escape, close buttons, and responsive resizing; assert no duplicate IDs and preserve the existing thread scroll and composer behavior.
-- UIT007 [ ] Require zero console.error events, zero pageerror events, and no WebSocket connections in every desktop, intermediate-width, and mobile browser scenario using the real compiled application bundle.
+- UIT001 [ ] Add a 1440×900 Desktop project to playwright.config.ts and implement e2e/conversations-detail.spec.ts using the extended Inertia fixtures without connecting WebSockets.
+- UIT002 [ ] At 1280×800 and 900×800 in e2e/conversations-detail.spec.ts, verify non-blocking overlay behavior, no horizontal overflow, independently scrolling timeline, real operational actions, Desktop filter-preserving separate-tab anchor, details Popover with item_title, assignment, and Escape close.
+- UIT003 [ ] At 1440×900 in e2e/conversations-detail.spec.ts, toggle Pin with FiltersSidebar open and closed; assert side-by-side layout, reduced ThreadList width, unchanged filter visibility, a detail column no wider than 480px, and document scrollWidth no greater than innerWidth.
+- UIT004 [ ] At 390×844 in e2e/conversations-detail.spec.ts, verify fullscreen chat, absent Desktop-only Pin and separate-tab controls, functional Mobile actions, nonempty overflow menus only, one details Sheet, safe-area composer layout, no horizontal overflow, and back navigation preserving the list.
+- UIT005 [ ] In e2e/conversations-detail.spec.ts, verify active, expiring, and expired composer presentation, functional Reply/Internal Note selection, linked-only RAG footers, localized system events, and draft persistence through control redirects and live updates.
+- UIT006 [ ] Run the existing and new Playwright scenarios with zero console.error events, zero pageerror events, and zero WebSockets; preserve existing filter, URL, pagination, error, and responsive assertions when replacing retired bridge selectors.
 
 ## End UI Test List
 
 ## Reviewer List
 
 - TASK001:
-    - ACK001 [ ] The only newly introduced direct dependency is @playwright/test in devDependencies.
-    - ACK002 [ ] npm run preview invokes vp preview and npm run test:e2e invokes Playwright.
-    - ACK003 [ ] Existing package scripts retain their behavior.
+    - ACK001 [ ] Both locale dictionaries expose identical new keys and remain compatible with typed translation lookup.
+    - ACK002 [ ] All new viewer labels can render in either locale without hard-coded interface strings.
+    - ACK003 [ ] The existing system-event catalogue remains unchanged.
 - TASK002:
-    - ACK004 [ ] All three projects use the required viewports and discover only e2e/**/*.spec.ts.
-    - ACK005 [ ] Readiness checks the manifest artifact rather than the nonexistent root document.
-    - ACK006 [ ] An occupied preview port does not cause reuse of a potentially unrelated bundle.
-    - ACK007 [ ] All four Reverb build-time variables are explicitly blank.
-    - ACK008 [ ] Generated browser-test artifacts are ignored.
+    - ACK004 [ ] Customer, human, AI, note, and system messages remain distinguishable and preserve attachments and delivery indicators.
+    - ACK005 [ ] Every existing system-event code renders correctly in both locales, with safe fallback text for unsupported inputs.
+    - ACK006 [ ] Unlinked traces never generate fabricated source counts or verdicts.
+    - ACK007 [ ] Long message histories scroll without moving the fixed header or composer.
 - TASK003:
-    - ACK009 [ ] Vitest discovers no e2e/**/*.spec.ts files.
-    - ACK010 [ ] Client and SSR builds contain no *.test* or *.spec* chunks.
-    - ACK011 [ ] Existing application page discovery remains functional.
+    - ACK008 [ ] Action availability follows AI control state and request-in-flight state.
+    - ACK009 [ ] The separate-tab anchor is Desktop-only and never changes the panel into a full-width view.
+    - ACK010 [ ] Pin is absent below the wide-desktop breakpoint.
+    - ACK011 [ ] Every rendered menu item and button invokes a real callback, and errors are accessible.
 - TASK004:
-    - ACK012 [ ] npm run types:check covers browser specs, their support modules, and playwright.config.ts.
-    - ACK013 [ ] No separate E2E TypeScript configuration is introduced.
-    - ACK014 [ ] Strict checking remains enabled without suppression directives.
+    - ACK012 [ ] Metadata and Category are readable without unsupported edit controls.
+    - ACK013 [ ] Only eligible agents are newly selectable, while an existing inactive or missing-list assignment remains visible.
+    - ACK014 [ ] Agent selection invokes the typed callback without performing transport inside the component.
+    - ACK015 [ ] Missing titles and nonfinite metrics produce clean, localized output.
 - TASK005:
-    - ACK015 [ ] npm run check covers both browser specs and playwright.config.ts.
-    - ACK016 [ ] Lint configuration does not ignore e2e/ or playwright.config.ts.
-    - ACK017 [ ] The command retains zero-error and zero-warning enforcement without suppressions.
+    - ACK016 [ ] Overlay, pinned, fullscreen, and unselected presentations render without hydration mismatches.
+    - ACK017 [ ] Only one details body exists at any breakpoint, and its Popover scrolls internally.
+    - ACK018 [ ] Desktop overlay does not block interaction with the thread list.
+    - ACK019 [ ] Same-thread layout and data changes preserve the composer instance and draft.
 - TASK006:
-    - ACK018 [ ] ConversationStatusCounts requires exactly the supported status keys with numeric values, and the optional status_counts field is declared on ConversationsPageProps in resources/js/types/conversation.ts.
-    - ACK019 [ ] Existing filter and channel unions retain their current meanings.
-    - ACK020 [ ] No Go files, migrations, or backend contracts are modified.
+    - ACK020 [ ] Active, expiring, and expired states use the existing backend expiry value and established helper boundaries.
+    - ACK021 [ ] Outbound blocking remains correct, while Internal Note retains its established behavior.
+    - ACK022 [ ] Window changes and same-thread refreshes preserve draft, mode, and composer mount.
+    - ACK023 [ ] Mobile composer controls remain accessible above the safe area.
 - TASK007:
-    - ACK021 [ ] Panel reset clears all seven managed filters and preserves tab and q.
-    - ACK022 [ ] Panel reset performs one canonical navigation with the existing visit options.
-    - ACK023 [ ] Global reset still sends exactly {}.
-    - ACK024 [ ] Inbox scope, tab, and q do not increase the advanced-filter badge.
+    - ACK024 [ ] All operational posts use Inertia with preserved state and scroll.
+    - ACK025 [ ] Assignment requests contain agent_uuid and never the response-only assigned_agent_uuid key.
+    - ACK026 [ ] Busy controls prevent duplicate user submissions and failures produce explicit messages.
+    - ACK027 [ ] Reloaded props and realtime broadcasts reconcile the current conversation without resetting its composer.
 - TASK008:
-    - ACK025 [ ] All six sections update the controlled draft without navigating or storing a second draft.
-    - ACK026 [ ] Search and channel grouping expose the expected inbox controls and optional counts.
-    - ACK027 [ ] Optional values never produce NaN or fabricated zero counts.
-    - ACK028 [ ] Status never includes Pending and the window selector never includes active.
-    - ACK029 [ ] An assigned UUID missing from agents remains selected and is not discarded.
-    - ACK030 [ ] Panel IDs do not collide with a simultaneously mounted InboxScopeRibbon.
-    - ACK031 [ ] Existing maps and UI primitives are reused without local replacements.
+    - ACK028 [ ] Repeated renders and realtime updates produce only one acknowledgement for the current positive-unread cycle.
+    - ACK029 [ ] Failure does not trigger a retry loop.
+    - ACK030 [ ] Changing threads prevents stale callbacks from changing the new thread's UI.
+    - ACK031 [ ] Confirmed zero unread and later new unread allow another acknowledgement.
 - TASK009:
-    - ACK032 [ ] The open sidebar has the required fixed width, internal scrolling, header, and explicit apply footer.
-    - ACK033 [ ] Typing or toggling filters changes only draft state until Apply is clicked.
-    - ACK034 [ ] Applied-filter changes from external controls immediately resynchronize an open sidebar.
-    - ACK035 [ ] Clear all resets visible controls and preserves toolbar scope.
-    - ACK036 [ ] Escape and the close button close the sidebar without leaking listeners.
-- TASK010:
-    - ACK037 [ ] The sheet has a computed height of approximately 85dvh, a scrolling body, and a visible fixed footer.
-    - ACK038 [ ] Pending changes immediately suppress the applied result count in the CTA.
-    - ACK039 [ ] An unchanged draft without matchingCount displays Show threads rather than zero.
-    - ACK040 [ ] Confirmation applies once and closes; Escape and close controls also work.
-    - ACK041 [ ] External applied-filter changes and local clearing keep the draft synchronized.
-- TASK011:
-    - ACK042 [ ] The panel starts closed and the toolbar opens the correct responsive container.
-    - ACK043 [ ] Only one FiltersContent instance is active, including after crossing the breakpoint.
-    - ACK044 [ ] SSR, first hydration, and jsdom without matchMedia do not throw or mismatch.
-    - ACK045 [ ] The open sidebar reduces ThreadList width without horizontal overflow at both 1280px and 900px.
-    - ACK046 [ ] Index.tsx forwards the optional status_counts as statusCounts and server filtered_total as matchingCount without deriving counts from conversation rows.
-    - ACK047 [ ] Panel applications preserve scroll and state through one canonical Inertia visit.
-    - ACK048 [ ] Unknown assigned-agent UUIDs and discovered category suggestions remain available.
-    - ACK049 [ ] The legacy controls and states are removed while protected bridge behavior remains intact.
-- TASK012:
-    - ACK050 [ ] Both dictionaries have identical keys and interpolation contracts.
-    - ACK051 [ ] All new panel controls and dynamic footer labels are localized.
-    - ACK052 [ ] Existing translations remain usable and i18n parity checks remain satisfied.
-    - ACK053 [ ] Closure evidence for every task and test records real CLI output (exit codes and counts), including Playwright alongside Vitest for UI closures.
+    - ACK032 [ ] Retired bridge, simulator, and manual-conversation controls and orphaned logic are absent.
+    - ACK033 [ ] Pin and filters coexist at wide Desktop without horizontal overflow or runtime layout measurement.
+    - ACK034 [ ] Filter, URL, pagination, error, and realtime behavior remains intact.
+    - ACK035 [ ] The separate-tab href preserves all active filters, and Mobile back leaves the list intact.
+    - ACK036 [ ] SSR rendering succeeds without creating a new SSR entry point.
 
 ## End Reviewer List

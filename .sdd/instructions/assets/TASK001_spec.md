@@ -1,3 +1,4 @@
 ## Specification: TASK001
-Add @playwright/test to devDependencies in package.json, changing the project from having no official Playwright dependency to supporting @playwright/test; add no other new dependency and no runtime dependency, Cypress, or Puppeteer.
-Add the missing preview script with the exact value 'vp preview' and add test:e2e to invoke the Playwright test runner in package.json; retain existing build, SSR, type-checking, lint, and Vitest commands.
+Add the missing viewer, metadata, action, trace, fallback, error, and messaging-window labels to resources/js/i18n/es.ts and resources/js/i18n/en.ts, changing incomplete coverage into exact key parity under the existing conversations.detail.*, conversations.traces.*, and conversations.composer.* namespaces.
+Preserve the existing eight systemEvent.* entries in resources/js/i18n/es.ts and resources/js/i18n/en.ts instead of introducing another event catalogue; retain conversations.actions.openInNewTab for the separate-tab action.
+Provide localized untitled-source and user-safe operation-error labels in resources/js/i18n/es.ts and resources/js/i18n/en.ts so missing item_title values and failed operations never produce blank content or raw internal errors.

@@ -1,3 +1,0 @@
-## Specification: TASK012
-Extend resources/js/i18n/en.ts and resources/js/i18n/es.ts with only missing filter section labels, window options, Clear all, Show {count} threads, Show threads, Apply filters, inbox summaries, and Showing {count} matching conversations; keep identical key structures and interpolation parameters.
-Reuse existing conversations.filters.*, conversations.window.*, ai.*, status.*, and conversations.row.unassigned entries in resources/js/i18n/en.ts and resources/js/i18n/es.ts rather than introducing parallel translation namespaces; preserve createTranslator(locale) usage and the Spanish localized application label.

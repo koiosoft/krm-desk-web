@@ -1,3 +1,7 @@
 ## Specification: TASK004
-Add 'e2e/**/*.ts' and 'playwright.config.ts' directly to tsconfig.json include, retaining resources/js/**/*.ts, resources/js/**/*.tsx, and vite.config.ts; do not introduce tsconfig.e2e.json.
-Preserve strict TypeScript settings and the existing types ['vite/client', 'node'] in tsconfig.json; do not weaken checking or introduce any, @ts-ignore, or eslint-disable to accommodate browser tooling.
+Add resources/js/components/conversations/ThreadDetailsContent.tsx with conversation, agents, aiTurnTraces, locale, and onAssignAgent props; replace legacy metadata and trace presentation without reading usePage() or posting requests inside this component.
+Render thread metadata and Category as static label/value content in resources/js/components/conversations/ThreadDetailsContent.tsx; add no category editor because no existing backend endpoint supports it.
+Add an assignment Select in resources/js/components/conversations/ThreadDetailsContent.tsx containing active human agents and an unassigned option; preserve representation of the currently assigned agent even when absent from the selectable active list, and pass the selected value through onAssignAgent.
+Render retrieved chunk item_title values in resources/js/components/conversations/ThreadDetailsContent.tsx after trimming whitespace, replacing null or empty titles with the localized neutral fallback rather than empty chips.
+Render available trace jev_verdict or outcome and reason in resources/js/components/conversations/ThreadDetailsContent.tsx; render total_latency_ms and total_tokens only when numeric and Number.isFinite, using tabular-nums and avoiding dangling separators.
+Use existing primitives and semantic tokens in resources/js/components/conversations/ThreadDetailsContent.tsx to follow the desktop info-popover and mobile details references without adding dependencies or emitting inline SVG markup.

@@ -1,6 +1,0 @@
-## Specification: TASK010
-Add FiltersSheet.tsx with FiltersSheetProps extending Omit<FiltersContentProps, 'draft' | 'onDraftChange'> and adding open, onOpenChange, and onConfirm; own draft only in this container and synchronize it whenever appliedFilters identity or open changes.
-Use the existing Sheet primitive with side='bottom' in FiltersSheet.tsx, changing the mobile panel to an explicit 85dvh height with rounded-t-xl, dark overlay, a 36×4 rounded drag handle, localized title, advanced-filter pill, and close-filters-sheet.
-Add a flex-1 min-h-0 overflow-y-auto body and fixed footer with pb-[env(safe-area-inset-bottom)] in FiltersSheet.tsx; expose sheet-clear-all and sheet-apply-btn and retain accessible Sheet titles, descriptions, close controls, and Escape behavior.
-Derive the confirmation label in FiltersSheet.tsx by normalized semantic comparison of draft and appliedFilters: show 'Show {count} threads' only when equal and matchingCount exists, 'Show threads' when equal without a count, and 'Apply filters' when different; do not estimate a new count in the browser.
-Make confirmation in FiltersSheet.tsx call onConfirm(draft) and close through onOpenChange(false); make Clear all reset local panel fields while preserving tab and q and invoke onClearPanelFilters in the same handler.
