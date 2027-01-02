@@ -27,7 +27,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
 - TASK005 [ ] Assemble the responsive viewer and its single details container in resources/js/components/conversations/ConversationDetail.tsx. [ASSET: ./assets/TASK005_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
-- TASK006 [ ] Finalize messaging-window presentation in the existing MessageComposer.tsx. [CONTEXT_REQUIRED: The repository path of MessageComposer.tsx was not supplied; locate the existing component before editing.] [ASSET: ./assets/TASK006_spec.md]
+- TASK006 [ ] Finalize messaging-window presentation in the existing resources/js/components/conversations/MessageComposer.tsx, extending its props with the window fields it derives its own state from. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
 - TASK007 [ ] Implement operational action orchestration in resources/js/pages/Conversations/Index.tsx. [ASSET: ./assets/TASK007_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend]
@@ -48,7 +48,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
 - UNIT006 [ ] Update resources/js/pages/Conversations/Index.hardening-regression.test.tsx to verify read acknowledgement deduplication across rerenders, failed posts without retries, thread changes, late callbacks, confirmed zero unread, and subsequent new unread.
 - UNIT007 [ ] Update resources/js/pages/Conversations/Index.extraction-regression.test.tsx and resources/js/pages/Conversations/Index.pagination-errors.test.tsx to target modular viewer actions and explicit Inertia errors, asserting agent_uuid payloads, preserved state and scroll, busy-state cleanup, and absence of retired controls without weakening URL, pagination, or filter assertions.
 - UNIT008 [ ] Update resources/js/pages/Conversations/Index.ssr-responsive.test.tsx and resources/js/pages/Conversations/Index.additive-props.test.tsx for SSR-safe breakpoint initialization, existing additive props, one details instance, and supported responsive modes without browser access during initial rendering.
-- UNIT009 [ ] Add the explicit all-zero status-count scenario to the existing FiltersContent.test.tsx, whose repository path must be located, and assert that open, abandoned, and resolved buttons each visibly render the digit 0.
+- UNIT009 [ ] Add the explicit all-zero status-count scenario to the existing resources/js/components/conversations/FiltersContent.test.tsx and assert that open, abandoned, and resolved buttons each visibly render the digit 0.
 - UNIT010 [ ] Preserve existing i18n.test.ts and tokens.test.ts coverage, locating their repository paths, and verify matching locale keys and semantic-token usage for all new viewer strings and window states.
 
 ## End Unit Test List
@@ -102,7 +102,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
     - ACK018 [ ] Desktop overlay does not block interaction with the thread list.
     - ACK019 [ ] Same-thread layout and data changes preserve the composer instance and draft.
 - TASK006:
-    - ACK020 [ ] Active, expiring, and expired states use the existing backend expiry value and established helper boundaries.
+    - ACK020 [ ] Active, expiring, and expired states are derived inside MessageComposer from its own window props via getWhatsAppWindowState(conversation, nowMs) and the established four-hour boundary.
     - ACK021 [ ] Outbound blocking remains correct, while Internal Note retains its established behavior.
     - ACK022 [ ] Window changes and same-thread refreshes preserve draft, mode, and composer mount.
     - ACK023 [ ] Mobile composer controls remain accessible above the safe area.
