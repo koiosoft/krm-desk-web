@@ -247,11 +247,11 @@ describe('UNIT003: formatSystemEvent', () => {
         ).toBe('Elena took control of the conversation.');
 
         expect(formatSystemEvent('en', 'human_takeover', { agent_name: '   ' }, 'fallback')).toBe(
-            '{agent_name} took control of the conversation.',
+            'fallback',
         );
 
         expect(formatSystemEvent('en', 'jev_handoff', { reason: '' }, 'fallback')).toBe(
-            'Handed off to a human agent: {reason}.',
+            'fallback',
         );
     });
 

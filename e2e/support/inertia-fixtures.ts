@@ -3,15 +3,18 @@ import path from 'node:path';
 import type { Page, Route } from '@playwright/test';
 
 import type {
+    AITurnTrace,
     Agent,
     Contact,
     Conversation,
+    ConversationDetail,
     ConversationFilters,
     ConversationInbox,
     ConversationStatus,
     ConversationTab,
     ConversationWindowFilter,
     ConversationsPageProps,
+    Message,
     PaginatedData,
     PaginationLink,
     TenantSummary,
@@ -41,6 +44,10 @@ export interface InertiaFixtureOptions {
     buildDir?: string;
     /** Override conversation dataset. Defaults to deterministic fixture data. */
     conversations?: FixtureConversation[];
+    /** Override messages keyed by conversation UUID. */
+    messagesByConversation?: Record<string, Message[]>;
+    /** Override AI turn traces keyed by conversation UUID. */
+    aiTracesByConversation?: Record<string, AITurnTrace[]>;
     /** Override inbox dataset. */
     inboxes?: ConversationInbox[];
     /** Override agent dataset. */
@@ -222,6 +229,278 @@ export const FIXTURE_CONVERSATIONS: FixtureConversation[] = [
     },
 ];
 
+export const FIXTURE_SYSTEM_EVENT_CODES = [
+    'inactivity_abandoned',
+    'reopen_human_to_bot',
+    'human_takeover',
+    'return_to_ai',
+    'agent_assigned',
+    'jev_handoff',
+    'media_policy_handoff',
+    'ai_fallback_handoff',
+] as const;
+
+export const FIXTURE_MESSAGES_BY_CONVERSATION: Record<string, Message[]> = {
+    '01950000-0000-7000-8000-000000000401': [
+        {
+            uuid: '01950000-0000-7000-8000-000000000501',
+            direction: 'inbound',
+            sender_type: 'contact',
+            sender_agent: null,
+            body: 'Hi, can you check the status of my refund?',
+            delivery_status: 'sent',
+            external_message_id: 'ext-msg-501',
+            channel_metadata: {},
+            attempts: 1,
+            last_error: null,
+            created_at: '2027-01-01T14:00:00Z',
+            updated_at: '2027-01-01T14:00:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000502',
+            direction: 'outbound',
+            sender_type: 'agent',
+            sender_agent: FIXTURE_AGENTS[1],
+            body: 'I am checking your refund status now.',
+            delivery_status: 'sent',
+            external_message_id: 'ext-msg-502',
+            channel_metadata: {},
+            attempts: 1,
+            last_error: null,
+            created_at: '2027-01-01T14:02:00Z',
+            updated_at: '2027-01-01T14:02:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000503',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'Human took over conversation',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'human_takeover',
+            system_params: { actor: 'Alice Agent' },
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:05:00Z',
+            updated_at: '2027-01-01T14:05:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000504',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'Assigned to Alice Agent',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'agent_assigned',
+            system_params: { agent_name: 'Alice Agent' },
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:06:00Z',
+            updated_at: '2027-01-01T14:06:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000505',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'Returned to AI',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'return_to_ai',
+            system_params: { agent_name: 'Sofía AI' },
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:10:00Z',
+            updated_at: '2027-01-01T14:10:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000506',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'Reopened from human to bot',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'reopen_human_to_bot',
+            system_params: {},
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:15:00Z',
+            updated_at: '2027-01-01T14:15:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000507',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'Closed due to inactivity',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'inactivity_abandoned',
+            system_params: {},
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:20:00Z',
+            updated_at: '2027-01-01T14:20:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000508',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'JEV handoff triggered',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'jev_handoff',
+            system_params: { reason: 'policy_violation' },
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:25:00Z',
+            updated_at: '2027-01-01T14:25:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000509',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'Media policy handoff triggered',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'media_policy_handoff',
+            system_params: { reason: 'unsupported_attachment' },
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:30:00Z',
+            updated_at: '2027-01-01T14:30:00Z',
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000510',
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body: 'AI fallback handoff triggered',
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: 'ai_fallback_handoff',
+            system_params: { reason: 'low_confidence' },
+            attempts: 0,
+            last_error: null,
+            created_at: '2027-01-01T14:35:00Z',
+            updated_at: '2027-01-01T14:35:00Z',
+        },
+    ],
+    '01950000-0000-7000-8000-000000000402': [
+        {
+            uuid: '01950000-0000-7000-8000-000000000521',
+            direction: 'inbound',
+            sender_type: 'contact',
+            sender_agent: null,
+            body: 'We need an enterprise pricing quote for 50 seats.',
+            delivery_status: 'sent',
+            external_message_id: 'ext-msg-521',
+            channel_metadata: {},
+            attempts: 1,
+            last_error: null,
+            created_at: '2027-01-01T13:30:00Z',
+            updated_at: '2027-01-01T13:30:00Z',
+        },
+    ],
+    '01950000-0000-7000-8000-000000000403': [
+        {
+            uuid: '01950000-0000-7000-8000-000000000531',
+            direction: 'inbound',
+            sender_type: 'contact',
+            sender_agent: null,
+            body: 'Could you send a copy of last month invoice?',
+            delivery_status: 'sent',
+            external_message_id: 'ext-msg-531',
+            channel_metadata: {},
+            attempts: 1,
+            last_error: null,
+            created_at: '2027-01-01T11:00:00Z',
+            updated_at: '2027-01-01T11:00:00Z',
+        },
+    ],
+    '01950000-0000-7000-8000-000000000404': [
+        {
+            uuid: '01950000-0000-7000-8000-000000000541',
+            direction: 'inbound',
+            sender_type: 'contact',
+            sender_agent: null,
+            body: 'Just following up on my previous ticket.',
+            delivery_status: 'sent',
+            external_message_id: 'ext-msg-541',
+            channel_metadata: {},
+            attempts: 1,
+            last_error: null,
+            created_at: '2027-01-01T09:00:00Z',
+            updated_at: '2027-01-01T09:00:00Z',
+        },
+    ],
+};
+
+export const FIXTURE_AI_TRACES_BY_CONVERSATION: Record<string, AITurnTrace[]> = {
+    '01950000-0000-7000-8000-000000000401': [
+        {
+            uuid: '01950000-0000-7000-8000-000000000601',
+            outcome: 'replied',
+            trigger_message_uuid: '01950000-0000-7000-8000-000000000501',
+            response_message_uuid: '01950000-0000-7000-8000-000000000502',
+            agent_name: 'Sofía AI',
+            jev_verdict: 'allow',
+            reason: null,
+            retrieval_mode: 'hybrid',
+            retry_count: 0,
+            total_tokens: 420,
+            total_latency_ms: 680,
+            created_at: '2027-01-01T14:02:00Z',
+            retrieved_chunks: [
+                {
+                    item_uuid: '01950000-0000-7000-8000-000000000701',
+                    collection_uuid: '01950000-0000-7000-8000-000000000801',
+                    chunk_index: 0,
+                    source: 'kb',
+                    score: 0.91,
+                    item_title: 'Refund Policy Guide',
+                },
+                {
+                    item_uuid: '01950000-0000-7000-8000-000000000702',
+                    collection_uuid: '01950000-0000-7000-8000-000000000801',
+                    chunk_index: 2,
+                    source: 'kb',
+                    score: 0.74,
+                    item_title: '',
+                },
+            ],
+        },
+        {
+            uuid: '01950000-0000-7000-8000-000000000602',
+            outcome: 'handoff',
+            trigger_message_uuid: null,
+            response_message_uuid: null,
+            agent_name: 'Sofía AI',
+            jev_verdict: 'handoff',
+            reason: 'low_confidence',
+            retrieval_mode: 'hybrid',
+            retry_count: 1,
+            total_tokens: 310,
+            total_latency_ms: 520,
+            created_at: '2027-01-01T14:35:00Z',
+            retrieved_chunks: [],
+        },
+    ],
+};
+
 const MIME_TYPES: Record<string, string> = {
     '.js': 'application/javascript; charset=utf-8',
     '.mjs': 'application/javascript; charset=utf-8',
@@ -399,19 +678,34 @@ function buildPaginated(
 export function buildConversationsPageObject(
     url: URL,
     options: InertiaFixtureOptions = {},
+    selectedConversationUuid: string | null = null,
 ): { component: string; props: ConversationsPageProps & Record<string, unknown>; url: string; version: string } {
     const allConversations = options.conversations ?? FIXTURE_CONVERSATIONS;
+    const messagesMap = options.messagesByConversation ?? FIXTURE_MESSAGES_BY_CONVERSATION;
+    const tracesMap = options.aiTracesByConversation ?? FIXTURE_AI_TRACES_BY_CONVERSATION;
     const inboxes = options.inboxes ?? FIXTURE_INBOXES;
     const agents = options.agents ?? FIXTURE_AGENTS;
     const { page, ...filters } = parseFiltersFromUrl(url);
+    const baseFilters: ConversationFilters = { ...filters, tab: '' };
+    const baseFiltered = filterConversationsInMemory(allConversations, baseFilters);
     const filtered = filterConversationsInMemory(allConversations, filters);
     const paginated = buildPaginated(filtered, url, page);
 
     const statusCounts: Record<ConversationStatus, number> = {
-        open: allConversations.filter((c) => c.status === 'open').length,
-        abandoned: allConversations.filter((c) => c.status === 'abandoned').length,
-        resolved: allConversations.filter((c) => c.status === 'resolved').length,
+        open: baseFiltered.filter((c) => c.status === 'open').length,
+        abandoned: baseFiltered.filter((c) => c.status === 'abandoned').length,
+        resolved: baseFiltered.filter((c) => c.status === 'resolved').length,
     };
+
+    const selectedBase = selectedConversationUuid
+        ? allConversations.find((c) => c.uuid === selectedConversationUuid) ?? null
+        : null;
+    const selectedConversation: ConversationDetail | null = selectedBase
+        ? {
+              ...selectedBase,
+              messages: messagesMap[selectedBase.uuid] ?? [],
+          }
+        : null;
 
     const props: ConversationsPageProps & Record<string, unknown> = {
         name: 'Conversations',
@@ -422,13 +716,14 @@ export function buildConversationsPageObject(
         membership: { role: 'admin', availability: 'online', last_active_at: null },
         status: null,
         conversations: paginated,
-        selected_conversation: null,
+        selected_conversation: selectedConversation,
+        ai_turn_traces: selectedBase ? (tracesMap[selectedBase.uuid] ?? []) : [],
         filters,
         tab_counts: {
-            open: allConversations.filter((c) => c.status === 'open').length,
-            unassigned: allConversations.filter((c) => c.assigned_agent === null).length,
-            mine: allConversations.filter((c) => c.assigned_agent?.uuid === FIXTURE_AGENTS[0].uuid).length,
-            closed: allConversations.filter((c) => c.status === 'resolved' || c.status === 'abandoned').length,
+            open: baseFiltered.filter((c) => c.status === 'open').length,
+            unassigned: baseFiltered.filter((c) => c.assigned_agent === null).length,
+            mine: baseFiltered.filter((c) => c.assigned_agent?.uuid === agents[0]?.uuid).length,
+            closed: baseFiltered.filter((c) => c.status === 'resolved' || c.status === 'abandoned').length,
         },
         filtered_total: paginated.total,
         inboxes,
@@ -467,6 +762,86 @@ export async function installInertiaFixtures(
 
     page.on('console', onConsole);
     page.on('pageerror', onPageError);
+
+    const mutableConversations: FixtureConversation[] = (options.conversations ?? FIXTURE_CONVERSATIONS).map((c) => ({
+        ...c,
+    }));
+    const sourceMessages = options.messagesByConversation ?? FIXTURE_MESSAGES_BY_CONVERSATION;
+    const mutableMessages: Record<string, Message[]> = Object.fromEntries(
+        Object.entries(sourceMessages).map(([k, v]) => [k, v.map((m) => ({ ...m }))]),
+    );
+    const mutableTraces: Record<string, AITurnTrace[]> = options.aiTracesByConversation ?? FIXTURE_AI_TRACES_BY_CONVERSATION;
+    const agents = options.agents ?? FIXTURE_AGENTS;
+    const sessionOptions: InertiaFixtureOptions = {
+        ...options,
+        conversations: mutableConversations,
+        messagesByConversation: mutableMessages,
+        aiTracesByConversation: mutableTraces,
+        agents,
+    };
+
+    let messageSeq = 900;
+    const nextMessageUuid = () => {
+        messageSeq += 1;
+        return `01950000-0000-7000-8000-${String(messageSeq).padStart(12, '0')}`;
+    };
+
+    const appendSystemMessage = (convUuid: string, systemEvent: string, body: string, systemParams: Record<string, string> = {}) => {
+        const nowIso = new Date().toISOString();
+        const list = mutableMessages[convUuid] ?? [];
+        list.push({
+            uuid: nextMessageUuid(),
+            direction: 'outbound',
+            sender_type: 'system',
+            sender_agent: null,
+            body,
+            delivery_status: 'sent',
+            external_message_id: null,
+            channel_metadata: {},
+            system_event: systemEvent,
+            system_params: systemParams,
+            attempts: 0,
+            last_error: null,
+            created_at: nowIso,
+            updated_at: nowIso,
+        });
+        mutableMessages[convUuid] = list;
+    };
+
+    const resolveRedirectTarget = (request: ReturnType<Route['request']>, fallback: string): string => {
+        const referer = request.headers().referer;
+        if (referer) {
+            try {
+                const refUrl = new URL(referer);
+                return `${refUrl.pathname}${refUrl.search}`;
+            } catch {
+                // ignore invalid referer
+            }
+        }
+        return fallback;
+    };
+
+    const fulfillMutation = async (route: Route, fallbackRedirect: string) => {
+        const request = route.request();
+        const location = resolveRedirectTarget(request, fallbackRedirect);
+        if (request.headers()['x-inertia']) {
+            await route.fulfill({
+                status: 303,
+                headers: {
+                    Location: location,
+                    'X-Inertia': 'true',
+                    Vary: 'X-Inertia',
+                },
+            });
+            return;
+        }
+        await route.fulfill({
+            status: 303,
+            headers: {
+                Location: location,
+            },
+        });
+    };
 
     await page.route('**/*', async (route: Route) => {
         const request = route.request();
@@ -519,7 +894,98 @@ export async function installInertiaFixtures(
         }
 
         if (url.pathname === '/conversations' || url.pathname.startsWith('/conversations/')) {
-            const pageObject = buildConversationsPageObject(url, options);
+            const method = request.method().toUpperCase();
+            const actionMatch = url.pathname.match(
+                /^\/conversations\/([^/]+)\/(take-control|return-to-ai|assign|status|read|messages)$/,
+            );
+
+            if (method === 'POST' && actionMatch) {
+                const [, convUuid, action] = actionMatch;
+                const conv = mutableConversations.find((c) => c.uuid === convUuid);
+                let payload: Record<string, unknown> = {};
+                try {
+                    const raw = request.postData();
+                    if (raw) {
+                        payload = JSON.parse(raw) as Record<string, unknown>;
+                    }
+                } catch {
+                    payload = {};
+                }
+
+                if (conv) {
+                    const nowIso = new Date().toISOString();
+                    if (action === 'take-control') {
+                        conv.ai_paused = true;
+                        conv.ai_pause_reason = 'human_takeover';
+                        conv.ai_control_state = 'human';
+                        conv.assigned_agent = agents[0] ?? null;
+                        conv.updated_at = nowIso;
+                        appendSystemMessage(convUuid, 'human_takeover', 'Human took over conversation', {
+                            actor: agents[0]?.display_name ?? 'Agent',
+                        });
+                    } else if (action === 'return-to-ai') {
+                        const aiAgent = agents.find((a) => a.kind === 'ai') ?? null;
+                        conv.ai_paused = false;
+                        conv.ai_pause_reason = null;
+                        conv.ai_control_state = 'ai_active';
+                        conv.assigned_agent = aiAgent;
+                        conv.updated_at = nowIso;
+                        appendSystemMessage(convUuid, 'return_to_ai', 'Returned to AI', {
+                            agent_name: aiAgent?.display_name ?? 'AI',
+                        });
+                    } else if (action === 'assign') {
+                        const targetUuid =
+                            typeof payload.assigned_agent_uuid === 'string'
+                                ? payload.assigned_agent_uuid
+                                : typeof payload.agent_uuid === 'string'
+                                  ? payload.agent_uuid
+                                  : '';
+                        const targetAgent = targetUuid ? (agents.find((a) => a.uuid === targetUuid) ?? null) : null;
+                        conv.assigned_agent = targetAgent;
+                        conv.updated_at = nowIso;
+                        appendSystemMessage(convUuid, 'agent_assigned', `Assigned to ${targetAgent?.display_name ?? 'Unassigned'}`, {
+                            agent_name: targetAgent?.display_name ?? '',
+                        });
+                    } else if (action === 'status') {
+                        const nextStatus = payload.status;
+                        if (nextStatus === 'open' || nextStatus === 'abandoned' || nextStatus === 'resolved') {
+                            conv.status = nextStatus;
+                            conv.updated_at = nowIso;
+                        }
+                    } else if (action === 'read') {
+                        conv.unread_count = 0;
+                        conv.updated_at = nowIso;
+                    } else if (action === 'messages') {
+                        const body = typeof payload.body === 'string' ? payload.body : '';
+                        const direction = payload.direction === 'internal_note' ? 'internal_note' : 'outbound';
+                        const list = mutableMessages[convUuid] ?? [];
+                        list.push({
+                            uuid: nextMessageUuid(),
+                            direction,
+                            sender_type: 'agent',
+                            sender_agent: agents[0] ?? null,
+                            body,
+                            delivery_status: 'sent',
+                            external_message_id: null,
+                            channel_metadata: {},
+                            attempts: 1,
+                            last_error: null,
+                            created_at: nowIso,
+                            updated_at: nowIso,
+                        });
+                        mutableMessages[convUuid] = list;
+                        conv.last_message_at = nowIso;
+                        conv.updated_at = nowIso;
+                    }
+                }
+
+                await fulfillMutation(route, `/conversations/${convUuid}`);
+                return;
+            }
+
+            const detailMatch = url.pathname.match(/^\/conversations\/([^/]+)$/);
+            const selectedUuid = detailMatch ? detailMatch[1] : null;
+            const pageObject = buildConversationsPageObject(url, sessionOptions, selectedUuid);
             if (request.headers()['x-inertia']) {
                 await route.fulfill({
                     status: 200,

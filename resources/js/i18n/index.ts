@@ -96,7 +96,12 @@ export function formatSystemEvent(
         }
     }
 
-    return t(locale, translationKey, safeParams);
+    const formatted = t(locale, translationKey, safeParams);
+    if (formatted.includes('{agent_name}') || formatted.includes('{reason}')) {
+        return fallback;
+    }
+
+    return formatted;
 }
 
 export class LocaleUpdateError extends Error {

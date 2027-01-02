@@ -1,8 +1,9 @@
-import { AlertCircle, Loader2, Lock, Paperclip, Send, ShieldAlert, X } from 'lucide-react';
+import { AlertCircle, Clock, Loader2, Lock, Paperclip, Send, ShieldAlert, X } from 'lucide-react';
 import {
     useCallback,
     useEffect,
     useId,
+    useMemo,
     useRef,
     useState,
     type ChangeEvent,
@@ -13,6 +14,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import { createTranslator } from '@/i18n';
+import { getWhatsAppWindowState } from '@/lib/conversation-utils';
 import { getRealtimeSocketId, isBrowser, readCsrfHeaders } from '@/lib/realtime';
 import { cn } from '@/lib/utils';
 import type { Message, MessageDirection } from '@/types';
@@ -21,6 +24,10 @@ export type ComposerMode = Extract<MessageDirection, 'outbound' | 'internal_note
 
 export interface MessageComposerProps {
     conversationUuid: string;
+    channel?: string;
+    messaging_window_expires_at?: string | null;
+    locale?: string | null;
+    nowMs?: number;
     defaultMode?: ComposerMode;
     disabled?: boolean;
     disabledReason?: string;
@@ -179,8 +186,32 @@ function isMessagePayload(payload: unknown): payload is Message {
     );
 }
 
+function formatRemainingWindow(expiresAt: string | null | undefined, nowMs: number): string {
+    if (!expiresAt) {
+        return '';
+    }
+    const expiresMs = Date.parse(expiresAt);
+    if (Number.isNaN(expiresMs) || expiresMs <= nowMs) {
+        return '0m';
+    }
+    const totalMinutes = Math.max(1, Math.ceil((expiresMs - nowMs) / 60_000));
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    if (hours > 0 && minutes > 0) {
+        return `${hours}h ${minutes}m`;
+    }
+    if (hours > 0) {
+        return `${hours}h`;
+    }
+    return `${minutes}m`;
+}
+
 export function MessageComposer({
     conversationUuid,
+    channel,
+    messaging_window_expires_at = null,
+    locale,
+    nowMs,
     defaultMode = 'outbound',
     disabled = false,
     disabledReason,
@@ -193,6 +224,7 @@ export function MessageComposer({
     const textareaId = useId();
     const fileInputId = useId();
     const errorId = useId();
+    const t = useMemo(() => createTranslator(locale), [locale]);
 
     const [mode, setMode] = useState<ComposerMode>(outboundDisabled ? 'internal_note' : defaultMode);
     const [draft, setDraft] = useState('');
@@ -206,6 +238,13 @@ export function MessageComposer({
     const lastTypingSentAtRef = useRef(0);
     const typingIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const typingDisabledRef = useRef(false);
+
+    const resolvedNowMs = nowMs ?? Date.now();
+    const windowState = channel
+        ? getWhatsAppWindowState({ inbox: { channel }, messaging_window_expires_at }, resolvedNowMs)
+        : 'none';
+    const remainingWindowLabel =
+        windowState === 'expiring' ? formatRemainingWindow(messaging_window_expires_at, resolvedNowMs) : '';
 
     const isOutboundBlocked = mode === 'outbound' && outboundDisabled;
     const isCompositionBlocked = disabled || isOutboundBlocked;
@@ -505,13 +544,40 @@ export function MessageComposer({
         <section
             aria-label="Message composer"
             data-composer-mode={mode}
+            data-window-state={windowState !== 'none' ? windowState : undefined}
             className={cn(
-                'rounded-xl border border-border p-4 shadow-xs transition-colors',
-                isInternalNote ? 'bg-muted/50 text-foreground' : 'bg-card text-card-foreground',
+                'overflow-hidden rounded-xl border pb-[env(safe-area-inset-bottom)] shadow-xs transition-colors',
+                isInternalNote
+                    ? 'border-note-border bg-note-container/60 text-foreground'
+                    : 'border-border bg-card text-card-foreground',
                 className,
             )}
         >
-            <form onSubmit={handleFormSubmit} className="flex flex-col gap-3" noValidate>
+            {windowState === 'expiring' ? (
+                <div
+                    role="status"
+                    data-window-banner="expiring"
+                    className="flex items-center gap-1.5 border-b border-warning-border bg-warning-container px-4 py-1.5 text-xs font-medium text-on-warning-container"
+                >
+                    <Clock className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="tabular-nums">
+                        {remainingWindowLabel
+                            ? t('conversations.composer.windowBanner', { remaining: remainingWindowLabel })
+                            : t('conversations.window.expiring')}
+                    </span>
+                </div>
+            ) : windowState === 'expired' ? (
+                <div
+                    role="status"
+                    data-window-banner="expired"
+                    className="flex items-center gap-1.5 border-b border-expired-border bg-expired-container px-4 py-1.5 text-xs font-medium text-on-expired-container"
+                >
+                    <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>{t('conversations.composer.windowExpired')}</span>
+                </div>
+            ) : null}
+
+            <form onSubmit={handleFormSubmit} className="flex flex-col gap-3 p-3 sm:p-4" noValidate>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5" role="group" aria-label="Message mode">
                         <Button
@@ -524,7 +590,7 @@ export function MessageComposer({
                             onClick={() => setMode('outbound')}
                         >
                             <Send className="size-3.5" aria-hidden="true" />
-                            <span>Reply</span>
+                            <span>{t('conversations.composer.reply')}</span>
                         </Button>
                         <Button
                             type="button"
@@ -535,7 +601,7 @@ export function MessageComposer({
                             onClick={() => setMode('internal_note')}
                         >
                             <Lock className="size-3.5" aria-hidden="true" />
-                            <span>Internal note</span>
+                            <span>{t('conversations.composer.internalNote')}</span>
                         </Button>
                     </div>
 

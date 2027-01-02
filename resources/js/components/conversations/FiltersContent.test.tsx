@@ -256,6 +256,29 @@ describe('FiltersContent (UNIT003)', () => {
         expect(screen.queryByRole('button', { name: /^active$/i })).toBeNull();
     });
 
+    it('renders digit 0 for open, abandoned, and resolved when statusCounts are all zero', () => {
+        render(
+            <FiltersContent
+                draft={BASE_DRAFT}
+                onDraftChange={vi.fn()}
+                appliedFilters={BASE_APPLIED}
+                inboxes={INBOXES}
+                agents={AGENTS}
+                locale="en"
+                onClearPanelFilters={vi.fn()}
+                statusCounts={{ open: 0, abandoned: 0, resolved: 0 }}
+            />,
+        );
+
+        const openBtn = screen.getByRole('button', { name: /open/i });
+        const abandonedBtn = screen.getByRole('button', { name: /abandoned/i });
+        const resolvedBtn = screen.getByRole('button', { name: /resolved/i });
+
+        expect(within(openBtn).getByText('0')).toBeTruthy();
+        expect(within(abandonedBtn).getByText('0')).toBeTruthy();
+        expect(within(resolvedBtn).getByText('0')).toBeTruthy();
+    });
+
     it('supports Spanish labels and stays strictly controlled across rerenders', () => {
         const { rerender } = render(
             <FiltersContent

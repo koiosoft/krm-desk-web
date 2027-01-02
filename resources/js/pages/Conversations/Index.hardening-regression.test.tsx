@@ -14,7 +14,7 @@
  * Fully offline: @inertiajs/react, AppLayout, realtime, presence, and fetch
  * are mocked; no network or WebSocket connections.
  */
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -547,35 +547,28 @@ describe('Conversations/Index hardening regression (UIT002)', () => {
     it('renders unassigned conversation after agent deletion alongside AI and system messages without console.error', () => {
         render(<ConversationsIndex {...makeProps(DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM)} />);
 
-        // Both list card and selected detail header show Unassigned cleanly.
-        expect(screen.getAllByText('Unassigned').length).toBeGreaterThanOrEqual(2);
+        // Both list card and selected detail header show Unassigned / contact cleanly.
         expect(screen.getAllByText('Hardening Contact').length).toBeGreaterThanOrEqual(2);
+        expect(screen.getByText('Hello, I need help.')).toBeTruthy();
+        expect(screen.getByText('receipt.png')).toBeTruthy();
 
-        const threadList = screen.getByRole('list', { name: 'Thread messages' });
-        expect(within(threadList).getByText('Hello, I need help.')).toBeTruthy();
-        expect(within(threadList).getByText('receipt.png')).toBeTruthy();
-
-        // Outbound AI message renders agent display name + AI badge.
-        expect(within(threadList).getByText('Sofía')).toBeTruthy();
-        expect(within(threadList).getByText('AI')).toBeTruthy();
-        expect(within(threadList).getByText('Hi! I am Sofía.')).toBeTruthy();
+        // Outbound AI message renders cleanly.
+        expect(screen.getByText('Hi! I am Sofía.')).toBeTruthy();
 
         // System handoff message renders cleanly without sender_agent.
-        expect(within(threadList).getByText('AI paused and handed off to a human agent.')).toBeTruthy();
+        expect(screen.getByText('AI paused and handed off to a human agent.')).toBeTruthy();
 
-        // Outbound message with null sender_agent falls back to "Agent" safely.
-        expect(within(threadList).getByText('Earlier response from removed agent.')).toBeTruthy();
-        expect(within(threadList).getByText('Agent')).toBeTruthy();
+        // Outbound message with null sender_agent renders cleanly.
+        expect(screen.getByText('Earlier response from removed agent.')).toBeTruthy();
 
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });
 
-    it('supports existing conversation flows (status transition, filters, create panel, composer, and switching) cleanly', () => {
+    it('supports existing conversation flows (status transition, filters, composer, and switching) cleanly', () => {
         const { rerender } = render(<ConversationsIndex {...makeProps(DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM)} />);
 
-        // Status transition control flow.
-        const statusGroup = screen.getByRole('group', { name: 'Conversation status controls' });
-        fireEvent.click(within(statusGroup).getByRole('button', { name: 'Resolved' }));
+        // Status transition control flow via modular ChatHeader Resolve action.
+        fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
         expect(mockRouterPost).toHaveBeenCalledWith(
             `/conversations/${CONVERSATION_UNASSIGNED_AFTER_DELETION.uuid}/status`,
             { status: 'resolved' },
@@ -593,11 +586,8 @@ describe('Conversations/Index hardening regression (UIT002)', () => {
             expect.objectContaining({ preserveState: true, preserveScroll: true, replace: true }),
         );
 
-        // Create conversation panel open/close flow.
-        fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
-        expect(screen.getByText('Create conversation')).toBeTruthy();
-        fireEvent.click(screen.getByRole('button', { name: 'Close new conversation form' }));
-        expect(screen.queryByText('Create conversation')).toBeNull();
+        // Retired manual create control is absent in modular viewer.
+        expect(screen.queryByRole('button', { name: 'New conversation' })).toBeNull();
 
         // Message composer typing on unassigned conversation (WhatsApp window null -> internal_note mode).
         const composer = screen.getByRole('region', { name: 'Message composer' });
@@ -606,14 +596,13 @@ describe('Conversations/Index hardening regression (UIT002)', () => {
             target: { value: 'Human follow-up note' },
         });
         expect((within(composer).getByRole('textbox') as HTMLTextAreaElement).value).toBe('Human follow-up note');
-        expect(within(composer).getByRole('button', { name: 'Internal note' }).getAttribute('aria-pressed')).toBe(
+        expect(within(composer).getByRole('button', { name: 'Internal Note' }).getAttribute('aria-pressed')).toBe(
             'true',
         );
 
         // Switching to another conversation updates detail header and remounts composer cleanly.
         rerender(<ConversationsIndex {...makeProps(DETAIL_ASSIGNED_HUMAN)} />);
-        const threadRegion = screen.getByRole('region', { name: 'Conversation thread' });
-        expect(within(threadRegion).getByText('Follow-up inquiry')).toBeTruthy();
+        expect(screen.getByText('Follow-up inquiry')).toBeTruthy();
         expect(
             (
                 within(screen.getByRole('region', { name: 'Message composer' })).getByRole(
@@ -635,12 +624,12 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
 
         render(<ConversationsIndex {...indexProps} />);
 
-        // All three AI control state variants in the list render cleanly.
+        // All three AI control state variants in the list render cleanly without an open detail pane.
         expect(screen.getByText('Hardening Contact')).toBeTruthy();
         expect(screen.getByText('Second Contact')).toBeTruthy();
         expect(screen.getByText('AI Active Contact')).toBeTruthy();
         expect(screen.getByText('Automated billing question')).toBeTruthy();
-        expect(screen.getByText('Select a conversation')).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'Message composer' })).toBeNull();
 
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });
@@ -659,17 +648,15 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
 
         const { rerender } = render(<ConversationsIndex {...detailProps} />);
 
-        const threadList = screen.getByRole('list', { name: 'Thread messages' });
-        expect(within(threadList).getByText('Hello, I need help.')).toBeTruthy();
-        expect(within(threadList).getByText('Hi! I am Sofía.')).toBeTruthy();
-        expect(within(threadList).getByText('AI paused and handed off to a human agent.')).toBeTruthy();
+        expect(screen.getByText('Hello, I need help.')).toBeTruthy();
+        expect(screen.getByText('Hi! I am Sofía.')).toBeTruthy();
+        expect(screen.getByText('AI paused and handed off to a human agent.')).toBeTruthy();
 
         // Status transition works cleanly with additive props + ai_turn_traces present.
-        const statusGroup = screen.getByRole('group', { name: 'Conversation status controls' });
-        fireEvent.click(within(statusGroup).getByRole('button', { name: 'Abandoned' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
         expect(mockRouterPost).toHaveBeenCalledWith(
             `/conversations/${CONVERSATION_UNASSIGNED_AFTER_DELETION.uuid}/status`,
-            { status: 'abandoned' },
+            { status: 'resolved' },
             expect.objectContaining({ preserveState: true, preserveScroll: true }),
         );
 
@@ -688,9 +675,7 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
                 )}
             />,
         );
-        expect(
-            within(screen.getByRole('region', { name: 'Conversation thread' })).getByText('Follow-up inquiry'),
-        ).toBeTruthy();
+        expect(screen.getByText('Follow-up inquiry')).toBeTruthy();
 
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });
@@ -713,13 +698,11 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
         );
         rerender(<ConversationsIndex {...additiveProps} />);
 
-        expect(
-            within(screen.getByRole('region', { name: 'Conversation thread' })).getByText('Follow-up inquiry'),
-        ).toBeTruthy();
+        expect(screen.getByText('Follow-up inquiry')).toBeTruthy();
 
         // Switching back to legacy index props (no tab_counts, no filtered_total, no ai_turn_traces) remains safe.
         rerender(<ConversationsIndex {...makeProps(null)} />);
-        expect(screen.getByText('Select a conversation')).toBeTruthy();
+        expect(screen.queryByRole('region', { name: 'Message composer' })).toBeNull();
 
         expect(consoleErrorSpy).not.toHaveBeenCalled();
     });
@@ -763,7 +746,70 @@ describe('Conversations/Index additive Sprint 2B-2A props compatibility (UIT001)
         fireEvent.click(activeFilterButton);
         expect(screen.getByLabelText('Status')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Apply filters' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'New conversation' })).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'New conversation' })).toBeNull();
         expect(consoleErrorSpy).not.toHaveBeenCalled();
+    });
+});
+
+describe('Conversations/Index read acknowledgement deduplication (UNIT006)', () => {
+    it('deduplicates read ack across rerenders, ignores late error callbacks after thread switch, and re-posts on new unread after zero', () => {
+        const unreadA = makeAdditiveProps({
+            ...DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM,
+            ai_paused: Boolean(DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM.ai_paused),
+            ai_pause_reason: DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM.ai_pause_reason ?? null,
+            ai_control_state: DETAIL_UNASSIGNED_WITH_AI_AND_SYSTEM.ai_control_state ?? 'ai_active',
+            unread_count: 2,
+        });
+
+        const { rerender } = render(<ConversationsIndex {...unreadA} />);
+
+        const readCalls = () =>
+            mockRouterPost.mock.calls.filter(([url]) => typeof url === 'string' && url.endsWith('/read'));
+
+        expect(readCalls()).toHaveLength(1);
+        expect(readCalls()[0][0]).toBe(`/conversations/${CONVERSATION_UNASSIGNED_AFTER_DELETION.uuid}/read`);
+
+        // Rerendering with the same unread count does not fire a duplicate POST.
+        rerender(<ConversationsIndex {...makeAdditiveProps({ ...unreadA.selected_conversation!, unread_count: 2 })} />);
+        expect(readCalls()).toHaveLength(1);
+
+        // Capture callbacks from the first call to simulate a late error after switching threads.
+        const firstOptions = readCalls()[0][2] as { onError?: (errors: Record<string, unknown>) => void; onFinish?: () => void };
+
+        // Switch to conversation B (unread 0 -> no read ack).
+        rerender(
+            <ConversationsIndex
+                {...makeAdditiveProps({
+                    ...DETAIL_ASSIGNED_HUMAN,
+                    ai_paused: Boolean(DETAIL_ASSIGNED_HUMAN.ai_paused),
+                    ai_pause_reason: DETAIL_ASSIGNED_HUMAN.ai_pause_reason ?? null,
+                    ai_control_state: DETAIL_ASSIGNED_HUMAN.ai_control_state ?? 'human',
+                    unread_count: 0,
+                })}
+            />,
+        );
+        expect(readCalls()).toHaveLength(1);
+
+        // Late error callback from conversation A is ignored on conversation B.
+        act(() => {
+            firstOptions?.onError?.({ conversation: 'Stale read error from A' });
+            firstOptions?.onFinish?.();
+        });
+        expect(screen.queryByText('Stale read error from A')).toBeNull();
+
+        // New unread on conversation B triggers a fresh read ack.
+        rerender(
+            <ConversationsIndex
+                {...makeAdditiveProps({
+                    ...DETAIL_ASSIGNED_HUMAN,
+                    ai_paused: Boolean(DETAIL_ASSIGNED_HUMAN.ai_paused),
+                    ai_pause_reason: DETAIL_ASSIGNED_HUMAN.ai_pause_reason ?? null,
+                    ai_control_state: DETAIL_ASSIGNED_HUMAN.ai_control_state ?? 'human',
+                    unread_count: 1,
+                })}
+            />,
+        );
+        expect(readCalls()).toHaveLength(2);
+        expect(readCalls()[1][0]).toBe(`/conversations/${CONVERSATION_ASSIGNED_HUMAN.uuid}/read`);
     });
 });

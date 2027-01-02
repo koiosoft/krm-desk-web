@@ -262,7 +262,7 @@ describe('Conversations/Index composer isolation (UIT001)', () => {
         expect(getDraftTextarea(composerA).value).toBe('unsent draft for conversation A');
 
         // Dirty more local state: internal-note mode + a selected attachment.
-        fireEvent.click(within(composerA).getByRole('button', { name: /internal note/i }));
+        fireEvent.click(within(composerA).getByRole('button', { name: /internal note|nota interna/i }));
         expect(composerA.getAttribute('data-composer-mode')).toBe('internal_note');
 
         const file = new File(['attachment body'], 'draft-attachment.txt', { type: 'text/plain' });
@@ -322,5 +322,47 @@ describe('Conversations/Index composer isolation (UIT001)', () => {
         const composerBackOnA = getComposer();
         expect(getDraftTextarea(composerBackOnA).value).toBe('');
         expect(composerBackOnA.getAttribute('data-composer-mode')).toBe('outbound');
+    });
+
+    it('keeps composer identity across trace changes, control reconciliation, and same-thread reloads', () => {
+        const { rerender } = render(<ConversationsIndex {...makeProps(DETAIL_A)} />);
+        const initialComposer = getComposer();
+        typeDraft(initialComposer, 'survives metadata and trace updates');
+
+        // Trace change + control reconciliation on the same conversation.
+        const updatedDetail: ConversationDetail = {
+            ...DETAIL_A,
+            ai_paused: true,
+            ai_control_state: 'human',
+            ai_pause_reason: 'manual_takeover',
+        };
+        rerender(
+            <ConversationsIndex
+                {...makeProps(updatedDetail)}
+                ai_turn_traces={[
+                    {
+                        uuid: 'trace-uuid-1',
+                        outcome: 'replied',
+                        retrieved_chunks: [],
+                        total_latency_ms: 120,
+                        created_at: '2026-12-25T10:02:00Z',
+                    },
+                ]}
+            />,
+        );
+
+        expect(getComposer()).toBe(initialComposer);
+        expect(getDraftTextarea(getComposer()).value).toBe('survives metadata and trace updates');
+
+        // Same-thread reload with appended message.
+        const reloadedDetail: ConversationDetail = {
+            ...updatedDetail,
+            updated_at: '2026-12-25T10:06:00Z',
+            messages: [...DETAIL_A.messages, makeInboundMessage('a-reload-1', 'Reloaded message')],
+        };
+        rerender(<ConversationsIndex {...makeProps(reloadedDetail)} />);
+
+        expect(getComposer()).toBe(initialComposer);
+        expect(getDraftTextarea(getComposer()).value).toBe('survives metadata and trace updates');
     });
 });

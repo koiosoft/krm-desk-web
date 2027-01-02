@@ -557,11 +557,10 @@ describe('Conversations/Index client-safe delivery errors (UIT002)', () => {
 
             renderWithFailedMessage(sanitized);
 
-            // The failed-message alert shows exactly the client-safe text.
-            const alert = screen.getByRole('alert');
-            expect(alert.textContent).toBe(CLIENT_SAFE_DELIVERY_ERROR_MSG);
+            // The modular viewer surfaces client-safe delivery errors on the indicator tooltip (no raw alert).
+            expect(screen.queryByRole('alert')).toBeNull();
 
-            // The delivery indicator tooltip carries only the safe text too.
+            // The delivery indicator tooltip carries only the safe text.
             const indicator = document.querySelector('[data-delivery-status="failed"]');
             expect(indicator).not.toBeNull();
             expect(indicator?.getAttribute('title')).toBe(`Failed: ${CLIENT_SAFE_DELIVERY_ERROR_MSG}`);
@@ -602,15 +601,15 @@ describe('Conversations/Index client-safe delivery errors (UIT002)', () => {
         expect(document.querySelector('[data-delivery-status]')).toBeNull();
     });
 
-    it('the UI adds nothing beyond the sanitized prop: alert text equals the prop exactly', () => {
+    it('the UI adds nothing beyond the sanitized prop: indicator title equals Failed: <sanitized>', () => {
         // Whatever the raw error was, the only error text the UI may display
         // is the prop value itself — no internal details are introduced client-side.
         for (const { raw } of RAW_DANGEROUS_ERRORS) {
             const sanitized = sanitizeLastError(raw);
             const { unmount } = renderWithFailedMessage(sanitized);
-            const alert = screen.getByRole('alert');
-            expect(alert.textContent).toBe(sanitized);
-            expect(alert.childNodes).toHaveLength(1); // single text node, no extra markup
+            const indicator = document.querySelector('[data-delivery-status="failed"]');
+            expect(indicator?.getAttribute('title')).toBe(`Failed: ${sanitized}`);
+            expect(screen.queryByRole('alert')).toBeNull();
             unmount();
         }
     });
@@ -895,8 +894,7 @@ describe('Conversations/Index combined-filter pagination and error compatibility
 
         const { rerender } = render(<ConversationsIndex {...props} />);
 
-        const alert = screen.getByRole('alert');
-        expect(alert.textContent).toBe(CLIENT_SAFE_DELIVERY_ERROR_MSG);
+        expect(screen.queryByRole('alert')).toBeNull();
         const indicator = document.querySelector('[data-delivery-status="failed"]');
         expect(indicator?.getAttribute('title')).toBe(`Failed: ${CLIENT_SAFE_DELIVERY_ERROR_MSG}`);
         expectNoInternalDetailsLeak(dangerous.fragments, dangerous.raw);

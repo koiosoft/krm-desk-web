@@ -183,7 +183,9 @@ function createMatchMediaController(initialMatches: boolean) {
     const listeners = new Set<(event: MediaQueryListEvent) => void>();
 
     const matchMedia = vi.fn((query: string): MediaQueryList => ({
-        matches,
+        get matches() {
+            return matches;
+        },
         media: query,
         onchange: null,
         addListener: (cb) => {

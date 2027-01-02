@@ -371,9 +371,8 @@ describe('Conversations/Index extraction regression (INT003)', () => {
 
         render(<ConversationsIndex {...makeProps()} />);
 
-        // Status transition POST
-        const statusGroup = screen.getByRole('group', { name: 'Conversation status controls' });
-        fireEvent.click(within(statusGroup).getByRole('button', { name: 'Resolved' }));
+        // Status transition POST via modular ChatHeader Resolve action
+        fireEvent.click(screen.getByRole('button', { name: 'Resolve' }));
         expect(mockRouterPost).toHaveBeenCalledWith(
             `/conversations/${CONVERSATION_1.uuid}/status`,
             { status: 'resolved' },
@@ -385,9 +384,8 @@ describe('Conversations/Index extraction regression (INT003)', () => {
         fireEvent.change(within(composer).getByRole('textbox'), { target: { value: 'Hello from composer' } });
         fireEvent.click(within(composer).getByRole('button', { name: /Send/i }));
 
-        const threadList = screen.getByRole('list', { name: 'Thread messages' });
         await waitFor(() => {
-            expect(within(threadList).getAllByText('Hello from composer')).toHaveLength(1);
+            expect(screen.getAllByText('Hello from composer')).toHaveLength(1);
         });
 
         act(() => {
@@ -405,38 +403,16 @@ describe('Conversations/Index extraction regression (INT003)', () => {
             });
         });
 
-        expect(within(threadList).getAllByText('Hello from composer')).toHaveLength(1);
+        expect(screen.getAllByText('Hello from composer')).toHaveLength(1);
     });
 
-    it('retains inbound simulator fetch behavior', async () => {
-        const fetchMock = vi.fn(async () => ({
-            ok: true,
-            status: 201,
-            redirected: false,
-            headers: { get: () => 'application/json' },
-            json: async () => ({}),
-        }));
-        vi.stubGlobal('fetch', fetchMock);
-
+    it('omits retired simulator and manual create controls in the modular viewer', () => {
         render(<ConversationsIndex {...makeProps()} />);
 
-        fireEvent.click(screen.getByRole('button', { name: 'Open simulator' }));
-        fireEvent.change(screen.getByLabelText('Customer message body'), {
-            target: { value: 'Simulated inbound message' },
-        });
-        const simulatorCard = screen.getByLabelText('Simulate inbound message');
-        fireEvent.click(within(simulatorCard).getByRole('button', { name: /Queue|Simulate/i }));
-        await waitFor(() => {
-            expect(fetchMock).toHaveBeenCalledWith(
-                `/conversations/${CONVERSATION_1.uuid}/simulate-inbound`,
-                expect.objectContaining({
-                    method: 'POST',
-                    headers: expect.objectContaining({
-                        'X-CSRF-TOKEN': 'csrf-test',
-                    }),
-                }),
-            );
-        });
+        expect(screen.queryByRole('button', { name: 'Open simulator' })).toBeNull();
+        expect(screen.queryByLabelText('Simulate inbound message')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'New conversation' })).toBeNull();
+        expect(screen.queryByLabelText('Create manual test conversation')).toBeNull();
     });
 
     it('preserves required sections and accessible labels in the extracted shell (UIT002)', () => {
@@ -450,16 +426,8 @@ describe('Conversations/Index extraction regression (INT003)', () => {
             2,
         );
         expect(screen.getByRole('navigation', { name: 'Conversation pagination' })).toBeTruthy();
-        expect(screen.getByLabelText('Conversation thread')).toBeTruthy();
-        expect(screen.getByRole('group', { name: 'Conversation status controls' })).toBeTruthy();
-        expect(screen.getByRole('list', { name: 'Thread messages' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Resolve' })).toBeTruthy();
         expect(screen.getByRole('region', { name: 'Message composer' })).toBeTruthy();
-
-        fireEvent.click(screen.getByRole('button', { name: 'Open simulator' }));
-        expect(screen.getByLabelText('Simulate inbound message')).toBeTruthy();
-
-        fireEvent.click(screen.getByRole('button', { name: 'New conversation' }));
-        expect(screen.getByLabelText('Create manual test conversation')).toBeTruthy();
     });
 
     it('does not remount MessageComposer or emit console.error warnings on live updates (UIT003)', () => {
@@ -492,9 +460,7 @@ describe('Conversations/Index extraction regression (INT003)', () => {
             expect(composerAfter).toBe(composer);
             expect(textareaAfter).toBe(textarea);
             expect(textareaAfter.value).toBe('Draft in progress');
-            expect(
-                within(screen.getByRole('list', { name: 'Thread messages' })).getByText('Incoming live reply'),
-            ).toBeTruthy();
+            expect(screen.getByText('Incoming live reply')).toBeTruthy();
             expect(consoleErrorSpy).not.toHaveBeenCalled();
         } finally {
             consoleErrorSpy.mockRestore();
