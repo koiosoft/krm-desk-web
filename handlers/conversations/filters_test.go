@@ -1111,3 +1111,277 @@ func TestConversationFiltersCombinedPredicatesAndTabCounts(t *testing.T) {
 		t.Errorf("Mine count for currentUserID=0 = %d, want 0", noUserCounts.Mine)
 	}
 }
+
+func loadStatusCountsForTest(
+	t *testing.T,
+	ctx context.Context,
+	fix filterTestFixture,
+	filters conversations.ConversationFilters,
+) conversations.ConversationStatusCountsProp {
+	t.Helper()
+
+	var counts conversations.ConversationStatusCountsProp
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		var err error
+		counts, err = conversations.LoadConversationStatusCounts(txCtx, fix.tenant.ID, filters)
+		return err
+	}); err != nil {
+		t.Fatalf("LoadConversationStatusCounts: %v", err)
+	}
+	return counts
+}
+
+func loadTabCountsForTest(
+	t *testing.T,
+	ctx context.Context,
+	fix filterTestFixture,
+	filters conversations.ConversationFilters,
+) conversations.ConversationTabCountsProp {
+	t.Helper()
+
+	var counts conversations.ConversationTabCountsProp
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		var err error
+		counts, err = conversations.LoadConversationTabCounts(txCtx, fix.tenant.ID, fix.user.ID, filters)
+		return err
+	}); err != nil {
+		t.Fatalf("LoadConversationTabCounts: %v", err)
+	}
+	return counts
+}
+
+func TestLoadConversationStatusCountsMixedStatuses(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedFilterTenantFixture(t, client, "status-counts-mixed")
+
+	var inbox models.Inbox
+	var contact models.Contact
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		inbox = seedFilterInbox(t, txCtx, fix.tenant.ID, "WhatsApp Mixed", models.InboxChannelWhatsApp, "sales")
+		contact = seedFilterContact(t, txCtx, fix.tenant.ID, "Mixed Contact", nil, nil)
+		for _, status := range []string{
+			models.ConversationStatusOpen,
+			models.ConversationStatusOpen,
+			models.ConversationStatusOpen,
+			models.ConversationStatusAbandoned,
+			models.ConversationStatusAbandoned,
+			models.ConversationStatusResolved,
+		} {
+			seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+				InboxID:   inbox.ID,
+				ContactID: contact.ID,
+				Status:    status,
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed status counts fixture: %v", err)
+	}
+
+	counts := loadStatusCountsForTest(t, ctx, fix, conversations.ConversationFilters{})
+
+	if counts.Open != 3 {
+		t.Errorf("Open = %d, want 3", counts.Open)
+	}
+	if counts.Abandoned != 2 {
+		t.Errorf("Abandoned = %d, want 2", counts.Abandoned)
+	}
+	if counts.Resolved != 1 {
+		t.Errorf("Resolved = %d, want 1", counts.Resolved)
+	}
+}
+
+func TestLoadConversationStatusCountsAppliesBaseFiltersAndExcludesTab(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedFilterTenantFixture(t, client, "status-counts-base")
+
+	var inbox models.Inbox
+	var otherInbox models.Inbox
+	var contact models.Contact
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		inbox = seedFilterInbox(t, txCtx, fix.tenant.ID, "WhatsApp Base", models.InboxChannelWhatsApp, "sales")
+		otherInbox = seedFilterInbox(t, txCtx, fix.tenant.ID, "Instagram Base", models.InboxChannelMeta, "support")
+		contact = seedFilterContact(t, txCtx, fix.tenant.ID, "Base Contact", nil, nil)
+		for _, status := range []string{
+			models.ConversationStatusOpen,
+			models.ConversationStatusOpen,
+			models.ConversationStatusAbandoned,
+		} {
+			seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+				InboxID:   inbox.ID,
+				ContactID: contact.ID,
+				Status:    status,
+			})
+		}
+		seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+			InboxID:   otherInbox.ID,
+			ContactID: contact.ID,
+			Status:    models.ConversationStatusResolved,
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("seed status counts base fixture: %v", err)
+	}
+
+	baseFilters := conversations.ConversationFilters{InboxUUIDs: []string{inbox.UUID}}
+	counts := loadStatusCountsForTest(t, ctx, fix, baseFilters)
+	if counts.Open != 2 || counts.Abandoned != 1 || counts.Resolved != 0 {
+		t.Errorf("base-scoped counts = %+v, want open=2 abandoned=1 resolved=0", counts)
+	}
+
+	// Adding a tab must not change the status counts: tab is excluded from the base scope.
+	tabbedFilters := baseFilters
+	tabbedFilters.Tab = conversations.ConversationTabClosed
+	tabbedCounts := loadStatusCountsForTest(t, ctx, fix, tabbedFilters)
+	if tabbedCounts != counts {
+		t.Errorf("counts with tab=closed = %+v, want %+v (tab must not affect status counts)", tabbedCounts, counts)
+	}
+}
+
+func TestLoadConversationStatusCountsIsTenantIsolatedUnderRLS(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fixA := seedFilterTenantFixture(t, client, "status-counts-tenant-a")
+	fixB := seedFilterTenantFixture(t, client, "status-counts-tenant-b")
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fixA.tenant.ID, fixA.user.ID, func(txCtx context.Context) error {
+		inbox := seedFilterInbox(t, txCtx, fixA.tenant.ID, "Tenant A Inbox", models.InboxChannelWhatsApp, "sales")
+		contact := seedFilterContact(t, txCtx, fixA.tenant.ID, "Tenant A Contact", nil, nil)
+		seedFilterConversation(t, txCtx, fixA.tenant.ID, filterConversationSpec{
+			InboxID:   inbox.ID,
+			ContactID: contact.ID,
+			Status:    models.ConversationStatusOpen,
+		})
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant A conversations: %v", err)
+	}
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fixB.tenant.ID, fixB.user.ID, func(txCtx context.Context) error {
+		inbox := seedFilterInbox(t, txCtx, fixB.tenant.ID, "Tenant B Inbox", models.InboxChannelWhatsApp, "sales")
+		contact := seedFilterContact(t, txCtx, fixB.tenant.ID, "Tenant B Contact", nil, nil)
+		for _, status := range []string{
+			models.ConversationStatusAbandoned,
+			models.ConversationStatusResolved,
+			models.ConversationStatusResolved,
+		} {
+			seedFilterConversation(t, txCtx, fixB.tenant.ID, filterConversationSpec{
+				InboxID:   inbox.ID,
+				ContactID: contact.ID,
+				Status:    status,
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed tenant B conversations: %v", err)
+	}
+
+	countsA := loadStatusCountsForTest(t, ctx, fixA, conversations.ConversationFilters{})
+	if countsA.Open != 1 || countsA.Abandoned != 0 || countsA.Resolved != 0 {
+		t.Errorf("tenant A counts = %+v, want open=1 abandoned=0 resolved=0 (must not see tenant B)", countsA)
+	}
+
+	countsB := loadStatusCountsForTest(t, ctx, fixB, conversations.ConversationFilters{})
+	if countsB.Open != 0 || countsB.Abandoned != 1 || countsB.Resolved != 2 {
+		t.Errorf("tenant B counts = %+v, want open=0 abandoned=1 resolved=2", countsB)
+	}
+}
+
+func TestLoadConversationStatusCountsReturnsZerosForEmptyTenant(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedFilterTenantFixture(t, client, "status-counts-empty")
+
+	counts := loadStatusCountsForTest(t, ctx, fix, conversations.ConversationFilters{})
+	want := conversations.ConversationStatusCountsProp{Open: 0, Abandoned: 0, Resolved: 0}
+	if counts != want {
+		t.Errorf("empty tenant counts = %+v, want %+v", counts, want)
+	}
+}
+
+func TestLoadConversationStatusCountsOpenMatchesTabCounts(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedFilterTenantFixture(t, client, "status-counts-coherence")
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		inbox := seedFilterInbox(t, txCtx, fix.tenant.ID, "Coherence Inbox", models.InboxChannelWhatsApp, "sales")
+		contact := seedFilterContact(t, txCtx, fix.tenant.ID, "Coherence Contact", nil, nil)
+		for _, status := range []string{
+			models.ConversationStatusOpen,
+			models.ConversationStatusOpen,
+			models.ConversationStatusAbandoned,
+			models.ConversationStatusResolved,
+		} {
+			seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+				InboxID:   inbox.ID,
+				ContactID: contact.ID,
+				Status:    status,
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed coherence fixture: %v", err)
+	}
+
+	statusCounts := loadStatusCountsForTest(t, ctx, fix, conversations.ConversationFilters{})
+	tabCounts := loadTabCountsForTest(t, ctx, fix, conversations.ConversationFilters{})
+
+	if statusCounts.Open != tabCounts.Open {
+		t.Errorf("status_counts.open = %d, tab_counts.open = %d, want equal", statusCounts.Open, tabCounts.Open)
+	}
+	if statusCounts.Abandoned+statusCounts.Resolved != tabCounts.Closed {
+		t.Errorf(
+			"status_counts.abandoned+resolved = %d, tab_counts.closed = %d, want equal",
+			statusCounts.Abandoned+statusCounts.Resolved,
+			tabCounts.Closed,
+		)
+	}
+}
+
+func TestLoadConversationStatusCountsHonorStatusFilterCoherence(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+	fix := seedFilterTenantFixture(t, client, "status-counts-status-filter")
+
+	if err := (services.TenantContext{}).WithTenantTx(ctx, fix.tenant.ID, fix.user.ID, func(txCtx context.Context) error {
+		inbox := seedFilterInbox(t, txCtx, fix.tenant.ID, "Status Filter Inbox", models.InboxChannelWhatsApp, "sales")
+		contact := seedFilterContact(t, txCtx, fix.tenant.ID, "Status Filter Contact", nil, nil)
+		for _, status := range []string{
+			models.ConversationStatusOpen,
+			models.ConversationStatusAbandoned,
+			models.ConversationStatusAbandoned,
+		} {
+			seedFilterConversation(t, txCtx, fix.tenant.ID, filterConversationSpec{
+				InboxID:   inbox.ID,
+				ContactID: contact.ID,
+				Status:    status,
+			})
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed status filter fixture: %v", err)
+	}
+
+	// filters.Status is part of the shared base scope, so an abandoned status
+	// filter collapses both open counters to zero while abandoned stays positive.
+	filters := conversations.ConversationFilters{Status: models.ConversationStatusAbandoned}
+	statusCounts := loadStatusCountsForTest(t, ctx, fix, filters)
+	tabCounts := loadTabCountsForTest(t, ctx, fix, filters)
+
+	if statusCounts.Open != 0 || tabCounts.Open != 0 {
+		t.Errorf(
+			"with status=abandoned: status_counts.open = %d, tab_counts.open = %d, want both 0",
+			statusCounts.Open,
+			tabCounts.Open,
+		)
+	}
+	if statusCounts.Open != tabCounts.Open {
+		t.Errorf("status_counts.open = %d, tab_counts.open = %d, want equal", statusCounts.Open, tabCounts.Open)
+	}
+	if statusCounts.Abandoned <= 0 {
+		t.Errorf("status_counts.abandoned = %d, want > 0", statusCounts.Abandoned)
+	}
+}

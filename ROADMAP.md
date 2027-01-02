@@ -3,8 +3,8 @@
 > **Regla de separación:** Este archivo es el único lugar destinado a hitos completados, secuencia de olas, cola de sesiones XP y trabajo futuro. Toda la documentación técnica (`.sdd/core/`, `ARCHITECTURE.md`, `docs/architecture/`) describe únicamente el estado vigente del sistema en tiempo presente.
 
 - **Última actualización:** 2027-01-01
-- **Último hito cerrado:** Sprint 2B-2B — Ola 3A (`2B-2B.3A`, commit `94b6553`)
-- **Foco activo:** Sprint 2B-2B (`PR-7`) → **Ola 3B (`2B-2B.3B`: Filtros Reactivos + Setup Playwright)**
+- **Último hito cerrado:** Sprint 2B-2B — Ola 3B (`2B-2B.3B`, commit `6250497`)
+- **Foco activo:** Sprint 2B-2B (`PR-7`) → **Ola 4 (`2B-2B.4`: Visor de Chat + Panel `(i)` + Retiro del Monolito)**
 - **Hito objetivo actual:** Dogfooding de KOIOSOFT (Tenant #1) en producción real
 
 ---
@@ -22,15 +22,15 @@
 - [x] **Ola 1 (`2B-2B.1`) — Cimientos Frontend** (`fcf60d6`, `9174a4c`): 24 tokens semánticos Layer-2 (`app.css` + `tokens.test.ts`), 9 primitivas `shadcn/ui` nuevas (16 totales), contratos TS `000200`, módulo nativo `resources/js/i18n/` (`es`/`en`, 88 llaves) y `updatePresenceAvailability`.
 - [x] **Ola 2 (`2B-2B.2`) — Extracción *Strangler Fig*** (`3554f75`): extracción de `conversation-utils.ts` (helpers puros + `conversationLiveReducer` + serialización CSV), `useConversationFilters.ts`, `useConversationsRealtime.ts` (*single-flight* `only: ['conversations', 'tab_counts', 'filtered_total', 'inboxes']`), `ConversationBadges.tsx` y exclusión de tests en bundle cliente/SSR.
 - [x] **Ola 3A (`2B-2B.3A`) — App Shell + Bandeja Base** (`94b6553`): nuevo `AppLayout` (navbar `52px`, 1 fila móvil, idioma vía `POST /locale` y disponibilidad global vía `POST /presence/availability`), `InboxScopeRibbon` (`+N more ▾`), `ConversationsToolbar`, `ThreadList`/`ThreadRow` (`@container` Desktop + 3 líneas Mobile) y puente operativo del visor de hilo (`22/22` archivos, `220/220` tests Vitest).
-- [→] **Ola 3B (`2B-2B.3B`) — Filtros Reactivos + Setup Playwright:**
+- [x] **Ola 3B (`2B-2B.3B`) — Filtros Reactivos + Setup Playwright** (`6250497`):
   - Configuración base de Playwright (`@playwright/test` + `playwright.config.ts` Desktop `1280×800` / Mobile `390×844` con Vite + `page.route()` determinístico, `e2e/` bajo `types:check` y excluido de Vitest/bundles).
   - `<FiltersContent/>` compartido (6 secciones: `Channels & Inboxes` con `open_count`, `Handling Mode`, `Status` real sin `Pending` + contrato opcional `status_counts?`, `WhatsApp 24h Window`, `Category`, `Assigned Agent`) en Sidebar colapsable Desktop (`≥768px`, cerrado por defecto) y Bottom Sheet `85dvh` Mobile (`<768px`), con `Clear all` preservando `tab`/`q` y retiro definitivo del puente legacy `<aside>`. *(Specs: `03-desktop-filters-sidebar`, `06-mobile-filters-sheet`.)*
-- [ ] **Ola 4 (`2B-2B.4`) — Visor de Chat + Panel `(i)` + Retiro del Monolito:** `<ConversationDetail/>` (overlay no bloqueante + `Pin` `≥1440px` + `↗` + fullscreen Mobile), `<ThreadDetailsContent/>` `(i)` con `POST /assign` y `item_title`, acciones `Take Control` / `Return to AI` / `Resolve` / `POST /read`, renderizado traducido de los 8 `system_event`, compositor 24 h, retiro de tarjetas de prueba legadas y escenarios Playwright de chat/detalles. *(Specs: `02-desktop-chat-panel`, bloque `(i)` de `04-desktop-popovers`, `07-mobile-chat-fullscreen`.)*
+- [→] **Ola 4 (`2B-2B.4`) — Visor de Chat + Panel `(i)` + Retiro del Monolito:** `<ConversationDetail/>` (overlay no bloqueante + `Pin` `≥1440px` + `↗` + fullscreen Mobile), `<ThreadDetailsContent/>` `(i)` con `POST /assign` y `item_title`, acciones `Take Control` / `Return to AI` / `Resolve` / `POST /read`, renderizado traducido de los 8 `system_event`, compositor 24 h, retiro de tarjetas de prueba legadas y escenarios Playwright de chat/detalles. *(Specs: `02-desktop-chat-panel`, bloque `(i)` de `04-desktop-popovers`, `07-mobile-chat-fullscreen`.)*
 
 ### 1.3. Cierre `PR-7` y Arranque de Dogfooding
 - [ ] **Sesión XP Backend (Cierre de contratos opcionales `PR-7`):**
   *Sin ciclo SDD completo — barrido corto TDD antes de QA en vivo para cerrar cualquier prop opcional adelantado durante las olas de UI:*
-  - [ ] Exponer `status_counts` (`{ open, abandoned, resolved }`) en `GET /conversations` (`handlers/conversations/index.go`, consulta `GROUP BY status` bajo RLS), incluir `'status_counts'` en `only` de `useConversationsRealtime.ts`, añadir test de handler Go y documentar en `docs/architecture/contracts/inertia-and-http.md`.
+  - [x] Exponer `status_counts` (`{ open, abandoned, resolved }`) en `GET /conversations` (`handlers/conversations/filters.go` `LoadConversationStatusCounts` + emisión en `index.go`, misma base filtrada y RLS que `tab_counts`), incluir `'status_counts'` en `only` de `useConversationsRealtime.ts`, añadir test de handler Go y documentar en `docs/architecture/contracts/inertia-and-http.md`. *Evidencia CLI: `gofmt -l` sin salida, `go vet ./...` exit 0, `go test -race ./handlers/conversations/...` exit 0, `npm run types:check` exit 0, `npm run check` 0 errores/0 warnings, `npm run build` + `build:ssr` exit 0 con 0 chunks de test, `npx vitest run` 25 archivos/235 tests, `npm run test:e2e` 21/21.*
   - [ ] *(Reservar aquí cualquier otro contrato opcional de solo lectura que surja en Ola 4; ninguno puede quedar abierto al iniciar Dogfooding.)*
 - [ ] **QA visual manual + verificación Playwright completa:** contraste en navegador Desktop (`1280px` / `≥1440px`) y Mobile (`390px`) contra las 7 capturas `screen.png`.
 - [ ] **Sincronización documental de presente:** actualizar `docs/architecture/c4/c3-frontend.md`, `docs/architecture/frontend/frontend-map.md`, `docs/architecture/frontend-and-comms.md`, `.sdd/core/SPEC.md` y `ARCHITECTURE.md` reflejando la arquitectura final de `/conversations` en estricto tiempo presente.

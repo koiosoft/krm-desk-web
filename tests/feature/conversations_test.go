@@ -2330,6 +2330,25 @@ func TestConversationsIndexAndShowCombinedFiltersTabCountsAndFilteredTotal(t *te
 		}
 	}
 
+	// assertStatusCounts verifies the additive status_counts prop is emitted on
+	// every Conversations/Index response with the exact open/abandoned/resolved keys.
+	assertStatusCounts := func(t *testing.T, payload conversationsInertiaPayload) map[string]any {
+		t.Helper()
+		scMap, ok := payload.Props["status_counts"].(map[string]any)
+		if !ok {
+			t.Fatalf("expected status_counts map, got %T", payload.Props["status_counts"])
+		}
+		if len(scMap) != 3 {
+			t.Fatalf("expected exactly 3 keys in status_counts, got %#v", scMap)
+		}
+		for _, key := range []string{"open", "abandoned", "resolved"} {
+			if _, ok := scMap[key].(float64); !ok {
+				t.Fatalf("status_counts[%q] missing or non-numeric (full: %#v)", key, scMap)
+			}
+		}
+		return scMap
+	}
+
 	assertFilteredTotalMatchesPagination := func(t *testing.T, payload conversationsInertiaPayload, want int) []string {
 		t.Helper()
 		convs := payload.Props["conversations"].(map[string]any)
@@ -2354,6 +2373,10 @@ func TestConversationsIndexAndShowCombinedFiltersTabCountsAndFilteredTotal(t *te
 		t.Fatalf("unmarshal pAll: %v", err)
 	}
 	assertTabCounts(t, pAll, 5, 2, 1, 1)
+	scAll := assertStatusCounts(t, pAll)
+	if int(scAll["open"].(float64)) != 5 {
+		t.Fatalf("status_counts[open] = %v, want 5 (full: %#v)", scAll["open"], scAll)
+	}
 	assertFilteredTotalMatchesPagination(t, pAll, 6)
 
 	// 2. Switching tab keeps tab_counts invariant over the same base scope, while updating list and filtered_total.

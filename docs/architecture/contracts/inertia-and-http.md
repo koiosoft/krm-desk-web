@@ -51,7 +51,7 @@ Definidos en `handlers/conversations/filters.go` (`ConversationFilters`):
 - **Override tenant-aware (3 niveles: `user.locale` → `tenant.default_locale` → `APP_LOCALE`):** aplicado en `/dashboard`, `/inboxes`, `/conversations` y `/conversations/{uuid}`, exponiendo además `TenantProp.default_locale`.
 - En cada `ConversationProp`: `unread_count`, `ai_paused`, `ai_pause_reason`, `ai_control_state`.
 - En cada `ConversationInboxProp`: `open_count` (siempre presente, incluyendo `0`).
-- A nivel de página: `tab_counts` (`open`, `unassigned`, `mine`, `closed`), `filtered_total`.
+- A nivel de página: `tab_counts` (`open`, `unassigned`, `mine`, `closed`), `status_counts` (`open`, `abandoned`, `resolved`), `filtered_total`. Ambos conteos derivan de la misma base filtrada (`ApplyBaseConversationFilters`) y excluyen el filtro `tab`; `status_counts.open` reutiliza el predicado de `tab_counts.open`, por lo que coinciden. `status_counts` siempre está presente, con `0` cuando no hay filas; cuando `status` está activo en la query, ambos conteos `open` colapsan a `0` porque `status` forma parte de la base compartida.
 - Cuando hay `selected_conversation`: `ai_turn_traces` (acotado a los últimos **50** turnos, proyectado y sanitizado sin IDs internos, rutas de disco ni vectores crudos).
   - Cada chunk en `retrieved_chunks`: `{ item_uuid, collection_uuid, chunk_index, source, score, item_title }` (lookup agrupado bajo RLS, tope defensivo de **500** UUIDs, sanitizado a 160 runas y fallback determinista `Snippet #<n>` / `Snippet`).
 - En `MessageProp`:

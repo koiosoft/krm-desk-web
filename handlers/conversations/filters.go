@@ -71,6 +71,15 @@ type ConversationTabCountsProp struct {
 	Closed     int `json:"closed" db:"closed_count"`
 }
 
+// ConversationStatusCountsProp holds per-status conversation counts over the
+// base filtered scope, using the same predicates as the tab counts so that
+// status_counts.open always matches tab_counts.open.
+type ConversationStatusCountsProp struct {
+	Open      int `json:"open" db:"open_count"`
+	Abandoned int `json:"abandoned" db:"abandoned_count"`
+	Resolved  int `json:"resolved" db:"resolved_count"`
+}
+
 // ParseConversationFilters parses and normalizes conversation list filters from
 // the request query string, leniently ignoring invalid optional values.
 func ParseConversationFilters(r *web.Request) ConversationFilters {
@@ -328,6 +337,34 @@ func LoadConversationTabCounts(
 	query = query.SelectRaw("COUNT(*) FILTER (WHERE "+tabClosedWhereSQL+") AS closed_count", models.ConversationStatusAbandoned, models.ConversationStatusResolved)
 
 	return query.First[ConversationTabCountsProp](ctx)
+}
+
+// LoadConversationStatusCounts computes open, abandoned, and resolved
+// conversation counts in a single COUNT(*) FILTER (WHERE ...) query over the
+// same base filtered scope used by LoadConversationTabCounts (excluding
+// filters.Tab). The open predicate reuses tabOpenWhereSQL so that
+// status_counts.open always equals tab_counts.open.
+func LoadConversationStatusCounts(
+	ctx context.Context,
+	tenantID int64,
+	filters ConversationFilters,
+) (ConversationStatusCountsProp, error) {
+	// Join agents without filtering is_active so assigned_agent_uuid matches
+	// inactive agents consistently with baseConversationQuery and with
+	// LoadConversationTabCounts.
+	base := joinConversationBaseTables(db.Table("conversations AS c")).
+		LeftJoinOn("agents AS a", func(j *db.Query) *db.Query {
+			return j.WhereColumn("a.id", "=", "c.assigned_agent_id").
+				WhereColumn("a.tenant_id", "=", "c.tenant_id")
+		}).
+		WhereEq("c.tenant_id", tenantID)
+	base = ApplyBaseConversationFilters(ctx, base, filters)
+
+	return base.
+		SelectRaw("COUNT(*) FILTER (WHERE "+tabOpenWhereSQL+") AS open_count", models.ConversationStatusOpen).
+		SelectRaw("COUNT(*) FILTER (WHERE c.status = ?) AS abandoned_count", models.ConversationStatusAbandoned).
+		SelectRaw("COUNT(*) FILTER (WHERE c.status = ?) AS resolved_count", models.ConversationStatusResolved).
+		First[ConversationStatusCountsProp](ctx)
 }
 
 func escapeILIKEPattern(text string) string {

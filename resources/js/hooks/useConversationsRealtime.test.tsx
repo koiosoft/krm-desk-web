@@ -138,7 +138,7 @@ describe('useConversationsRealtime reload scheduling (UNIT007)', () => {
         });
 
         expect(reload).toHaveBeenCalledTimes(1);
-        expect(calls[0].only).toEqual(['conversations', 'tab_counts', 'filtered_total', 'inboxes']);
+        expect(calls[0].only).toEqual(['conversations', 'tab_counts', 'status_counts', 'filtered_total', 'inboxes']);
 
         act(() => {
             calls[0].onFinish?.();
@@ -587,7 +587,7 @@ describe('useConversationsRealtime reload triggers & resync (INT002)', () => {
             },
         );
 
-        const expectedOnly = ['conversations', 'tab_counts', 'filtered_total', 'inboxes'];
+        const expectedOnly = ['conversations', 'tab_counts', 'status_counts', 'filtered_total', 'inboxes'];
 
         // Trigger 1: onConversationCreated (unseen)
         act(() => {

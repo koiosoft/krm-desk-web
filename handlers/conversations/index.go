@@ -280,6 +280,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		membership           MembershipProp
 		conversations        *pagination.Paginator[ConversationProp]
 		tabCounts            ConversationTabCountsProp
+		statusCounts         ConversationStatusCountsProp
 		selectedConversation *ConversationDetailProp
 		aiTurnTraces         []AITurnTraceProp
 		unauthorized         bool
@@ -337,6 +338,11 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 			return loadErr
 		}
 
+		statusCounts, loadErr = LoadConversationStatusCounts(txCtx, activeTenantID, filters)
+		if loadErr != nil {
+			return loadErr
+		}
+
 		inboxes, loadErr = loadInboxes(txCtx, activeTenantID)
 		if loadErr != nil {
 			return loadErr
@@ -385,6 +391,7 @@ func renderIndex(r *web.Request, selectedUUID string) *web.Response {
 		"selected_conversation": selectedConversation,
 		"filters":               filters,
 		"tab_counts":            tabCounts,
+		"status_counts":         statusCounts,
 		"filtered_total":        conversations.Total(),
 		"inboxes":               inboxes,
 		"agents":                agents,

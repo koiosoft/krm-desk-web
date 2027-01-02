@@ -34,7 +34,7 @@ import type {
     MessageSentEvent,
 } from '@/types';
 
-const RELOAD_ONLY_PROPS = ['conversations', 'tab_counts', 'filtered_total', 'inboxes'] as const;
+const RELOAD_ONLY_PROPS = ['conversations', 'tab_counts', 'status_counts', 'filtered_total', 'inboxes'] as const;
 
 export interface RealtimeReloadOptions {
     only: string[];
