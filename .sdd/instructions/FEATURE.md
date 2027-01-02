@@ -14,6 +14,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
 - **Files**: resources/js/components/conversations/ConversationDetail.tsx, resources/js/components/conversations/ChatHeader.tsx, resources/js/components/conversations/MessageTimeline.tsx, resources/js/components/conversations/ThreadDetailsContent.tsx, resources/js/pages/Conversations/Index.tsx, resources/js/i18n/es.ts, resources/js/i18n/en.ts, resources/js/components/conversations/ConversationDetail.test.tsx, resources/js/components/conversations/ThreadDetailsContent.test.tsx, resources/js/pages/Conversations/Index.composer-remount.test.tsx, resources/js/pages/Conversations/Index.pagination-errors.test.tsx, resources/js/pages/Conversations/Index.hardening-regression.test.tsx, resources/js/pages/Conversations/Index.extraction-regression.test.tsx, resources/js/pages/Conversations/Index.ssr-responsive.test.tsx, resources/js/pages/Conversations/Index.additive-props.test.tsx, e2e/support/inertia-fixtures.ts, e2e/conversations-detail.spec.ts, playwright.config.ts
 - **Classes/Interfaces**: ConversationDetail, ConversationDetailProps, DetailMode, ChatHeader, MessageTimeline, SystemEventRow, ThreadDetailsContent, ThreadDetailsContentProps, MessageComposer
 - **Configuration**: playwright.config.ts: projects
+- **Design references**: docs/ui-specs/conversations/02-desktop-chat-panel/ast.json, docs/ui-specs/conversations/02-desktop-chat-panel/screen.png, docs/ui-specs/conversations/04-desktop-popovers/ast.json, docs/ui-specs/conversations/04-desktop-popovers/screen.png, docs/ui-specs/conversations/07-mobile-chat-fullscreen/ast.json, docs/ui-specs/conversations/07-mobile-chat-fullscreen/screen.png
 
 ## Task List
 
@@ -67,10 +68,10 @@ Complete the modular conversations viewer with responsive layouts, thread detail
 ## UI Test List
 
 - UIT001 [ ] Add a 1440×900 Desktop project to playwright.config.ts and implement e2e/conversations-detail.spec.ts using the extended Inertia fixtures without connecting WebSockets.
-- UIT002 [ ] At 1280×800 and 900×800 in e2e/conversations-detail.spec.ts, verify non-blocking overlay behavior, no horizontal overflow, independently scrolling timeline, real operational actions, Desktop filter-preserving separate-tab anchor, details Popover with item_title, assignment, and Escape close.
-- UIT003 [ ] At 1440×900 in e2e/conversations-detail.spec.ts, toggle Pin with FiltersSidebar open and closed; assert side-by-side layout, reduced ThreadList width, unchanged filter visibility, a detail column no wider than 480px, and document scrollWidth no greater than innerWidth.
-- UIT004 [ ] At 390×844 in e2e/conversations-detail.spec.ts, verify fullscreen chat, absent Desktop-only Pin and separate-tab controls, functional Mobile actions, nonempty overflow menus only, one details Sheet, safe-area composer layout, no horizontal overflow, and back navigation preserving the list.
-- UIT005 [ ] In e2e/conversations-detail.spec.ts, verify active, expiring, and expired composer presentation, functional Reply/Internal Note selection, linked-only RAG footers, localized system events, and draft persistence through control redirects and live updates.
+- UIT002 [ ] At 1280×800 and 900×800 in e2e/conversations-detail.spec.ts, verify non-blocking overlay behavior, no horizontal overflow, independently scrolling timeline, real operational actions, Desktop filter-preserving separate-tab anchor, details Popover with item_title, assignment, and Escape close, comparing the rendered Desktop panel against docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 04-desktop-popovers/screen.png.
+- UIT003 [ ] At 1440×900 in e2e/conversations-detail.spec.ts, toggle Pin with FiltersSidebar open and closed; assert side-by-side layout, reduced ThreadList width, unchanged filter visibility, a detail column no wider than 480px, and document scrollWidth no greater than innerWidth, using docs/ui-specs/conversations/02-desktop-chat-panel/screen.png as the visual proportion reference for the pinned composition.
+- UIT004 [ ] At 390×844 in e2e/conversations-detail.spec.ts, verify fullscreen chat, absent Desktop-only Pin and separate-tab controls, functional Mobile actions, nonempty overflow menus only, one details Sheet, safe-area composer layout, no horizontal overflow, and back navigation preserving the list, comparing the rendered Mobile fullscreen view against docs/ui-specs/conversations/07-mobile-chat-fullscreen/screen.png.
+- UIT005 [ ] In e2e/conversations-detail.spec.ts, verify active, expiring, and expired composer presentation, functional Reply/Internal Note selection, linked-only RAG footers, localized system events, and draft persistence through control redirects and live updates, comparing the composer and system-event rendering against docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 07-mobile-chat-fullscreen/screen.png.
 - UIT006 [ ] Run the existing and new Playwright scenarios with zero console.error events, zero pageerror events, and zero WebSockets; preserve existing filter, URL, pagination, error, and responsive assertions when replacing retired bridge selectors.
 
 ## End UI Test List
@@ -82,27 +83,27 @@ Complete the modular conversations viewer with responsive layouts, thread detail
     - ACK002 [ ] All new viewer labels can render in either locale without hard-coded interface strings.
     - ACK003 [ ] The existing system-event catalogue remains unchanged.
 - TASK002:
-    - ACK004 [ ] Customer, human, AI, note, and system messages remain distinguishable and preserve attachments and delivery indicators.
+    - ACK004 [ ] Customer, human, AI, note, and system messages remain distinguishable when compared against docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 07-mobile-chat-fullscreen/screen.png, and preserve attachments and delivery indicators.
     - ACK005 [ ] Every existing system-event code renders correctly in both locales, with safe fallback text for unsupported inputs.
     - ACK006 [ ] Unlinked traces never generate fabricated source counts or verdicts.
     - ACK007 [ ] Long message histories scroll without moving the fixed header or composer.
 - TASK003:
-    - ACK008 [ ] Action availability follows AI control state and request-in-flight state.
+    - ACK008 [ ] Action availability follows AI control state and request-in-flight state, and the rendered header matches docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 07-mobile-chat-fullscreen/screen.png in element order, sizes, and hierarchy.
     - ACK009 [ ] The separate-tab anchor is Desktop-only and never changes the panel into a full-width view.
     - ACK010 [ ] Pin is absent below the wide-desktop breakpoint.
     - ACK011 [ ] Every rendered menu item and button invokes a real callback, and errors are accessible.
 - TASK004:
-    - ACK012 [ ] Metadata and Category are readable without unsupported edit controls.
+    - ACK012 [ ] Metadata and Category are readable without unsupported edit controls, and the panel matches docs/ui-specs/conversations/04-desktop-popovers/screen.png in section order, labels, and hierarchy.
     - ACK013 [ ] Only eligible agents are newly selectable, while an existing inactive or missing-list assignment remains visible.
     - ACK014 [ ] Agent selection invokes the typed callback without performing transport inside the component.
     - ACK015 [ ] Missing titles and nonfinite metrics produce clean, localized output.
 - TASK005:
-    - ACK016 [ ] Overlay, pinned, fullscreen, and unselected presentations render without hydration mismatches.
+    - ACK016 [ ] Overlay, pinned, fullscreen, and unselected presentations render without hydration mismatches and match docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 07-mobile-chat-fullscreen/screen.png as the visual reference.
     - ACK017 [ ] Only one details body exists at any breakpoint, and its Popover scrolls internally.
     - ACK018 [ ] Desktop overlay does not block interaction with the thread list.
     - ACK019 [ ] Same-thread layout and data changes preserve the composer instance and draft.
 - TASK006:
-    - ACK020 [ ] Active, expiring, and expired states are derived inside MessageComposer from its own window props via getWhatsAppWindowState(conversation, nowMs) and the established four-hour boundary.
+    - ACK020 [ ] Active, expiring, and expired states are derived inside MessageComposer from its own window props via getWhatsAppWindowState(conversation, nowMs) and the established four-hour boundary, and the composer chrome matches docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 07-mobile-chat-fullscreen/screen.png.
     - ACK021 [ ] Outbound blocking remains correct, while Internal Note retains its established behavior.
     - ACK022 [ ] Window changes and same-thread refreshes preserve draft, mode, and composer mount.
     - ACK023 [ ] Mobile composer controls remain accessible above the safe area.
@@ -118,7 +119,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
     - ACK031 [ ] Confirmed zero unread and later new unread allow another acknowledgement.
 - TASK009:
     - ACK032 [ ] Retired bridge, simulator, and manual-conversation controls and orphaned logic are absent.
-    - ACK033 [ ] Pin and filters coexist at wide Desktop without horizontal overflow or runtime layout measurement.
+    - ACK033 [ ] Pin and filters coexist at wide Desktop without horizontal overflow or runtime layout measurement, and the page composition matches docs/ui-specs/conversations/02-desktop-chat-panel/screen.png and 07-mobile-chat-fullscreen/screen.png as the visual reference.
     - ACK034 [ ] Filter, URL, pagination, error, and realtime behavior remains intact.
     - ACK035 [ ] The separate-tab href preserves all active filters, and Mobile back leaves the list intact.
     - ACK036 [ ] SSR rendering succeeds without creating a new SSR entry point.
