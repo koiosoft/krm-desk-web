@@ -1,4 +1,4 @@
 ## Specification: TASK001
-Add the missing viewer, metadata, action, trace, fallback, error, and messaging-window labels to resources/js/i18n/es.ts and resources/js/i18n/en.ts, changing incomplete coverage into exact key parity under the existing conversations.detail.*, conversations.traces.*, and conversations.composer.* namespaces.
+Add the missing viewer, metadata, action, trace, fallback, error, and messaging-window labels to resources/js/i18n/es.ts and resources/js/i18n/en.ts, changing incomplete coverage into exact key parity under the new conversations.detail.* and conversations.traces.* namespaces and the existing conversations.composer.* namespace.
 Preserve the existing eight systemEvent.* entries in resources/js/i18n/es.ts and resources/js/i18n/en.ts instead of introducing another event catalogue; retain conversations.actions.openInNewTab for the separate-tab action.
 Provide localized untitled-source and user-safe operation-error labels in resources/js/i18n/es.ts and resources/js/i18n/en.ts so missing item_title values and failed operations never produce blank content or raw internal errors.

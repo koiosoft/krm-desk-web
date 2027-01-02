@@ -25,7 +25,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
 - TASK004 [ ] Implement the typed details-panel body in resources/js/components/conversations/ThreadDetailsContent.tsx. [ASSET: ./assets/TASK004_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
-- TASK005 [ ] Assemble the responsive viewer and its single details container in resources/js/components/conversations/ConversationDetail.tsx. [ASSET: ./assets/TASK005_spec.md]
+- TASK005 [ ] Assemble the responsive viewer and its single details container in resources/js/components/conversations/ConversationDetail.tsx (implement after TASK006 so MessageComposerProps already exposes messaging_window_expires_at, channel, and nowMs). [ASSET: ./assets/TASK005_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
 - TASK006 [ ] Finalize messaging-window presentation in the existing resources/js/components/conversations/MessageComposer.tsx, extending its props with the window fields it derives its own state from. [ASSET: ./assets/TASK006_spec.md]
 ## SKILLS_REQUIRED: [inertia-frontend, ui-ast-to-react]
@@ -49,7 +49,7 @@ Complete the modular conversations viewer with responsive layouts, thread detail
 - UNIT007 [ ] Update resources/js/pages/Conversations/Index.extraction-regression.test.tsx and resources/js/pages/Conversations/Index.pagination-errors.test.tsx to target modular viewer actions and explicit Inertia errors, asserting agent_uuid payloads, preserved state and scroll, busy-state cleanup, and absence of retired controls without weakening URL, pagination, or filter assertions.
 - UNIT008 [ ] Update resources/js/pages/Conversations/Index.ssr-responsive.test.tsx and resources/js/pages/Conversations/Index.additive-props.test.tsx for SSR-safe breakpoint initialization, existing additive props, one details instance, and supported responsive modes without browser access during initial rendering.
 - UNIT009 [ ] Add the explicit all-zero status-count scenario to the existing resources/js/components/conversations/FiltersContent.test.tsx and assert that open, abandoned, and resolved buttons each visibly render the digit 0.
-- UNIT010 [ ] Preserve existing i18n.test.ts and tokens.test.ts coverage, locating their repository paths, and verify matching locale keys and semantic-token usage for all new viewer strings and window states.
+- UNIT010 [ ] Preserve existing resources/js/i18n/i18n.test.ts and resources/css/tokens.test.ts coverage and verify matching locale keys and semantic-token usage for all new viewer strings and window states.
 
 ## End Unit Test List
 

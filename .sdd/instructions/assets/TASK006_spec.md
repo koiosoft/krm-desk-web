@@ -12,3 +12,5 @@ Preserve the visible, functional Reply and Internal Note toggle in MessageCompos
 Add Mobile safe-area padding and tabular-nums timer presentation in MessageComposer.tsx without conditional component replacement or window-state-based keys that would reset the draft.
 
 Do not change ConversationDetail.tsx, ChatHeader.tsx, MessageTimeline.tsx, ThreadDetailsContent.tsx, Index.tsx, or any Go file as part of this task; verify the change with npm run types:check, npm run check, npm run build, and npm run build:ssr.
+
+Before implementing, read docs/ui-specs/conversations/02-desktop-chat-panel/{ast.json,screen.png} and docs/ui-specs/conversations/07-mobile-chat-fullscreen/{ast.json,screen.png} and map their exact AST nodes (Desktop: mode-reply-btn, mode-note-btn, composer-box, composer-textarea; Mobile: mobile-mode-reply, mobile-mode-note, mobile-composer-bar, mobile-input-wrap, mobile-composer-input) as the normative reference (do not improvise layout or consume code.html).
