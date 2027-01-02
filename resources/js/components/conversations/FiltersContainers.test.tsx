@@ -150,6 +150,12 @@ describe('FiltersSheet (UNIT004 & UNIT005)', () => {
         fireEvent.change(screen.getByLabelText(/category/i), { target: { value: '  billing  ' } });
         expect(screen.getByTestId('sheet-apply-btn').textContent).toBe('Show threads');
 
+        // Confirming an unchanged draft is a no-op (closes sheet without calling onConfirm)
+        fireEvent.click(screen.getByTestId('sheet-apply-btn'));
+        expect(onConfirm).toHaveBeenCalledTimes(0);
+        expect(onOpenChange).toHaveBeenLastCalledWith(false);
+        onOpenChange.mockClear();
+
         // Pending draft switches CTA to Apply filters
         fireEvent.change(screen.getByLabelText(/category/i), { target: { value: 'vip' } });
         expect(screen.getByTestId('sheet-apply-btn').textContent).toBe('Apply filters');
