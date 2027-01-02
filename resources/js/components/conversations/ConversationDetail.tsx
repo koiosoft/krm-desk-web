@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ChatHeader, type ChatHeaderActionOption } from '@/components/conversations/ChatHeader';
-import { MessageComposer, type ComposerMode } from '@/components/conversations/MessageComposer';
+import { MessageComposer } from '@/components/conversations/MessageComposer';
 import { MessageTimeline } from '@/components/conversations/MessageTimeline';
 import { ThreadDetailsContent } from '@/components/conversations/ThreadDetailsContent';
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
@@ -29,16 +29,12 @@ export interface ConversationDetailProps {
     nowMs?: number;
     mode?: DetailMode;
     isDetailsOpen?: boolean;
-    defaultDetailsOpen?: boolean;
-    defaultComposerMode?: ComposerMode;
     isBusy?: boolean;
     isTakingControl?: boolean;
     isReturningToAi?: boolean;
     isResolving?: boolean;
     errorMessage?: string | null;
     mobileStatusActions?: ChatHeaderActionOption[];
-    composerDisabled?: boolean;
-    composerDisabledReason?: string;
     outboundDisabled?: boolean;
     outboundDisabledReason?: string;
     onBack?: () => void;
@@ -66,16 +62,12 @@ export function ConversationDetail({
     nowMs,
     mode = 'overlay',
     isDetailsOpen: controlledDetailsOpen,
-    defaultDetailsOpen = false,
-    defaultComposerMode = 'outbound',
     isBusy = false,
     isTakingControl = false,
     isReturningToAi = false,
     isResolving = false,
     errorMessage = null,
     mobileStatusActions = [],
-    composerDisabled = false,
-    composerDisabledReason,
     outboundDisabled = false,
     outboundDisabledReason,
     onBack,
@@ -93,7 +85,7 @@ export function ConversationDetail({
 
     const [isDesktop, setIsDesktop] = useState<boolean | null>(null);
     const [canPin, setCanPin] = useState<boolean>(false);
-    const [uncontrolledDetailsOpen, setUncontrolledDetailsOpen] = useState<boolean>(defaultDetailsOpen);
+    const [uncontrolledDetailsOpen, setUncontrolledDetailsOpen] = useState<boolean>(false);
 
     const isDetailsOpen = controlledDetailsOpen ?? uncontrolledDetailsOpen;
 
@@ -273,9 +265,6 @@ export function ConversationDetail({
                     messaging_window_expires_at={conversation.messaging_window_expires_at}
                     locale={locale}
                     nowMs={nowMs}
-                    defaultMode={defaultComposerMode}
-                    disabled={composerDisabled}
-                    disabledReason={composerDisabledReason}
                     outboundDisabled={outboundDisabled}
                     outboundDisabledReason={outboundDisabledReason}
                     onMessageCreated={onMessageCreated}

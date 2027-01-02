@@ -184,6 +184,7 @@ test.describe('Conversations detail — Composer, system events, and contract ch
                 .first()
                 .click();
             await expect(page.getByText('Human took over conversation').first()).toBeVisible();
+            await page.getByTestId('info-traces-btn').first().click();
             await expect(page.getByText('Refund Policy Guide').first()).toBeVisible();
 
             const composer = page.locator('textarea').first();
@@ -233,9 +234,8 @@ test.describe('Conversations detail — Composer, system events, and contract ch
                 .click();
 
             const composer = page.locator('textarea').first();
-            if (await composer.count()) {
-                await composer.fill('Keep my draft');
-            }
+            await expect(composer).toBeVisible();
+            await composer.fill('Keep my draft');
 
             // Trigger a read acknowledgement or assignment via page evaluate against the fixture route
             const assignRes = await page.evaluate(
@@ -245,6 +245,7 @@ test.describe('Conversations detail — Composer, system events, and contract ch
                         headers: {
                             'Content-Type': 'application/json',
                             Accept: 'application/json',
+                            'X-Inertia': 'true',
                         },
                         body: JSON.stringify({ agent_uuid: agentUuid }),
                     });

@@ -73,11 +73,15 @@ export function MessageTimeline({ messages, contactName, aiTurnTraces = [], loca
     if (messages.length === 0) {
         return (
             <div
+                role="status"
+                aria-live="polite"
                 className={cn(
                     'flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-4 py-8 text-sm text-on-surface-subtle',
                     className,
                 )}
-            />
+            >
+                <p>{t('conversations.empty.title')}</p>
+            </div>
         );
     }
 

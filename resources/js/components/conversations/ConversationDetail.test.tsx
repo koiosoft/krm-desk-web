@@ -323,11 +323,11 @@ describe('ConversationDetail', () => {
             const onClose = vi.fn();
             const onDetailsOpenChange = vi.fn();
 
-            render(
+            const { rerender } = render(
                 <ConversationDetail
                     conversation={makeConversation()}
                     locale="en"
-                    defaultDetailsOpen
+                    isDetailsOpen
                     onClose={onClose}
                     onDetailsOpenChange={onDetailsOpenChange}
                 />,
@@ -339,12 +339,22 @@ describe('ConversationDetail', () => {
             expect(onDetailsOpenChange).toHaveBeenCalledWith(false);
             expect(onClose).not.toHaveBeenCalled();
 
+            rerender(
+                <ConversationDetail
+                    conversation={makeConversation()}
+                    locale="en"
+                    isDetailsOpen={false}
+                    onClose={onClose}
+                    onDetailsOpenChange={onDetailsOpenChange}
+                />,
+            );
+
             fireEvent.keyDown(window, { key: 'Escape' });
             expect(onClose).toHaveBeenCalledTimes(1);
         });
 
         it('mounts only a single ThreadDetailsContent body across desktop/mobile breakpoint changes', () => {
-            render(<ConversationDetail conversation={makeConversation()} locale="en" defaultDetailsOpen />);
+            render(<ConversationDetail conversation={makeConversation()} locale="en" isDetailsOpen />);
 
             expect(screen.getAllByTestId('thread-details-content')).toHaveLength(1);
             expect(screen.getByTestId('info-traces-popover')).toBeTruthy();
@@ -644,5 +654,20 @@ describe('ConversationDetail', () => {
             expect(textarea.value).toBe('Preserved internal draft');
             expect(within(composer).getByText('24h window closed')).toBeTruthy();
         });
+    });
+
+    it('renders a localized status message when messages array is empty', () => {
+        render(
+            <ConversationDetail
+                conversation={makeConversation()}
+                messages={[]}
+                agents={[]}
+                nowMs={NOW_MS}
+                locale="en"
+            />,
+        );
+
+        const status = screen.getByRole('status');
+        expect(status.textContent?.trim().length).toBeGreaterThan(0);
     });
 });

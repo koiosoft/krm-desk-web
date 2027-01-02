@@ -831,13 +831,18 @@ export async function installInertiaFixtures(
         const request = route.request();
         const location = resolveRedirectTarget(request, fallbackRedirect);
         if (request.headers()['x-inertia']) {
+            const redirectUrl = new URL(location, request.url());
+            const detailMatch = redirectUrl.pathname.match(/^\/conversations\/([^/]+)$/);
+            const selectedUuid = detailMatch ? detailMatch[1] : null;
+            const pageObject = buildConversationsPageObject(redirectUrl, sessionOptions, selectedUuid);
             await route.fulfill({
-                status: 303,
+                status: 200,
                 headers: {
-                    Location: location,
+                    'Content-Type': 'application/json',
                     'X-Inertia': 'true',
                     Vary: 'X-Inertia',
                 },
+                body: JSON.stringify(pageObject),
             });
             return;
         }
