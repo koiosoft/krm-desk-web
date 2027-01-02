@@ -693,6 +693,8 @@ func loadSelectedConversation(ctx context.Context, tenantID int64, convUUID stri
 	return detail, err
 }
 
+const maxConversationMessages = 200
+
 func loadSelectedConversationWithID(ctx context.Context, tenantID int64, convUUID string) (ConversationDetailProp, int64, error) {
 	row, err := baseConversationQuery(tenantID).
 		WhereEq("c.uuid", convUUID).
@@ -726,11 +728,15 @@ func loadSelectedConversationWithID(ctx context.Context, tenantID int64, convUUI
 		).
 		WhereEq("m.tenant_id", tenantID).
 		WhereEq("m.conversation_id", row.ID).
-		OrderBy("m.created_at").
-		OrderBy("m.id").
+		OrderByDesc("m.created_at").
+		OrderByDesc("m.id").
+		Limit(maxConversationMessages).
 		Get[messageRow](ctx)
 	if err != nil {
 		return ConversationDetailProp{}, 0, err
+	}
+	for i, j := 0, len(msgRows)-1; i < j; i, j = i+1, j-1 {
+		msgRows[i], msgRows[j] = msgRows[j], msgRows[i]
 	}
 
 	msgIDs := make([]int64, 0, len(msgRows))

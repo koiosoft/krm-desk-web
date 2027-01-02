@@ -35,14 +35,18 @@ function formatMessageTime(value?: string | null): string {
     });
 }
 
-function findMatchingTrace(messageUuid: string, traces: AITurnTrace[]): AITurnTrace | null {
+function buildTraceByMessageMap(traces: AITurnTrace[]): Map<string, AITurnTrace> {
+    const map = new Map<string, AITurnTrace>();
     for (const trace of traces) {
-        if (trace.response_message_uuid === messageUuid || trace.trigger_message_uuid === messageUuid) {
-            return trace;
+        if (trace.response_message_uuid && !map.has(trace.response_message_uuid)) {
+            map.set(trace.response_message_uuid, trace);
+        }
+        if (trace.trigger_message_uuid && !map.has(trace.trigger_message_uuid)) {
+            map.set(trace.trigger_message_uuid, trace);
         }
     }
 
-    return null;
+    return map;
 }
 
 interface SystemEventRowProps {
@@ -69,6 +73,7 @@ export function SystemEventRow({ message, locale }: SystemEventRowProps) {
 
 export function MessageTimeline({ messages, contactName, aiTurnTraces = [], locale, className }: MessageTimelineProps) {
     const t = useMemo(() => createTranslator(locale), [locale]);
+    const traceByMessageUuid = useMemo(() => buildTraceByMessageMap(aiTurnTraces), [aiTurnTraces]);
 
     if (messages.length === 0) {
         return (
@@ -109,7 +114,7 @@ export function MessageTimeline({ messages, contactName, aiTurnTraces = [], loca
                     : message.sender_agent?.display_name ||
                       (isAi ? t('ai.agentName') : t('conversations.detail.assignedAgent'));
 
-                const matchingTrace = isAi ? findMatchingTrace(message.uuid, aiTurnTraces) : null;
+                const matchingTrace = isAi ? (traceByMessageUuid.get(message.uuid) ?? null) : null;
                 const verdict = matchingTrace?.jev_verdict?.trim() ?? '';
                 const sourceCount = matchingTrace?.retrieved_chunks.length ?? 0;
 
