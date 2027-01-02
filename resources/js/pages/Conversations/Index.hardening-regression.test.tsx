@@ -774,7 +774,10 @@ describe('Conversations/Index read acknowledgement deduplication (UNIT006)', () 
         expect(readCalls()).toHaveLength(1);
 
         // Capture callbacks from the first call to simulate a late error after switching threads.
-        const firstOptions = readCalls()[0][2] as { onError?: (errors: Record<string, unknown>) => void; onFinish?: () => void };
+        const firstOptions = readCalls()[0][2] as {
+            onError?: (errors: Record<string, unknown>) => void;
+            onFinish?: () => void;
+        };
 
         // Switch to conversation B (unread 0 -> no read ack).
         rerender(

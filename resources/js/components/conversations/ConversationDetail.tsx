@@ -180,18 +180,13 @@ export function ConversationDetail({
                     className,
                 )}
             >
-                <h2 className="text-sm font-semibold text-foreground">
-                    {t('conversations.empty.title')}
-                </h2>
-                <p className="mt-1 max-w-sm text-xs text-on-surface-subtle">
-                    {t('conversations.empty.description')}
-                </p>
+                <h2 className="text-sm font-semibold text-foreground">{t('conversations.empty.title')}</h2>
+                <p className="mt-1 max-w-sm text-xs text-on-surface-subtle">{t('conversations.empty.description')}</p>
             </section>
         );
     }
 
-    const resolvedHref =
-        openInNewTabHref ?? `/conversations/${encodeURIComponent(conversation.uuid)}`;
+    const resolvedHref = openInNewTabHref ?? `/conversations/${encodeURIComponent(conversation.uuid)}`;
     const isPinnedLayout = effectiveMode === 'pinned';
     const isFullscreenLayout = effectiveMode === 'fullscreen';
 
@@ -289,13 +284,8 @@ export function ConversationDetail({
 
             {isDesktop === false ? (
                 <Sheet open={isDetailsOpen} onOpenChange={setDetailsOpen}>
-                    <SheetContent
-                        side="bottom"
-                        className="max-h-[85dvh] overflow-y-auto bg-surface p-0"
-                    >
-                        <SheetTitle className="sr-only">
-                            {t('conversations.detail.title')}
-                        </SheetTitle>
+                    <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto bg-surface p-0">
+                        <SheetTitle className="sr-only">{t('conversations.detail.title')}</SheetTitle>
                         {renderDetailsNode(false)}
                     </SheetContent>
                 </Sheet>

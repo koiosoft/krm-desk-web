@@ -246,13 +246,9 @@ describe('UNIT003: formatSystemEvent', () => {
             ),
         ).toBe('Elena took control of the conversation.');
 
-        expect(formatSystemEvent('en', 'human_takeover', { agent_name: '   ' }, 'fallback')).toBe(
-            'fallback',
-        );
+        expect(formatSystemEvent('en', 'human_takeover', { agent_name: '   ' }, 'fallback')).toBe('fallback');
 
-        expect(formatSystemEvent('en', 'jev_handoff', { reason: '' }, 'fallback')).toBe(
-            'fallback',
-        );
+        expect(formatSystemEvent('en', 'jev_handoff', { reason: '' }, 'fallback')).toBe('fallback');
     });
 
     it('returns fallback body verbatim for null, empty, whitespace-only, or unknown codes', () => {

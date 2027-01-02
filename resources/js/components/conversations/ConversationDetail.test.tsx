@@ -85,9 +85,7 @@ function makeAgent(overrides: Partial<Agent> = {}): Agent {
     };
 }
 
-function makeConversation(
-    overrides: Partial<ConversationDetailRecord> = {},
-): ConversationDetailRecord {
+function makeConversation(overrides: Partial<ConversationDetailRecord> = {}): ConversationDetailRecord {
     return {
         uuid: 'conv-1',
         assigned_agent: makeAgent({
@@ -245,14 +243,7 @@ describe('ConversationDetail', () => {
             const onBack = vi.fn();
             const t = createTranslator('en');
 
-            render(
-                <ConversationDetail
-                    conversation={makeConversation()}
-                    locale="en"
-                    mode="pinned"
-                    onBack={onBack}
-                />,
-            );
+            render(<ConversationDetail conversation={makeConversation()} locale="en" mode="pinned" onBack={onBack} />);
 
             expect(screen.getByTestId('conversation-panel').getAttribute('data-detail-mode')).toBe('fullscreen');
             fireEvent.click(screen.getByRole('button', { name: t('common.back') }));
@@ -353,13 +344,7 @@ describe('ConversationDetail', () => {
         });
 
         it('mounts only a single ThreadDetailsContent body across desktop/mobile breakpoint changes', () => {
-            render(
-                <ConversationDetail
-                    conversation={makeConversation()}
-                    locale="en"
-                    defaultDetailsOpen
-                />,
-            );
+            render(<ConversationDetail conversation={makeConversation()} locale="en" defaultDetailsOpen />);
 
             expect(screen.getAllByTestId('thread-details-content')).toHaveLength(1);
             expect(screen.getByTestId('info-traces-popover')).toBeTruthy();
@@ -439,7 +424,14 @@ describe('ConversationDetail', () => {
                 response_message_uuid: 'msg-ai-linked',
                 jev_verdict: 'APPROVE',
                 retrieved_chunks: [
-                    { item_uuid: 'kb-1', item_title: 'FAQ', chunk_index: 0, collection_uuid: 'col-1', source: 'kb', score: 0.9 },
+                    {
+                        item_uuid: 'kb-1',
+                        item_title: 'FAQ',
+                        chunk_index: 0,
+                        collection_uuid: 'col-1',
+                        source: 'kb',
+                        score: 0.9,
+                    },
                 ],
             });
 
@@ -468,35 +460,26 @@ describe('ConversationDetail', () => {
             expect(unlinkedNode.querySelector('[data-trace-uuid]')).toBeNull();
         });
 
-        it.each(['es', 'en'] as const)(
-            'renders every known system-event code in %s locale',
-            (locale) => {
-                const params = { agent_name: 'Carlos Ruiz', reason: 'policy_violation' };
-                const messages = SYSTEM_EVENT_CODES.map((code, index) =>
-                    makeMessage({
-                        uuid: `sys-${index}`,
-                        sender_type: 'system',
-                        direction: 'inbound',
-                        system_event: code,
-                        system_params: params,
-                        body: `fallback-${code}`,
-                    }),
-                );
+        it.each(['es', 'en'] as const)('renders every known system-event code in %s locale', (locale) => {
+            const params = { agent_name: 'Carlos Ruiz', reason: 'policy_violation' };
+            const messages = SYSTEM_EVENT_CODES.map((code, index) =>
+                makeMessage({
+                    uuid: `sys-${index}`,
+                    sender_type: 'system',
+                    direction: 'inbound',
+                    system_event: code,
+                    system_params: params,
+                    body: `fallback-${code}`,
+                }),
+            );
 
-                render(
-                    <ConversationDetail
-                        conversation={makeConversation()}
-                        messages={messages}
-                        locale={locale}
-                    />,
-                );
+            render(<ConversationDetail conversation={makeConversation()} messages={messages} locale={locale} />);
 
-                for (const code of SYSTEM_EVENT_CODES) {
-                    const expected = formatSystemEvent(locale, code, params, `fallback-${code}`);
-                    expect(screen.getByText(expected)).toBeTruthy();
-                }
-            },
-        );
+            for (const code of SYSTEM_EVENT_CODES) {
+                const expected = formatSystemEvent(locale, code, params, `fallback-${code}`);
+                expect(screen.getByText(expected)).toBeTruthy();
+            }
+        });
 
         it('handles unknown system-event codes, missing params, and whitelisted interpolation', () => {
             const messages: Message[] = [
@@ -527,13 +510,7 @@ describe('ConversationDetail', () => {
                 }),
             ];
 
-            render(
-                <ConversationDetail
-                    conversation={makeConversation()}
-                    messages={messages}
-                    locale="en"
-                />,
-            );
+            render(<ConversationDetail conversation={makeConversation()} messages={messages} locale="en" />);
 
             expect(screen.getByText('Fallback body text')).toBeTruthy();
             expect(

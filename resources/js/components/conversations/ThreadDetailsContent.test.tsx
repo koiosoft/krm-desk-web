@@ -116,7 +116,14 @@ describe('ThreadDetailsContent', () => {
         rerender(
             <ThreadDetailsContent
                 conversation={makeConversation({
-                    inbox: { uuid: 'inbox-1', name: 'Support WA', channel: 'whatsapp', category: '   ', is_active: true, deleted_at: null },
+                    inbox: {
+                        uuid: 'inbox-1',
+                        name: 'Support WA',
+                        channel: 'whatsapp',
+                        category: '   ',
+                        is_active: true,
+                        deleted_at: null,
+                    },
                     messaging_window_expires_at: new Date(Date.now() - 60_000).toISOString(),
                 })}
                 agents={[]}
@@ -133,8 +140,18 @@ describe('ThreadDetailsContent', () => {
         const t = createTranslator('en');
         const onAssignAgent = vi.fn();
 
-        const activeHuman = makeAgent({ uuid: 'human-active', display_name: 'Ana Active', kind: 'human', is_active: true });
-        const inactiveHuman = makeAgent({ uuid: 'human-inactive', display_name: 'Bob Inactive', kind: 'human', is_active: false });
+        const activeHuman = makeAgent({
+            uuid: 'human-active',
+            display_name: 'Ana Active',
+            kind: 'human',
+            is_active: true,
+        });
+        const inactiveHuman = makeAgent({
+            uuid: 'human-inactive',
+            display_name: 'Bob Inactive',
+            kind: 'human',
+            is_active: false,
+        });
         const aiAgent = makeAgent({ uuid: 'ai-agent', display_name: 'Sofía IA', kind: 'ai', is_active: true });
         const outOfListCurrent = makeAgent({
             uuid: 'legacy-agent',
@@ -195,12 +212,7 @@ describe('ThreadDetailsContent', () => {
         ];
 
         render(
-            <ThreadDetailsContent
-                conversation={makeConversation()}
-                agents={[]}
-                aiTurnTraces={traces}
-                locale="en"
-            />,
+            <ThreadDetailsContent conversation={makeConversation()} agents={[]} aiTurnTraces={traces} locale="en" />,
         );
 
         expect(screen.getByText('APPROVE')).toBeTruthy();

@@ -698,7 +698,7 @@ export function buildConversationsPageObject(
     };
 
     const selectedBase = selectedConversationUuid
-        ? allConversations.find((c) => c.uuid === selectedConversationUuid) ?? null
+        ? (allConversations.find((c) => c.uuid === selectedConversationUuid) ?? null)
         : null;
     const selectedConversation: ConversationDetail | null = selectedBase
         ? {
@@ -770,7 +770,8 @@ export async function installInertiaFixtures(
     const mutableMessages: Record<string, Message[]> = Object.fromEntries(
         Object.entries(sourceMessages).map(([k, v]) => [k, v.map((m) => ({ ...m }))]),
     );
-    const mutableTraces: Record<string, AITurnTrace[]> = options.aiTracesByConversation ?? FIXTURE_AI_TRACES_BY_CONVERSATION;
+    const mutableTraces: Record<string, AITurnTrace[]> =
+        options.aiTracesByConversation ?? FIXTURE_AI_TRACES_BY_CONVERSATION;
     const agents = options.agents ?? FIXTURE_AGENTS;
     const sessionOptions: InertiaFixtureOptions = {
         ...options,
@@ -786,7 +787,12 @@ export async function installInertiaFixtures(
         return `01950000-0000-7000-8000-${String(messageSeq).padStart(12, '0')}`;
     };
 
-    const appendSystemMessage = (convUuid: string, systemEvent: string, body: string, systemParams: Record<string, string> = {}) => {
+    const appendSystemMessage = (
+        convUuid: string,
+        systemEvent: string,
+        body: string,
+        systemParams: Record<string, string> = {},
+    ) => {
         const nowIso = new Date().toISOString();
         const list = mutableMessages[convUuid] ?? [];
         list.push({
@@ -943,9 +949,14 @@ export async function installInertiaFixtures(
                         const targetAgent = targetUuid ? (agents.find((a) => a.uuid === targetUuid) ?? null) : null;
                         conv.assigned_agent = targetAgent;
                         conv.updated_at = nowIso;
-                        appendSystemMessage(convUuid, 'agent_assigned', `Assigned to ${targetAgent?.display_name ?? 'Unassigned'}`, {
-                            agent_name: targetAgent?.display_name ?? '',
-                        });
+                        appendSystemMessage(
+                            convUuid,
+                            'agent_assigned',
+                            `Assigned to ${targetAgent?.display_name ?? 'Unassigned'}`,
+                            {
+                                agent_name: targetAgent?.display_name ?? '',
+                            },
+                        );
                     } else if (action === 'status') {
                         const nextStatus = payload.status;
                         if (nextStatus === 'open' || nextStatus === 'abandoned' || nextStatus === 'resolved') {

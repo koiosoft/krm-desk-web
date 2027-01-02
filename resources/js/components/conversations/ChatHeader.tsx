@@ -155,11 +155,7 @@ export function ChatHeader({
 
     const handlerLabel = useMemo(() => {
         const modeLabel =
-            aiState === 'ai_active'
-                ? t('ai.ai_active')
-                : aiState === 'ai_paused'
-                  ? t('ai.ai_paused')
-                  : t('ai.human');
+            aiState === 'ai_active' ? t('ai.ai_active') : aiState === 'ai_paused' ? t('ai.ai_paused') : t('ai.human');
         const agentName = conversation.assigned_agent?.display_name;
         return agentName ? `${modeLabel} • ${agentName}` : modeLabel;
     }, [aiState, conversation.assigned_agent?.display_name, t]);
@@ -228,10 +224,7 @@ export function ChatHeader({
     if (layout === 'mobile') {
         return (
             <header
-                className={cn(
-                    'flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-3 py-2.5',
-                    className,
-                )}
+                className={cn('flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-3 py-2.5', className)}
             >
                 <div className="flex items-center justify-between gap-2">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -365,7 +358,9 @@ export function ChatHeader({
                                 onClick={onReturnToAi}
                             >
                                 <Sparkles className="size-4 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                                <span data-testid="mobile-return-ai-label">{t('conversations.actions.returnToAi')}</span>
+                                <span data-testid="mobile-return-ai-label">
+                                    {t('conversations.actions.returnToAi')}
+                                </span>
                             </Button>
                         ) : null}
 
@@ -392,12 +387,7 @@ export function ChatHeader({
     }
 
     return (
-        <header
-            className={cn(
-                'flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 py-2.5',
-                className,
-            )}
-        >
+        <header className={cn('flex shrink-0 flex-col gap-2 border-b border-border bg-surface px-4 py-2.5', className)}>
             <div className="flex items-center justify-between gap-3">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
                     <div className="relative shrink-0">
@@ -413,9 +403,7 @@ export function ChatHeader({
                     </div>
 
                     <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <h2 className="truncate text-sm font-semibold text-foreground">
-                            {conversation.contact.name}
-                        </h2>
+                        <h2 className="truncate text-sm font-semibold text-foreground">{conversation.contact.name}</h2>
                         <span data-testid="panel-handler-pill" className={handlerPillClasses}>
                             {aiState === 'ai_active' ? (
                                 <Sparkles className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -465,12 +453,7 @@ export function ChatHeader({
                         </Button>
                     ) : null}
 
-                    <Button
-                        asChild
-                        variant="ghost"
-                        size="icon"
-                        className="hidden size-7 shrink-0 md:inline-flex"
-                    >
+                    <Button asChild variant="ghost" size="icon" className="hidden size-7 shrink-0 md:inline-flex">
                         <a
                             href={openInNewTabHref}
                             target="_blank"
@@ -502,13 +485,19 @@ export function ChatHeader({
             <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-on-surface-variant">
                     <span className="inline-flex min-w-0 items-center gap-1">
-                        <ChannelIcon className={cn('size-4 shrink-0', channelColorClass)} strokeWidth={1.75} aria-hidden="true" />
+                        <ChannelIcon
+                            className={cn('size-4 shrink-0', channelColorClass)}
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                        />
                         <span className="truncate">{conversation.inbox.name}</span>
                         <span className="shrink-0 text-on-surface-subtle">({channelLabel})</span>
                     </span>
                     {conversation.contact.phone ? (
                         <>
-                            <span aria-hidden="true" className="text-on-surface-subtle">•</span>
+                            <span aria-hidden="true" className="text-on-surface-subtle">
+                                •
+                            </span>
                             <span className="shrink-0 tabular-nums text-on-surface-subtle">
                                 {conversation.contact.phone}
                             </span>

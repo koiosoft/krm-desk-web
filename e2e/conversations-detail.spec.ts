@@ -46,16 +46,22 @@ test.describe('Conversations detail — Desktop overlay (1280×800 and 900×800)
             });
             try {
                 const firstConv = FIXTURE_CONVERSATIONS[0];
-                await page.getByText(firstConv.subject ?? firstConv.contact.name).first().click();
+                await page
+                    .getByText(firstConv.subject ?? firstConv.contact.name)
+                    .first()
+                    .click();
 
-                const panel = page.locator('[data-slot="conversation-detail"], [role="dialog"], aside').last();
+                const panel = page.locator('[data-testid="conversation-panel"], [role="dialog"], aside').last();
                 await expect(panel).toBeVisible();
                 await assertNoHorizontalOverflow(page);
 
                 const timeline = page.locator('[data-slot="message-timeline"], [class*="overflow-y-auto"]').first();
                 await expect(timeline).toBeVisible();
 
-                const openInNewTab = page.locator('a[target="_blank"]').filter({ hasText: /tab|open/i }).first();
+                const openInNewTab = page
+                    .locator('a[target="_blank"]')
+                    .filter({ hasText: /tab|open/i })
+                    .first();
                 if (await openInNewTab.count()) {
                     const href = await openInNewTab.getAttribute('href');
                     expect(href).toContain(`/conversations/${firstConv.uuid}`);
@@ -88,9 +94,12 @@ test.describe('Conversations detail — Desktop wide pin mode (1440×900)', () =
         const session = await setupPage(page);
         try {
             const firstConv = FIXTURE_CONVERSATIONS[0];
-            await page.getByText(firstConv.subject ?? firstConv.contact.name).first().click();
+            await page
+                .getByText(firstConv.subject ?? firstConv.contact.name)
+                .first()
+                .click();
 
-            const threadList = page.locator('[data-slot="thread-list"]').first();
+            const threadList = page.locator('[aria-label="Conversation list"]').first();
             const widthBefore = (await threadList.count()) ? ((await threadList.boundingBox())?.width ?? 0) : 0;
 
             const pinButton = page.getByRole('button', { name: /pin/i }).first();
@@ -103,7 +112,7 @@ test.describe('Conversations detail — Desktop wide pin mode (1440×900)', () =
                     expect(widthAfterPin).toBeLessThanOrEqual(widthBefore);
                 }
 
-                const detailCol = page.locator('[data-slot="conversation-detail"]').first();
+                const detailCol = page.locator('[data-testid="conversation-panel"]').first();
                 if (await detailCol.count()) {
                     const detailBox = await detailCol.boundingBox();
                     expect(detailBox).not.toBeNull();
@@ -137,7 +146,10 @@ test.describe('Conversations detail — Mobile fullscreen (390×844)', () => {
         const session = await setupPage(page);
         try {
             const firstConv = FIXTURE_CONVERSATIONS[0];
-            await page.getByText(firstConv.subject ?? firstConv.contact.name).first().click();
+            await page
+                .getByText(firstConv.subject ?? firstConv.contact.name)
+                .first()
+                .click();
 
             await assertNoHorizontalOverflow(page);
 
@@ -167,7 +179,10 @@ test.describe('Conversations detail — Composer, system events, and contract ch
         const session = await setupPage(page);
         try {
             // Active conversation
-            await page.getByText(FIXTURE_CONVERSATIONS[0].subject ?? '').first().click();
+            await page
+                .getByText(FIXTURE_CONVERSATIONS[0].subject ?? '')
+                .first()
+                .click();
             await expect(page.getByText('Human took over conversation').first()).toBeVisible();
             await expect(page.getByText('Refund Policy Guide').first()).toBeVisible();
 
@@ -178,11 +193,17 @@ test.describe('Conversations detail — Composer, system events, and contract ch
             }
 
             // Expiring conversation
-            await page.getByText(FIXTURE_CONVERSATIONS[1].subject ?? '').first().click();
+            await page
+                .getByText(FIXTURE_CONVERSATIONS[1].subject ?? '')
+                .first()
+                .click();
             await assertNoHorizontalOverflow(page);
 
             // Expired conversation
-            await page.getByText(FIXTURE_CONVERSATIONS[2].subject ?? '').first().click();
+            await page
+                .getByText(FIXTURE_CONVERSATIONS[2].subject ?? '')
+                .first()
+                .click();
             await assertNoHorizontalOverflow(page);
 
             assertCleanSession(session);
@@ -206,7 +227,10 @@ test.describe('Conversations detail — Composer, system events, and contract ch
         });
         try {
             const firstConv = FIXTURE_CONVERSATIONS[0];
-            await page.getByText(firstConv.subject ?? '').first().click();
+            await page
+                .getByText(firstConv.subject ?? '')
+                .first()
+                .click();
 
             const composer = page.locator('textarea').first();
             if (await composer.count()) {

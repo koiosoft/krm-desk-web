@@ -62,20 +62,12 @@ export function SystemEventRow({ message, locale }: SystemEventRowProps) {
         >
             <Shield className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 font-medium">{label}</span>
-            {time ? (
-                <span className="shrink-0 tabular-nums opacity-80">• {time}</span>
-            ) : null}
+            {time ? <span className="shrink-0 tabular-nums opacity-80">• {time}</span> : null}
         </div>
     );
 }
 
-export function MessageTimeline({
-    messages,
-    contactName,
-    aiTurnTraces = [],
-    locale,
-    className,
-}: MessageTimelineProps) {
+export function MessageTimeline({ messages, contactName, aiTurnTraces = [], locale, className }: MessageTimelineProps) {
     const t = useMemo(() => createTranslator(locale), [locale]);
 
     if (messages.length === 0) {
@@ -148,14 +140,9 @@ export function MessageTimeline({
                         className={cn('flex flex-col gap-1', isInbound ? 'items-start' : 'items-end')}
                     >
                         <div className="flex items-center gap-1.5 text-xs text-on-surface-subtle">
-                            {isAi ? (
-                                <Sparkles className="size-3.5 text-on-ai-container" aria-hidden="true" />
-                            ) : null}
+                            {isAi ? <Sparkles className="size-3.5 text-on-ai-container" aria-hidden="true" /> : null}
                             <span
-                                className={cn(
-                                    'font-medium',
-                                    isAi ? 'text-on-ai-container' : 'text-on-surface-variant',
-                                )}
+                                className={cn('font-medium', isAi ? 'text-on-ai-container' : 'text-on-surface-variant')}
                             >
                                 {senderName}
                             </span>

@@ -126,8 +126,7 @@ export default function ConversationsIndex({
     const [isReturningToAi, setIsReturningToAi] = useState(false);
     const [isAssigningAgent, setIsAssigningAgent] = useState(false);
     const [statusActionError, setStatusActionError] = useState<string | null>(null);
-    const isActionInFlight =
-        isTakingControl || isReturningToAi || isAssigningAgent || updatingStatusTarget !== null;
+    const isActionInFlight = isTakingControl || isReturningToAi || isAssigningAgent || updatingStatusTarget !== null;
 
     const readAckRef = useRef<{ lastMarkedUuid: string | null; inFlightUuid: string | null }>({
         lastMarkedUuid: null,
@@ -184,8 +183,7 @@ export default function ConversationsIndex({
                         return;
                     }
                     setStatusActionError(
-                        readErrorFromRecord(errors, 'conversation') ??
-                            'Unable to mark this conversation as read.',
+                        readErrorFromRecord(errors, 'conversation') ?? 'Unable to mark this conversation as read.',
                     );
                 },
                 onFinish: () => {
@@ -348,6 +346,9 @@ export default function ConversationsIndex({
                 preserveScroll: true,
                 onStart: () => setIsTakingControl(true),
                 onError: (errors) => {
+                    if (activeSelectedUuidRef.current !== targetUuid) {
+                        return;
+                    }
                     setStatusActionError(
                         readErrorFromRecord(errors, 'conversation') ??
                             readErrorFromRecord(errors, 'agent_uuid') ??
@@ -376,6 +377,9 @@ export default function ConversationsIndex({
                 preserveScroll: true,
                 onStart: () => setIsReturningToAi(true),
                 onError: (errors) => {
+                    if (activeSelectedUuidRef.current !== targetUuid) {
+                        return;
+                    }
                     setStatusActionError(
                         readErrorFromRecord(errors, 'conversation') ??
                             readErrorFromRecord(errors, 'agent_uuid') ??
@@ -405,6 +409,9 @@ export default function ConversationsIndex({
                     preserveScroll: true,
                     onStart: () => setIsAssigningAgent(true),
                     onError: (errors) => {
+                        if (activeSelectedUuidRef.current !== targetUuid) {
+                            return;
+                        }
                         setStatusActionError(
                             readErrorFromRecord(errors, 'agent_uuid') ??
                                 readErrorFromRecord(errors, 'conversation') ??
@@ -439,6 +446,9 @@ export default function ConversationsIndex({
                     preserveScroll: true,
                     onStart: () => setUpdatingStatusTarget(nextStatus),
                     onError: (errors) => {
+                        if (activeSelectedUuidRef.current !== targetUuid) {
+                            return;
+                        }
                         setStatusActionError(
                             readErrorFromRecord(errors, 'status') ??
                                 readErrorFromRecord(errors, 'agent_uuid') ??
